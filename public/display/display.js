@@ -7,12 +7,13 @@ import { hexToRgb, srgbToLinear, yToL } from '/shared/color.js';
 import { logoSvg } from '/shared/logo.js';
 import { createClock } from '/shared/clock.js';
 import { createRing, summarize } from '/shared/latency.js';
+import { createTrack } from '/shared/interp.js';
 
 const $ = (id) => document.getElementById(id);
 $('logo').innerHTML = logoSvg(34);
 // 띠 배경 = 렌더러의 빈 종이색과 같은 색
 document.documentElement.style.setProperty('--paper', `rgb(${PAPER.map((v) => Math.round(v * 255)).join(' ')})`);
-const q = new URLSearchParams(location.search); // 튜닝: ?mixT=0.5&glaze=0.22, 표식 자리 보기: ?slots=1
+const q = new URLSearchParams(location.search); // 튜닝: ?mixT=0.5&glaze=0.22, 표식 자리 보기: ?slots=1, 커서 보간 끄기: ?interp=0
 
 const showError = (msg) => {
   $('error').textContent = msg;
@@ -110,8 +111,9 @@ const clock = createClock(socket); // 접속·재접속마다 서버 시계와 �
 // ── 손 → 화면 지연 (P0-2) ──
 // 선 이벤트에 실린 t(폰이 보낸 시각, 서버 시계 기준)를 모아 두었다가,
 // 그 선분이 실제로 그려지는 프레임에서 serverNow() − t를 기록한다. (투사기·화면 자체 지연은 빠짐)
+// 보고에는 최근 latencyWindowMs(기본 10초) 안에 그린 값만 쓴다. 아무도 안 그리면 n: 0 (운영자 화면은 '–').
 const latPending = [];
-const latRing = createRing(600);
+const latRing = createRing(600); // [그린 시각(performance.now), 지연 ms]
 const noteT = (t) => Number.isFinite(t) && latPending.push(t);
 function recordLatency() {
   if (!latPending.length) return;
@@ -119,7 +121,7 @@ function recordLatency() {
     const now = clock.now();
     for (const t of latPending) {
       const d = now - t;
-      if (d >= 0 && d <= (config.latencyMaxMs || 5000)) latRing.push(d);
+      if (d >= 0 && d <= (config.latencyMaxMs || 5000)) latRing.push([performance.now(), d]);
     }
   }
   latPending.length = 0;
@@ -201,6 +203,7 @@ function frame() {
     dabQueue.length = 0;
     dirty = true;
   }
+  updateCursors();
   if (dirty) {
     renderer.present();
     recordLatency();
@@ -256,19 +259,22 @@ async function sample() {
 }
 let sampleTimer = null;
 let latencyTimer = null;
-const reportLatency = () => {
-  const s = summarize(latRing.values());
-  if (s) socket.emit('latency', s);
+const recentLatency = () => {
+  const since = performance.now() - (config.latencyWindowMs || 10000);
+  return latRing.values().filter(([at]) => at >= since).map(([, d]) => d);
 };
+const reportLatency = () => socket.emit('latency', summarize(recentLatency()) || { p50: null, p95: null, n: 0 });
 socket.on('config', (c) => {
   if (renderer && (c.paint.w !== W || c.paint.h !== H)) {
     location.reload(); // 그림 영역 크기가 바뀌면 처음부터 다시 만든다
     return;
   }
   config = c;
+  if (c.clock) clock.configure(c.clock);
   if (!renderer) {
     setupStage(c);
     for (const [fn, msg] of early.splice(0)) fn(msg);
+    renderCalibs();
   }
   clearInterval(sampleTimer);
   sampleTimer = setInterval(sample, c.brightnessIntervalMs);
@@ -278,29 +284,112 @@ socket.on('config', (c) => {
 });
 
 // ── 커서 (그림 영역 좌표) ──
-const cursorEls = new Map();
+// 받은 위치로 바로 옮기지 않고, 커서마다 최근 샘플 4개를 두고 'serverNow() − 지연' 시각의 위치를 매 프레임 그린다 (P1, interp.js).
+// 샘플 시각은 폰이 보낸 t(서버 시계 기준). t가 없거나 시계를 아직 못 맞췄으면 받은 시각으로 대신한다.
+// 누름·도구·굵기·색은 보간하지 않고 받은 즉시 바꾼다.
+const cursorEls = new Map(); // id → { el, track }
+const interpOn = q.get('interp') !== '0';
+function placeCursor(c, pos) {
+  c.el.style.transform = `translate(${pos.x * W}px, ${pos.y * H}px)`;
+}
+function updateCursors() {
+  if (!interpOn) return;
+  const now = clock.now();
+  for (const c of cursorEls.values()) {
+    const pos = c.track.at(now);
+    if (pos) placeCursor(c, pos);
+  }
+}
 socket.on('cursors', (list) => {
   const seen = new Set();
+  const now = clock.now();
   for (const c of list) {
     seen.add(c.id);
-    let el = cursorEls.get(c.id);
-    if (!el) {
-      el = document.createElement('div');
+    let cur = cursorEls.get(c.id);
+    if (!cur) {
+      const el = document.createElement('div');
       el.className = 'cursor';
       el.innerHTML = '<div class="ring"></div><div class="dot"></div>';
+      el.dataset.id = c.id;
       $('cursors').appendChild(el);
-      cursorEls.set(c.id, el);
+      cur = { el, track: createTrack(config.cursorInterp || {}) };
+      cursorEls.set(c.id, cur);
+      const pending = pendingPulse.get(c.id);
+      if (pending && performance.now() - pending.at < 1000) startPulse(cur.el, pending.color);
+      pendingPulse.delete(c.id);
     }
+    const el = cur.el;
     const eraser = c.tool === 'eraser';
     const size = eraser ? 72 : Math.max(26, c.width + 14);
     el.style.setProperty('--c', c.color);
-    el.style.transform = `translate(${c.x * W}px, ${c.y * H}px)`;
+    const t = clock.synced && Number.isFinite(c.t) ? c.t : now;
+    const first = !cur.track.samples.length;
+    cur.track.push({ t, x: c.x, y: c.y }, now);
+    if (!interpOn || first) placeCursor(cur, c); // 처음 나타날 때는 받은 자리에 바로
     el.classList.toggle('down', c.down);
     el.classList.toggle('eraser', eraser);
     const ring = el.firstChild;
     ring.style.width = ring.style.height = `${size}px`;
   }
-  for (const [id, el] of cursorEls) if (!seen.has(id)) { el.remove(); cursorEls.delete(id); }
+  for (const [id, cur] of cursorEls) if (!seen.has(id)) { cur.el.remove(); cursorEls.delete(id); }
+});
+
+// ── 보정 링 (P1): 폰이 2점 보정 중이면 그 사람 색 링을 겨눌 모서리에 띄운다 ──
+// step 0 = 그림 영역 왼쪽 위 모서리, 1 = 오른쪽 아래 모서리, 2 = 가운데(빨리 시작), null = 지움.
+// 같은 자리에서 여러 명이 보정하면 링을 겹치지 않게 바깥쪽으로 한 겹씩 넓힌다. 커서 층에만 그린다.
+const calibs = new Map(); // id → { color, step }
+const CALIB_R0 = 90, CALIB_GAP = 30; // 모서리에서는 1/4만 보이므로 멀리서도 보이게 크게
+function renderCalibs() {
+  const layer = $('cursors');
+  layer.querySelectorAll('.calib-ring, .calib-spot').forEach((el) => el.remove());
+  const groups = new Map();
+  for (const [id, c] of calibs) {
+    if (!groups.has(c.step)) groups.set(c.step, []);
+    groups.get(c.step).push({ id, ...c });
+  }
+  for (const [step, list] of groups) {
+    const [x, y] = step === 0 ? [0, 0] : step === 1 ? [W, H] : [W / 2, H / 2];
+    const spot = document.createElement('div');
+    spot.className = 'calib-spot';
+    spot.style.transform = `translate(${x}px, ${y}px)`;
+    layer.appendChild(spot);
+    list.forEach((c, k) => {
+      const el = document.createElement('div');
+      el.className = 'calib-ring';
+      el.dataset.id = c.id;
+      el.dataset.step = String(step);
+      const r = CALIB_R0 + k * CALIB_GAP;
+      Object.assign(el.style, { width: `${2 * r}px`, height: `${2 * r}px`, transform: `translate(${x - r}px, ${y - r}px)` });
+      el.style.setProperty('--c', c.color);
+      layer.appendChild(el);
+    });
+  }
+}
+socket.on('calib', ({ id, color, step } = {}) => {
+  if (!id) return;
+  if (step === 0 || step === 1 || step === 2) calibs.set(id, { color, step });
+  else calibs.delete(id);
+  if (renderer) renderCalibs();
+});
+
+// ── 내 커서 찾기 (P1): 그 사람 커서에서 퍼지는 링 (pulseMs, 기본 1.2초). 커서가 아직 없으면 잠깐 기다렸다 붙인다 ──
+const pendingPulse = new Map(); // id → { color, at }
+function startPulse(host, color) {
+  const ms = config.pulseMs || 1200;
+  for (const delay of [0, 0.25]) {
+    const el = document.createElement('div');
+    el.className = 'pulse';
+    el.style.setProperty('--c', color);
+    el.style.animationDuration = `${ms * (1 - delay)}ms`;
+    el.style.animationDelay = `${ms * delay}ms`;
+    host.appendChild(el);
+    setTimeout(() => el.remove(), ms + 50);
+  }
+}
+socket.on('pulse', ({ id, color } = {}) => {
+  const cur = cursorEls.get(id);
+  if (cur) startPulse(cur.el, color);
+  else pendingPulse.set(id, { color, at: performance.now() });
 });
 
 // ── 과녁 테스트 (운영자가 켬): 그림 영역 px 기준 { on, id, x, y, d } ──
@@ -337,8 +426,10 @@ socket.on('state', (s) => {
 socket.on('connect', () => {
   $('error').classList.add('hidden');
   // 끊긴 동안의 커서가 남지 않게 모두 지운다 (서버가 곧 현재 목록을 보낸다)
-  for (const el of cursorEls.values()) el.remove();
+  for (const c of cursorEls.values()) c.el.remove();
   cursorEls.clear();
+  calibs.clear(); // 보정 링도 서버가 곧 다시 보낸다
+  if (renderer) renderCalibs();
 });
 socket.on('disconnect', () => showError('서버 연결이 끊겼습니다. 다시 연결하는 중…'));
 
@@ -357,6 +448,8 @@ window.gyeopbit = {
   get renderer() { return renderer; },
   strokes,
   clock,
-  latency: () => summarize(latRing.values()),
+  latency: () => summarize(recentLatency()),
+  cursors: () => [...cursorEls].map(([id, c]) => ({ id, samples: c.track.samples.length, delay: c.track.delay() })),
+  calibs: () => [...calibs].map(([id, c]) => ({ id, ...c })),
   measure: () => measure(renderer.readPixels()),
 };

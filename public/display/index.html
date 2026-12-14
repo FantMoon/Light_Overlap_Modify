@@ -35,6 +35,19 @@
     transform: translate(-50%, -50%); box-shadow: 0 0 0 2px #fff; }
   .cursor.down .ring { background: color-mix(in srgb, var(--c) 35%, transparent); }
   .cursor.eraser .ring { border-style: dashed; border-color: #444; box-shadow: 0 0 0 2px rgba(255,255,255,.9); }
+  /* 내 커서 찾기 (P1): 커서에서 퍼지는 링 두 겹 */
+  .cursor .pulse { position: absolute; left: 0; top: 0; width: 280px; height: 280px; margin: -140px 0 0 -140px; border-radius: 50%;
+    box-sizing: border-box; border: 8px solid var(--c); box-shadow: 0 0 0 3px rgba(255,255,255,.85), 0 0 30px var(--c);
+    opacity: 0; transform: scale(.1); animation: pulse 1.2s ease-out both; }
+  @keyframes pulse { 0% { opacity: 1; transform: scale(.1); } 70% { opacity: .8; } 100% { opacity: 0; transform: scale(1); } }
+  /* 보정 링 (P1): 폰이 겨누는 모서리. 링 중심이 모서리라 그림 영역 안쪽 1/4만 보인다. 여러 명이면 한 겹씩 바깥으로 */
+  .calib-ring { position: absolute; left: 0; top: 0; box-sizing: border-box; border-radius: 50%;
+    border: 10px solid var(--c); background: color-mix(in srgb, var(--c) 14%, transparent);
+    box-shadow: 0 0 0 3px rgba(255,255,255,.9), inset 0 0 0 3px rgba(255,255,255,.9), 0 0 24px var(--c);
+    animation: calib-blink 1.2s ease-in-out infinite; }
+  .calib-spot { position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; border-radius: 50%;
+    background: rgba(23,22,31,.9); box-shadow: 0 0 0 4px rgba(255,255,255,.95); z-index: 1; }
+  @keyframes calib-blink { 50% { opacity: .45; } }
 
   /* 띠: 종이색 액자. 그림 영역과의 경계에 1px 선 */
   .band { position: absolute; left: 0; width: var(--stage-w); background: var(--paper); box-sizing: border-box; }
