@@ -7,7 +7,7 @@ import path from 'node:path';
 import { config } from '../server/config.js';
 import { createSettings } from '../server/settings.js';
 import { createStore } from '../server/store.js';
-import { start, outcome, ask, ADMIN_PASSWORD } from './helpers.js';
+import { start, outcome, ask, ADMIN_PASSWORD, DISPLAY_TOKEN } from './helpers.js';
 
 const tmpDir = (t, name) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `gyeopbit-${name}-`));
@@ -147,4 +147,36 @@ test('inputlog: 폰이 rotationRate 단위를 추정으로 정했으면 unitGues
   const lines = fs.readFileSync(path.join(dataDir, 'inputlog', `${srv.store.dateKey()}.jsonl`), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((r) => [r.id, r.unitGuessed]), [['guess-00', true], ['guess-00', false]]);
   assert.equal(lines[0].calib.mode, 'quick');
+});
+
+// ───────────── 카메라 모드·보정 점 전달 (X-3, X-4) ─────────────
+
+test('camMode: /api/config·표시 화면 config에 실리고, 운영자가 바꾸면 표시 화면과 폰에 camMode 알림. 보정 점도 표시 화면에 간다', async (t) => {
+  const { connect, base } = start(t, { camMode: 'off' });
+  const api = await fetch(`${base}/api/config`).then((r) => r.json());
+  assert.equal(api.camMode, 'off');
+  assert.deepEqual(api.markers.layout[0], [0, 64, 14]);
+  assert.deepEqual([api.markers.size, api.markers.quiet], [112, 14]);
+  assert.equal(api.calibDots.points.length, 9);
+  const display = connect('/display', { token: DISPLAY_TOKEN });
+  const cfg = (await outcome(display, 'config')).payload;
+  assert.deepEqual([cfg.camMode, cfg.calibDotsOn, cfg.calibDots.points[4]], ['off', false, [960, 540]]);
+  const { phone } = await joinPhone(connect, 'cammode-0001');
+  const { admin } = await adminOf(connect);
+
+  const toDisplay = outcome(display, 'camMode'), toPhone = outcome(phone, 'camMode');
+  assert.equal((await ask(admin, 'setCamMode', { camMode: 'auto' })).ok, true);
+  assert.deepEqual((await toDisplay).payload, { camMode: 'auto' });
+  assert.deepEqual((await toPhone).payload, { camMode: 'auto' });
+  assert.equal((await fetch(`${base}/api/config`).then((r) => r.json())).camMode, 'auto');
+
+  const dots = outcome(display, 'calibDots');
+  assert.deepEqual(await ask(admin, 'setCalibDots', { on: true }), { ok: true, on: true });
+  assert.deepEqual((await dots).payload, { on: true });
+  const st = (await outcome(admin, 'state')).payload;
+  assert.deepEqual([st.camMode, st.calibDots], ['auto', true]);
+  // 새로 붙은 표시 화면은 config로 지금 상태를 받는다
+  const d2 = connect('/display', { token: DISPLAY_TOKEN });
+  const cfg2 = (await outcome(d2, 'config')).payload;
+  assert.deepEqual([cfg2.camMode, cfg2.calibDotsOn], ['auto', true]);
 });

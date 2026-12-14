@@ -104,6 +104,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
           displays.emit('camMode', payload);
           phones.emit('camMode', payload);
           break;
+        case 'calibDots': // 운영자 토글 (P2): 표시 화면에 보정 점 9개
+          displays.emit('calibDots', payload);
+          break;
         case 'mode':
           console.log(`[mode] ${payload.from} → ${payload.mode} (L*=${payload.value.toFixed(1)})`);
           stateDirty = true;
@@ -191,6 +194,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     paint: cfg.paint,
     band: cfg.band,
     markers: cfg.markers,
+    calibDots: cfg.calibDots, // 보정 점 9개 (무대 좌표, P2). 녹화 파일에도 들어간다
     physicalWidthM: cfg.physicalWidthM,
     clock: cfg.clock,
   });
@@ -271,6 +275,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       latencyWindowMs: cfg.latency.displayWindowMs, // 최근 이 시간 안에 그린 값만 보고 (P1)
       cursorInterp: cfg.cursorInterp, // 커서 보간 (P1)
       pulseMs: cfg.pulse?.durationMs, // 내 커서 찾기 확산 링 시간
+      camMode: gallery.camMode, // P2: auto면 표식을 띄운다. 바뀌면 'camMode' 이벤트
+      calibDotsOn: gallery.calibDotsOn, // P2: 보정 점. 바뀌면 'calibDots' 이벤트
       ...layoutConfig(),
     });
     socket.emit('canvas:full', gallery.canvasState());
@@ -348,6 +354,12 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       }
       ack?.({ ok, camMode: gallery.camMode, engine: gallery.aimEngine });
     });
+    // P2: 보정 점 9개 (녹화 시험용, 저장하지 않음)
+    socket.on('setCalibDots', (msg, ack) => {
+      gallery.setCalibDots(!!msg?.on);
+      log(`보정 점 ${gallery.calibDotsOn ? '켬' : '끔'}`);
+      ack?.({ ok: true, on: gallery.calibDotsOn });
+    });
     // P2: 운영자 설정을 환경변수(없으면 기본값)로 되돌린다 = settings.json에서 그 값들을 지운다
     socket.on('revertSettings', (_, ack) => {
       let v;
@@ -398,6 +410,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       // 겨누기 입력 (P1): 지금 기본 엔진, 자이로 엔진 수치
       aimEngine: gallery.aimEngine,
       gyro: cfg.gyro,
+      camMode: gallery.camMode, // P2: 'off' | 'auto'
       ...layoutConfig(),
     });
   });

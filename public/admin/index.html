@@ -115,6 +115,20 @@
     </section>
 
     <section class="wide">
+      <h2>카메라 (P2 실험) <small>auto면 표시 화면 띠에 표식이 뜨고, 폰은 cam 엔진을 쓸 수 있습니다 · 표시 화면 M(표식)·G(보정 점) 키는 그 화면에서만 뒤집기</small></h2>
+      <div class="row">
+        <span>카메라 표식</span>
+        <div class="seg" id="cam-seg">
+          <button data-cam="off">off</button>
+          <button data-cam="auto">auto</button>
+        </div>
+        <span class="spacer"></span>
+        <button id="btn-dots">보정 점 켜기</button>
+      </div>
+      <div class="row"><span class="muted" id="cam-note"></span></div>
+    </section>
+
+    <section class="wide">
       <h2>과녁 테스트 <small id="target-note"></small></h2>
       <div class="row">
         <button id="btn-target">과녁 테스트 시작</button>

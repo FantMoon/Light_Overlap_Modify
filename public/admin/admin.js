@@ -77,6 +77,26 @@ function renderEngine(engine) {
   $('engine-note').textContent = engine ? `지금 기본값: ${engine}` : '';
 }
 
+// ── 카메라 (P2): 표식 off/auto (settings.json에 남음), 보정 점 9개 (녹화 시험용, 저장 안 함) ──
+$('cam-seg').onclick = (e) => {
+  const b = e.target.closest('button[data-cam]');
+  if (!b || b.classList.contains('on')) return;
+  const msg = b.dataset.cam === 'auto'
+    ? '카메라 표식을 auto로 바꿀까요?\n표시 화면 위·아래 띠에 표식이 뜨고(위 띠 로고는 숨김), 폰이 cam 엔진을 쓸 수 있습니다.'
+    : '카메라 표식을 off로 바꿀까요?\n표식이 사라지고 cam 엔진은 쓸 수 없습니다.';
+  if (!confirm(msg)) return;
+  socket.emit('setCamMode', { camMode: b.dataset.cam }, (r) => { if (!r?.ok) alert('바꾸지 못했습니다'); });
+};
+let dotsOn = false;
+$('btn-dots').onclick = () => socket.emit('setCalibDots', { on: !dotsOn });
+function renderCam(camMode, dots) {
+  document.querySelectorAll('#cam-seg button').forEach((b) => b.classList.toggle('on', b.dataset.cam === camMode));
+  dotsOn = !!dots;
+  $('btn-dots').textContent = dotsOn ? '보정 점 끄기' : '보정 점 켜기';
+  $('btn-dots').classList.toggle('on', dotsOn);
+  $('cam-note').textContent = `표식 ${camMode ?? '–'} · 보정 점 ${dotsOn ? '켜짐 (그림 영역 10/50/90% 9개)' : '꺼짐'}`;
+}
+
 // ── 운영자 설정 저장 (P2): 값마다 출처(파일/환경변수/기본값), 환경변수 값으로 되돌리기 ──
 const SOURCE_LABEL = { file: '파일', env: '환경변수', default: '기본값' };
 function renderSettings(st) {
@@ -165,6 +185,7 @@ function render(s) {
   renderTarget(s.target);
   renderEngine(s.aimEngine);
   renderSettings(s.settings);
+  renderCam(s.camMode, s.calibDots);
 }
 
 function drawChart(log, th) {

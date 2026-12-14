@@ -260,24 +260,24 @@ test('그림 영역 1920×800: 지우개 반지름(36px + 선 굵기/2)은 px �
   assert.equal(g.canvasState().wet.length, 0, '44px면 지워진다');
 });
 
-test('markerLayout: 위 8개·아래 6개 표식이 띠 안에 있고, 서로 20px 이상 떨어지며 안내·QR 자리와 겹치지 않는다', () => {
-  const { layout } = config.markers;
-  const size = config.markers.size;
+test('markerLayout: 위 8개·아래 6개 표식의 흰 사각형이 띠 안에 있고, 서로 20px 이상 떨어지며 안내·QR 자리와 겹치지 않는다', () => {
+  const { layout, size, quiet } = config.markers;
+  assert.deepEqual([size, quiet], [112, 14], 'Q4 답 전 기본값 112/14 (P2)');
   assert.deepEqual(layout.map(([id]) => id), [...Array(14).keys()]);
   const bottom = layout.filter(([id]) => id >= 8);
-  for (const [, x, y] of layout) {
-    const inTop = y + size <= config.paint.y;
-    const inBottom = y >= config.paint.y + config.paint.h && y + size <= config.stage.h;
+  for (const [, , y] of layout) {
+    const inTop = y - quiet >= 0 && y + size + quiet <= config.paint.y;
+    const inBottom = y - quiet >= config.paint.y + config.paint.h && y + size + quiet <= config.stage.h;
     assert.ok(inTop || inBottom, '띠 안');
   }
   for (const [, x] of bottom) {
-    assert.ok(x >= config.band.guideW && x + size <= config.stage.w - config.band.qrW, '안내·QR 자리 밖');
+    assert.ok(x - quiet >= config.band.guideW && x + size + quiet <= config.stage.w - config.band.qrW, '안내·QR 자리 밖');
   }
   for (const row of [layout.slice(0, 8), bottom]) {
-    for (let i = 1; i < row.length; i++) assert.ok(row[i][1] - (row[i - 1][1] + size) >= 20);
+    for (let i = 1; i < row.length; i++) assert.ok(row[i][1] - quiet - (row[i - 1][1] + size + quiet) >= 20);
   }
-  // 위 띠에 14개를 넣으면 간격이 20px보다 좁아지므로 계산 단계에서 거절한다
-  assert.throws(() => markerLayout({ stage: config.stage, paint: config.paint, band: config.band, size: 120, margin: 10, minGap: 20, top: 14, bottom: 6 }));
+  // 위 띠에 14개를 넣으면 흰 사각형 사이가 20px보다 좁아지므로 계산 단계에서 거절한다
+  assert.throws(() => markerLayout({ stage: config.stage, paint: config.paint, band: config.band, size: 112, quiet: 14, minGap: 20, top: 14, bottom: 6 }));
 });
 
 // ───────────── 지연 (P0-2) ─────────────

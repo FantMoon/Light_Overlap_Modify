@@ -63,6 +63,8 @@ export class Gallery {
     this.aimEngine = SRC.has(cfg.aimEngine) ? cfg.aimEngine : 'aim';
     // 카메라 모드 (P2): 'off' | 'auto'. auto면 표시 화면이 표식을 띄운다.
     this.camMode = cfg.camMode === 'auto' ? 'auto' : 'off';
+    // 보정 점 9개 (P2 X-4): 녹화 시험용. 운영자 토글 (저장하지 않음, 서버를 켜면 꺼짐)
+    this.calibDotsOn = false;
     this.pulseCfg = { minIntervalMs: 2000, ...cfg.pulse };
     this.clearCanvas(false);
   }
@@ -560,6 +562,17 @@ export class Gallery {
     return true;
   }
 
+  /** 운영자 토글 (P2): 보정 점 9개를 표시 화면에 띄운다. 바뀌면 'calibDots' 알림 (표시 화면) */
+  setCalibDots(on) {
+    on = !!on;
+    if (on !== this.calibDotsOn) {
+      this.calibDotsOn = on;
+      this.emit('calibDots', { on });
+      this.emitState();
+    }
+    return true;
+  }
+
   /**
    * 폰의 보정 단계: 0 = 왼쪽 위, 1 = 오른쪽 아래, 2 = 가운데(빨리 시작), null = 끝.
    * 표시 화면은 그림 영역의 해당 자리에 그 사람 색의 링을 띄운다. 보정 중에는 커서를 숨긴다.
@@ -805,6 +818,7 @@ export class Gallery {
       latency: this.latencySummary(),
       aimEngine: this.aimEngine,
       camMode: this.camMode,
+      calibDots: this.calibDotsOn,
       target: {
         ...this.targetState(),
         summary: this.targetSummary(),

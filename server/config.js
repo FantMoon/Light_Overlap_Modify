@@ -18,32 +18,51 @@ const stage = { w: 1920, h: 1080 };
 const paint = { x: 0, y: 140, w: 1920, h: 800 };
 // 아래 띠의 왼쪽 안내 영역과 오른쪽 QR 영역 가로 길이 (px). 표식은 이 자리를 피한다.
 const band = { guideW: 480, qrW: 360 };
-const MARKER = { size: 120, margin: 10, minGap: 20, top: 8, bottom: 6 };
+// 카메라 표식 (P2 X): 한 변 size px 표식(검은 테두리 포함, ARUCO_MIP_36h12 = 8칸 → 칸 14px)을
+// 사방 quiet px 흰 여백과 함께 (size + 2·quiet) = 140px 흰 사각형 위에 둔다. 흰 사각형은 띠 높이(140)를 꽉 채운다.
+// Q4(112/14 대 120/10)는 합성 시험 결과를 보고 정한다. 답이 오기 전까지 112/14.
+const MARKER = { size: 112, quiet: 14, minGap: 20, top: 8, bottom: 6 };
 
 /**
- * 카메라 표식 자리: [id, x, y] (무대 좌표, 표식 왼쪽 위).
+ * 카메라 표식 자리: [id, x, y] (무대 좌표, 표식 = 검은 정사각형의 왼쪽 위).
  * 위 띠는 가로 전체를 top칸으로, 아래 띠는 안내·QR 영역을 뺀 나머지를 bottom칸으로 나눠 각 칸 가운데에 둔다.
+ * 흰 사각형(사방 quiet)이 띠 안에 들어가고, 흰 사각형끼리 minGap 이상 떨어지며, 아래 띠에서는 안내·QR 자리를 피해야 한다.
  */
-export function markerLayout({ stage: st, paint: pa, band: bd, size, margin, minGap, top, bottom }) {
+export function markerLayout({ stage: st, paint: pa, band: bd, size, quiet, minGap, top, bottom }) {
+  const box = size + 2 * quiet; // 흰 사각형 한 변
   const row = (x0, x1, n, y, id0) => {
     const cell = (x1 - x0) / n;
-    if (cell - size < minGap) throw new Error(`표식 사이 여백이 ${minGap}px보다 좁습니다 (${x0}~${x1}, ${n}개)`);
+    if (cell - box < minGap) throw new Error(`표식 흰 여백 사이가 ${minGap}px보다 좁습니다 (${x0}~${x1}, ${n}개)`);
     return Array.from({ length: n }, (_, i) => [id0 + i, Math.round(x0 + cell * i + (cell - size) / 2), y]);
   };
   const layout = [
-    ...row(0, st.w, top, margin, 0),
-    ...row(bd.guideW, st.w - bd.qrW, bottom, st.h - margin - size, top),
+    ...row(0, st.w, top, quiet, 0),
+    ...row(bd.guideW, st.w - bd.qrW, bottom, st.h - quiet - size, top),
   ];
-  // 띠 안에 들어가는지 확인 (그림 영역을 침범하면 안 됨)
-  for (const [id, , y] of layout) {
-    const inTop = y + size <= pa.y, inBottom = y >= pa.y + pa.h && y + size <= st.h;
+  // 흰 사각형이 띠 안에 들어가는지 (그림 영역을 침범하면 안 됨), 아래 띠는 안내·QR 자리 밖인지
+  for (const [id, x, y] of layout) {
+    const y0 = y - quiet, y1 = y + size + quiet;
+    const inTop = y0 >= 0 && y1 <= pa.y, inBottom = y0 >= pa.y + pa.h && y1 <= st.h;
     if (!inTop && !inBottom) throw new Error(`표식 ${id}이 띠 밖으로 나갑니다`);
+    if (inBottom && (x - quiet < bd.guideW || x + size + quiet > st.w - bd.qrW)) throw new Error(`표식 ${id}이 안내·QR 자리와 겹칩니다`);
   }
   return layout;
 }
-// 결과 (기본값 기준):
-//   위 띠  [0,60,10] [1,300,10] [2,540,10] [3,780,10] [4,1020,10] [5,1260,10] [6,1500,10] [7,1740,10]   (칸 240px, 표식 사이 120px)
-//   아래 띠 [8,510,950] [9,690,950] [10,870,950] [11,1050,950] [12,1230,950] [13,1410,950]          (480~1560px, 칸 180px, 표식 사이 60px)
+// 결과 (기본값 112/14 기준, 흰 사각형 = 표식 − 14px):
+//   위 띠  [0,64,14] [1,304,14] [2,544,14] [3,784,14] [4,1024,14] [5,1264,14] [6,1504,14] [7,1744,14]
+//          (칸 240px, 흰 사각형 50~190 … 1730~1870, 흰 사각형 사이 100px)
+//   아래 띠 [8,514,954] [9,694,954] [10,874,954] [11,1054,954] [12,1234,954] [13,1414,954]
+//          (480~1560px를 6칸, 칸 180px, 흰 사각형 500~1540, 사이 40px. 안내 0~480·QR 1560~1920과 안 겹침)
+
+/**
+ * 보정 점 (P2 X-4): 그림 영역 가로·세로 10/50/90% 3×3 = 9개 (무대 좌표 px). 녹화 시험에서 오차를 재는 기준점.
+ * 검은 원 지름 dot px + 흰 테두리 ring px. 커서 층(DOM)에 그리므로 캔버스·명도·스냅샷에 섞이지 않는다.
+ */
+export function calibDotsLayout(pa, fr = [0.1, 0.5, 0.9]) {
+  const out = [];
+  for (const fy of fr) for (const fx of fr) out.push([Math.round(pa.x + fx * pa.w), Math.round(pa.y + fy * pa.h)]);
+  return out;
+}
 
 export const config = {
   port: num('PORT', 3000),
@@ -63,12 +82,15 @@ export const config = {
   stage,
   paint,
   band,
-  // 카메라 표식 자리 (P2에서 실제 표식을 그림). 위 띠 8개(id 0~7), 아래 띠 6개(id 8~13)
+  // 카메라 표식 (P2). 위 띠 8개(id 0~7), 아래 띠 6개(id 8~13). quiet = 사방 흰 여백(px)
   markers: {
     dict: 'ARUCO_MIP_36h12',
     size: MARKER.size,
+    quiet: MARKER.quiet,
     layout: markerLayout({ stage, paint, band, ...MARKER }),
   },
+  // 보정 점 9개 (무대 좌표). 운영자 화면 '보정 점' 또는 표시 화면 G 키로 켠다. 녹화 파일에도 들어간다
+  calibDots: { points: calibDotsLayout(paint), dot: 24, ring: 8 },
   // 투사면 실제 가로 길이(m). 과녁 크기(지름 20cm) 계산에 씀
   physicalWidthM: num('PHYSICAL_WIDTH_M', 3.0),
 

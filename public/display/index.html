@@ -77,6 +77,15 @@
   #hud kbd { font: 600 13px Pretendard; background: #eee; border-radius: 4px; padding: 1px 6px; }
   .hidden { display: none !important; }
 
+  /* 카메라 표식 (P2): 띠 위 흰 사각형(표식 + 사방 흰 여백). 순수 흑백·정수 px. 켜지면 위 띠 로고를 숨긴다 */
+  .marker-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+  .marker { position: absolute; }
+  .marker svg { display: block; }
+  body.markers-on .brand-mark { visibility: hidden; }
+  /* 보정 점 (P2): 그림 영역 10/50/90% 3×3. 검은 원 + 흰 테두리 (크기는 config.calibDots) */
+  #calib-dots { position: absolute; inset: 0; pointer-events: none; }
+  .calib-dot { position: absolute; border-radius: 50%; background: #000; }
+
   /* 카메라 표식 자리 (?slots=1에서만) */
   .slot-mark { position: absolute; box-sizing: border-box; border: 2px dashed rgba(236,58,109,.8); color: rgba(236,58,109,.9);
     font: 700 22px Pretendard, sans-serif; display: grid; place-items: center; z-index: 4; pointer-events: none; }
@@ -97,6 +106,7 @@
   <div id="paint-area">
     <canvas id="paint"></canvas>
     <div id="target-layer"></div>
+    <div id="calib-dots" hidden></div>
     <div id="cursors"></div>
   </div>
   <div id="band-bottom" class="band">
@@ -112,7 +122,8 @@
     <div>참여 <b id="hud-active">0</b> / <span id="hud-max">10</span> · 대기 <b id="hud-queue">0</b></div>
     <div>선 고정 <b id="hud-dry">0</b> · 작업 중 <b id="hud-wet">0</b></div>
     <div style="font-size:14px;color:var(--muted);margin-top:6px">
-      <kbd>H</kbd> 정보 <kbd>Q</kbd> QR <kbd>C</kbd> 투사 보정 <kbd>F</kbd> 전체화면</div>
+      <kbd>H</kbd> 정보 <kbd>Q</kbd> QR <kbd>C</kbd> 투사 보정 <kbd>F</kbd> 전체화면<br>
+      <kbd>M</kbd> 카메라 표식 <kbd>G</kbd> 보정 점</div>
   </div>
 </div>
 <div id="error" class="hidden"></div>

@@ -8,12 +8,27 @@ import { logoSvg } from '/shared/logo.js';
 import { createClock } from '/shared/clock.js';
 import { createRing, summarize } from '/shared/latency.js';
 import { createTrack } from '/shared/interp.js';
+import { createMarkerBand, createCalibDots } from './markers.js';
 
 const $ = (id) => document.getElementById(id);
 $('logo').innerHTML = logoSvg(34);
 // 띠 배경 = 렌더러의 빈 종이색과 같은 색
 document.documentElement.style.setProperty('--paper', `rgb(${PAPER.map((v) => Math.round(v * 255)).join(' ')})`);
 const q = new URLSearchParams(location.search); // 튜닝: ?mixT=0.5&glaze=0.22, 표식 자리 보기: ?slots=1, 커서 보간 끄기: ?interp=0
+// 카메라 표식 (P2): camMode가 auto면 띄운다. M 키는 이 화면에서만 지금 상태를 뒤집는다 (camMode가 바뀌면 다시 따름)
+let camMode = 'off';
+let markerOverride = null; // null | true | false
+let markerBand = null;
+// 보정 점 (P2): 운영자 토글을 따르고, G 키는 이 화면에서만 뒤집는다
+let dotsOn = false;
+let dotsOverride = null;
+let calibDots = null;
+function applyMarkers() {
+  const on = markerOverride ?? camMode === 'auto';
+  markerBand?.show(on);
+  document.body.classList.toggle('markers-on', on);
+  calibDots?.show(dotsOverride ?? dotsOn);
+}
 
 const showError = (msg) => {
   $('error').textContent = msg;
@@ -50,11 +65,13 @@ function setupStage(c) {
   snapCanvas.width = W;
   snapCanvas.height = H;
   warp = createWarp($('stage'), c.stage.w, c.stage.h); // 투사 보정은 무대 전체(띠 포함)에 건다
+  markerBand = createMarkerBand({ markers: c.markers, paint: c.paint, bandTop: $('band-top'), bandBottom: $('band-bottom') });
+  calibDots = createCalibDots($('calib-dots'), c.calibDots, c.paint);
   if (q.get('slots') === '1') drawMarkerSlots(c.markers);
   requestAnimationFrame(frame);
 }
 
-/** 카메라 표식 자리를 점선 사각형과 ID로 보여 준다 (P2 전 배치 확인용) */
+/** 카메라 표식 자리를 점선 사각형과 ID로 보여 준다 (배치 확인용. 표식과 함께 켜도 됨) */
 function drawMarkerSlots(markers) {
   for (const [id, x, y] of markers?.layout || []) {
     const el = document.createElement('div');
@@ -278,6 +295,9 @@ socket.on('config', (c) => {
     for (const [fn, msg] of early.splice(0)) fn(msg);
     renderCalibs();
   }
+  camMode = c.camMode === 'auto' ? 'auto' : 'off';
+  dotsOn = !!c.calibDotsOn;
+  applyMarkers();
   clearInterval(sampleTimer);
   sampleTimer = setInterval(sample, c.brightnessIntervalMs);
   setTimeout(sample, 1000);
@@ -444,6 +464,17 @@ socket.on('connect', () => {
   if (renderer) renderCalibs();
 });
 socket.on('disconnect', () => showError('서버 연결이 끊겼습니다. 다시 연결하는 중…'));
+// 운영자 토글 (P2): 카메라 모드·보정 점. 바뀌면 이 화면의 M·G 키 설정은 버리고 서버 값을 따른다
+socket.on('camMode', ({ camMode: m }) => {
+  camMode = m === 'auto' ? 'auto' : 'off';
+  markerOverride = null;
+  applyMarkers();
+});
+socket.on('calibDots', ({ on }) => {
+  dotsOn = !!on;
+  dotsOverride = null;
+  applyMarkers();
+});
 
 // ── 단축키 ──
 addEventListener('keydown', (e) => {
@@ -453,6 +484,8 @@ addEventListener('keydown', (e) => {
   else if (k === 'c') warp?.toggle();
   else if (k === 'r' && document.body.classList.contains('warp-editing')) warp?.reset();
   else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (k === 'm' && markerBand) { markerOverride = !markerBand.shown; applyMarkers(); }
+  else if (k === 'g' && calibDots) { dotsOverride = !calibDots.shown; applyMarkers(); }
 });
 
 // 테스트·디버그용
@@ -464,4 +497,5 @@ window.gyeopbit = {
   cursors: () => [...cursorEls].map(([id, c]) => ({ id, samples: c.track.samples.length, delay: c.track.delay() })),
   calibs: () => [...calibs].map(([id, c]) => ({ id, ...c })),
   measure: () => measure(renderer.readPixels()),
+  markers: () => ({ camMode, shown: !!markerBand?.shown, dots: !!calibDots?.shown }),
 };
