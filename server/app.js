@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Gallery } from './gallery.js';
 import { createStore } from './store.js';
+import { createSettings } from './settings.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -70,9 +71,21 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   const displays = io.of('/display');
   const admins = io.of('/admin');
 
+  // 운영자 설정 (P2 V-1): data/settings.json → 환경변수 → 기본값 순서 (Q2 = 가)
+  const settings = createSettings(cfg);
+  const eff = settings.load();
+  const persist = (patch) => {
+    try {
+      settings.set(patch);
+    } catch (e) {
+      console.warn(`[settings] 저장 실패 (${e.message}). 이번 실행 동안만 적용됩니다`);
+    }
+  };
+
   // ─── 규칙 엔진과 소켓 연결 ───
   let stateDirty = false;
-  const gallery = new Gallery(cfg, {
+  const galleryCfg = { ...cfg, aimEngine: eff.aimEngine, camMode: eff.camMode, targetTest: { ...cfg.targetTest, distanceM: eff.targetDistanceM } };
+  const gallery = new Gallery(galleryCfg, {
     emit(type, payload, clientId) {
       switch (type) {
         case 'status':
@@ -85,6 +98,11 @@ export function startServer(cfg, { port = cfg.port } = {}) {
         case 'engine': // 운영자 토글 (P1): 폰은 새로 시작하는 참여부터 이 엔진을 쓴다
           console.log(`[engine] 기본 입력 엔진 → ${payload.engine}`);
           phones.emit('engine', payload);
+          break;
+        case 'camMode': // 운영자 토글 (P2): 표시 화면은 표식을 띄우거나 숨기고, 폰은 cam 엔진 허용 여부를 바꾼다
+          console.log(`[camMode] 카메라 모드 → ${payload.camMode}`);
+          displays.emit('camMode', payload);
+          phones.emit('camMode', payload);
           break;
         case 'mode':
           console.log(`[mode] ${payload.from} → ${payload.mode} (L*=${payload.value.toFixed(1)})`);
@@ -123,6 +141,15 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     gallery.load(data);
     console.log(`[store] 캔버스 복구: 선 ${gallery.dryOrder.length}개, 색 ${gallery.colors.size}명`);
   }
+  // 과녁 표(메모리)를 오늘 기록 파일에서 다시 채운다. 운영자가 '결과 초기화'한 시각 뒤의 시도만 (P2 V-1)
+  try {
+    const n = gallery.restoreTargetResults(store.readTargetTests(), settings.targetResetAt);
+    if (n) console.log(`[targettest] 오늘 과녁 기록 ${n}개를 운영자 표에 다시 채움`);
+  } catch (e) {
+    console.warn(`[targettest] 오늘 기록을 읽지 못했습니다 (${e.message})`);
+  }
+  const srcNote = (k) => ({ file: 'settings.json', env: '환경변수', default: '기본값' })[settings.source(k)];
+  console.log(`[settings] 엔진 ${gallery.aimEngine}(${srcNote('aimEngine')}) · 측정 거리 ${gallery.targetDistanceM}m(${srcNote('targetDistanceM')}) · 카메라 ${gallery.camMode}(${srcNote('camMode')})`);
   const save = () => {
     try {
       return store.save(gallery.serialize());
@@ -133,12 +160,15 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     }
   };
 
+  // 운영자 화면 상태 = 규칙 엔진 상태 + 설정의 출처 (P2)
+  const adminState = () => ({ ...gallery.adminState(), settings: settings.describe() });
+
   // 상태 요약은 최대 4회/초로 묶어서 보낸다.
   timers.push(setInterval(() => {
     if (!stateDirty) return;
     stateDirty = false;
     displays.emit('state', gallery.publicState());
-    admins.emit('state', gallery.adminState());
+    admins.emit('state', adminState());
   }, 250));
 
   // 커서는 cfg.cursorMs(33ms = 30fps)마다 묶어서 보낸다 (유실돼도 괜찮음). 폰이 30Hz로 보내므로 이보다 느리면 안 된다.
@@ -262,7 +292,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     next(new Error('unauthorized'));
   });
   admins.on('connection', (socket) => {
-    socket.emit('state', gallery.adminState());
+    socket.emit('state', adminState());
     const log = (what) => console.log(`[admin] ${what}`);
     socket.on('deleteUser', ({ clientId }, ack) => {
       const n = gallery.deleteUser(clientId);
@@ -287,20 +317,52 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     });
     socket.on('targetReset', (_, ack) => {
       gallery.resetTargetResults();
+      persist({ targetResetAt: gallery.now() }); // 다시 켜도 초기화 전 시도는 표에 채우지 않는다
       log('과녁 테스트 결과 초기화 (파일 기록은 그대로)');
       ack?.({ ok: true });
     });
     socket.on('targetResults', (_, ack) => ack?.(gallery.targetResults));
-    // P1: 측정 거리(m), 기본 입력 엔진 (새로 시작하는 참여부터)
+    // P1: 측정 거리(m), 기본 입력 엔진 (새로 시작하는 참여부터). P2: 바꾸면 data/settings.json에 남는다
     socket.on('targetDistance', (msg, ack) => {
       const ok = gallery.setTargetDistance(msg?.m);
-      if (ok) log(`과녁 측정 거리 ${gallery.targetDistanceM}m`);
+      if (ok) {
+        persist({ targetDistanceM: gallery.targetDistanceM });
+        log(`과녁 측정 거리 ${gallery.targetDistanceM}m`);
+      }
       ack?.({ ok, distanceM: gallery.targetDistanceM });
     });
     socket.on('setEngine', (msg, ack) => {
       const ok = gallery.setAimEngine(msg?.engine);
-      if (ok) log(`기본 입력 엔진 ${gallery.aimEngine}`);
+      if (ok) {
+        persist({ aimEngine: gallery.aimEngine });
+        log(`기본 입력 엔진 ${gallery.aimEngine}`);
+      }
       ack?.({ ok, engine: gallery.aimEngine });
+    });
+    // P2: 카메라 모드 'off' | 'auto'
+    socket.on('setCamMode', (msg, ack) => {
+      const ok = gallery.setCamMode(msg?.camMode);
+      if (ok) {
+        persist({ camMode: gallery.camMode });
+        log(`카메라 모드 ${gallery.camMode}`);
+      }
+      ack?.({ ok, camMode: gallery.camMode, engine: gallery.aimEngine });
+    });
+    // P2: 운영자 설정을 환경변수(없으면 기본값)로 되돌린다 = settings.json에서 그 값들을 지운다
+    socket.on('revertSettings', (_, ack) => {
+      let v;
+      try {
+        v = settings.revert();
+      } catch (e) {
+        console.warn(`[settings] 되돌리기 저장 실패 (${e.message})`);
+        v = settings.values();
+      }
+      gallery.setCamMode(v.camMode);
+      gallery.setAimEngine(v.aimEngine);
+      gallery.setTargetDistance(v.targetDistanceM);
+      stateDirty = true;
+      log(`설정 되돌리기: 엔진 ${gallery.aimEngine} · 측정 거리 ${gallery.targetDistanceM}m · 카메라 ${gallery.camMode}`);
+      ack?.({ ok: true, settings: settings.describe() });
     });
   });
 

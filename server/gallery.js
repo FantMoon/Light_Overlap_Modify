@@ -61,6 +61,8 @@ export class Gallery {
     this.targetDistanceM = numIn(this.tt.distanceM, 0.1, 100) ?? 3; // 운영자 화면 '측정 거리(m)'. 시도마다 기록
     // 입력 엔진 (P1): 폰이 새로 참여할 때 쓰는 기본 엔진. 운영자 토글로 바뀐다 (그리는 중인 사람에겐 적용하지 않음).
     this.aimEngine = SRC.has(cfg.aimEngine) ? cfg.aimEngine : 'aim';
+    // 카메라 모드 (P2): 'off' | 'auto'. auto면 표시 화면이 표식을 띄운다.
+    this.camMode = cfg.camMode === 'auto' ? 'auto' : 'off';
     this.pulseCfg = { minIntervalMs: 2000, ...cfg.pulse };
     this.clearCanvas(false);
   }
@@ -484,6 +486,18 @@ export class Gallery {
   }
 
   /**
+   * 서버를 켤 때 과녁 표를 다시 채운다 (P2 V-1): 오늘 기록 파일의 시도 중 since(ms, 운영자 '결과 초기화' 시각) 뒤의 것.
+   * 형식이 맞지 않는 줄은 버린다. @returns 채운 개수
+   */
+  restoreTargetResults(records = [], since = null) {
+    const ok = (r) => r && typeof r === 'object' && typeof r.success === 'boolean' && Number.isFinite(r.distanceCm)
+      && (since == null || Date.parse(r.t) > since);
+    this.targetResults = records.filter(ok).slice(-this.tt.keep);
+    this.emitState();
+    return this.targetResults.length;
+  }
+
+  /**
    * 입력 방식별 요약: 시도 수, 성공 수, 성공률(0~1), 평균 거리(cm).
    * byMethodDistance: 입력 방식(aim·gyro·touch) × 측정 거리(m)별 같은 요약 (개선 전후 비교표, P1)
    */
@@ -535,6 +549,17 @@ export class Gallery {
     return true;
   }
 
+  /** 운영자 토글 (P2): 카메라 모드 'off' | 'auto'. 바뀌면 'camMode' 알림 (표시 화면·폰). @returns 받아들였는가 */
+  setCamMode(mode) {
+    if (mode !== 'off' && mode !== 'auto') return false;
+    if (mode !== this.camMode) {
+      this.camMode = mode;
+      this.emit('camMode', { camMode: mode });
+      this.emitState();
+    }
+    return true;
+  }
+
   /**
    * 폰의 보정 단계: 0 = 왼쪽 위, 1 = 오른쪽 아래, 2 = 가운데(빨리 시작), null = 끝.
    * 표시 화면은 그림 영역의 해당 자리에 그 사람 색의 링을 띄운다. 보정 중에는 커서를 숨긴다.
@@ -569,7 +594,8 @@ export class Gallery {
 
   /**
    * 폰이 알려 주는 입력 정보 (inputlog용, 사진·영상·얼굴 정보 없음). 참여 중일 때만 받는다. 받을 때마다 통째로 바꾼다.
-   * { engine, fallbackFrom, sensorQ: {hz, noiseDegS, gravity, unit, ok, failReason}, calib: {kx, ky, count, mode, at}, recenter, lost }
+   * { engine, fallbackFrom, sensorQ: {hz, noiseDegS, gravity, unit, ok, failReason}, calib: {kx, ky, count, mode, at}, recenter, lost, unitGuessed }
+   * P2 추가: unitGuessed = rotationRate 단위를 정하지 못해 보정이 2번 실패해서 deg/s로 보고 진행함
    */
   setInputInfo(clientId, info = {}) {
     const p = this.participants.get(clientId);
@@ -597,6 +623,7 @@ export class Gallery {
       },
       recenter: intIn(info.recenter, 0, 1e6) ?? 0,
       lost: intIn(info.lost, 0, 1e6) ?? 0,
+      unitGuessed: info.unitGuessed === true,
     };
     this.emitState();
     return true;
@@ -641,6 +668,7 @@ export class Gallery {
   /**
    * 참여 1회 요약 (data/inputlog/YYYY-MM-DD.jsonl 한 줄). 사진·영상·얼굴 정보는 넣지 않는다.
    * P1 추가: engine, sensorQ, calib {kx, ky, count, lastAgeS, mode}, recenter, lost, fallbackFrom, qMean
+   * P2 추가: unitGuessed (자이로 단위를 추정으로 정함, 그때만 true)
    */
   inputLogRecord(p, reason, strokes) {
     const now = this.now();
@@ -667,6 +695,7 @@ export class Gallery {
       lost: input.lost ?? 0,
       fallbackFrom: input.fallbackFrom ?? null,
       qMean: p.qN ? round2(p.qSum / p.qN) : null,
+      unitGuessed: input.unitGuessed === true,
     };
   }
 
@@ -775,6 +804,7 @@ export class Gallery {
       }),
       latency: this.latencySummary(),
       aimEngine: this.aimEngine,
+      camMode: this.camMode,
       target: {
         ...this.targetState(),
         summary: this.targetSummary(),

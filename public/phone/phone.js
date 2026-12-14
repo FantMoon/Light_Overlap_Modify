@@ -263,7 +263,7 @@ async function decideInputMode() {
   fallbackFrom = null;
   sensorQ = null;
   // 입력 기록은 참여 단위. 자이로 기준은 시간이 지나면 수평 방향이 흐르므로 새 참여마다 다시 맞춘다 (aim은 P0처럼 유지)
-  calibInfo = null; recenterCount = 0; lostCount = 0; lostActive = false;
+  calibInfo = null; recenterCount = 0; lostCount = 0; lostActive = false; unitGuessed = false;
   gyro.core.clearCalibration();
   if (engine === 'gyro') return prepareGyro();
   if (engine === 'touch') { inputMode = 'touch'; pointEngine = null; return; }
@@ -418,7 +418,11 @@ $('btn-recalib').onclick = () => { recenterCount++; show(inputMode === 'gyro' ? 
 // 두 점이 너무 가깝거나(5° 미만) 감도가 기본값의 0.3~3배를 벗어나면 '다시 해 주세요'로 처음부터.
 let calibInfo = null; // { kx, ky, count, mode: '2pt' | 'quick' | null(aim), at: 서버 시계 ms, atLocal: performance.now() }
 let recenterCount = 0; // '다시 맞추기'를 누른 횟수
-const gcal = { step: 0, quick: false, d1: null, cp: null, unitVersion: 0, retry: false };
+// 단위 추정 (P2 V-4): rotationRate 단위를 정하지 못한 채 2점 보정이 unitFailMax번 연달아 실패하면
+// 표준 단위(deg/s)로 보고 진행한다 (두 탭 방향의 가운데 + 기본 감도 = 빨리 시작과 같은 보정, pointer.q 0.5). inputlog에 unitGuessed
+const UNIT_FAIL_MAX = 2;
+let unitGuessed = false;
+const gcal = { step: 0, quick: false, d1: null, cp: null, unitVersion: 0, retry: false, unitFails: 0 };
 let calibStepSent; // 서버에 마지막으로 알린 보정 단계 (재접속 때 다시 알린다)
 function emitCalib(step) {
   calibStepSent = step;
@@ -426,7 +430,7 @@ function emitCalib(step) {
 }
 function enterGcalib() {
   setHold(false);
-  Object.assign(gcal, { step: 0, quick: false, d1: null, cp: null, retry: false });
+  Object.assign(gcal, { step: 0, quick: false, d1: null, cp: null, retry: false, unitFails: 0 });
   hideChip();
   renderGcalib();
   if (gyro.running) emitCalib(0); // 센서를 아직 안 켰으면(새로고침 뒤) 첫 탭에서 켠 다음에
@@ -482,10 +486,25 @@ $('gcal-tap').onclick = async () => {
   }
   core.unitCompare(gcal.cp); // 두 탭 사이 움직임으로 rotationRate 단위를 확인 (바뀌면 첫 점은 못 쓴다)
   if (core.stats.unitVersion !== gcal.unitVersion) return gcalRetry('rotationRate 단위가 바뀜');
-  const res = solveTwoPoint(gcal.d1, core.captureDir() || d, { W: PW, H: PH, fovXDeg: c.defaultFovXDeg, kRange: c.kRange, minAngleDeg: c.minAngleDeg });
-  if (!res.ok) return gcalRetry(`${res.reason} (두 점 ${res.angle?.toFixed(1)}°${res.Kx ? `, Kx ${res.Kx.toFixed(0)} Ky ${res.Ky.toFixed(0)}` : ''})`);
+  const d2 = core.captureDir() || d;
+  const res = solveTwoPoint(gcal.d1, d2, { W: PW, H: PH, fovXDeg: c.defaultFovXDeg, kRange: c.kRange, minAngleDeg: c.minAngleDeg });
+  if (!res.ok) {
+    const why = `${res.reason} (두 점 ${res.angle?.toFixed(1)}°${res.Kx ? `, Kx ${res.Kx.toFixed(0)} Ky ${res.Ky.toFixed(0)}` : ''})`;
+    // 단위를 아직 못 정했으면(움직임·두 탭으로 판별 안 됨) 실패를 센다. 정해졌으면 사람이 잘못 겨눈 것이므로 세지 않는다.
+    gcal.unitFails = core.stats.unitSource === 'default' ? gcal.unitFails + 1 : 0;
+    if (gcal.unitFails >= UNIT_FAIL_MAX) return finishUnitGuessed(gcal.d1, d2, why);
+    return gcalRetry(why);
+  }
   finishGyroCalib(res);
 };
+/** V-4: 단위를 모른 채 2번 연속 실패 → deg/s(표준)로 보고 두 탭 방향의 가운데를 화면 가운데로 (기본 감도, q 0.5) */
+function finishUnitGuessed(d1, d2, why) {
+  unitGuessed = true;
+  const s = d1 && d2 ? [d1[0] + d2[0], d1[1] + d2[1], d1[2] + d2[2]] : d2 || d1;
+  const center = Math.hypot(...s) > 1e-6 ? s : d2;
+  console.log(`[gyro] rotationRate 단위를 정하지 못해 보정이 ${UNIT_FAIL_MAX}번 실패 (${why}) → deg/s로 보고 진행 (빨리 시작과 같은 보정, q ${gcfg.quality.quick})`);
+  finishGyroCalib(quickCalibration(center, { W: PW, H: PH, fovXDeg: gyro.core.options.calib.defaultFovXDeg }));
+}
 $('gcal-quick').onclick = () => {
   Object.assign(gcal, { quick: true, step: 0, d1: null, cp: null, retry: false });
   if (gyro.running) emitCalib(2);
@@ -526,6 +545,7 @@ function sendInputInfo() {
     calib: calibInfo && { kx: calibInfo.kx, ky: calibInfo.ky, count: calibInfo.count, mode: calibInfo.mode, at: calibInfo.at },
     recenter: recenterCount,
     lost: lostCount,
+    unitGuessed, // P2 V-4: rotationRate 단위를 정하지 못해 deg/s로 보고 진행했다
   });
 }
 
@@ -641,6 +661,10 @@ let lastMsg = '';
 let lastXY = null;
 let lastToolKey = '';
 let wasDown = false;
+// 정지 패킷 (P2 V-2): 움직여서 보낸 뒤 마지막 전송 위치에서 minMovePx 미만으로 stopAfterMs 머물면 지금 위치를 1번 보낸다.
+// 표시 화면은 마지막 두 샘플의 속도로 외삽하므로, 움직이던 도중의 샘플이 마지막이면 커서가 앞으로 튀어 나간 채 남는다.
+let stillSince = null; // 마지막 전송 위치에서 minMovePx 미만으로 머물기 시작한 시각
+let stopPending = false; // 움직여서 보낸 뒤 아직 정지 패킷을 보내지 않았다
 const period = (hz) => (1000 / hz) * 0.85; // 화면 주사율(60Hz) 프레임 경계에 걸려 한 프레임 늦어지지 않도록 조금 여유
 function readGyro(now) {
   const r = gyro.core.read(now);
@@ -686,13 +710,20 @@ function loop(now) {
   const changed = key !== lastMsg;
   const since = now - lastSent;
   let send = false;
-  if (down !== wasDown) send = true; // 누름/뗌은 바로 보낸다
-  else if (down) send = changed && since >= period(gcfg.sendHzDraw);
+  if (down !== wasDown) { // 누름/뗌은 바로 보낸다. 뗀 뒤 가만히 있으면 정지 패킷도
+    send = true;
+    stopPending = !down;
+    stillSince = null;
+  } else if (down) send = changed && since >= period(gcfg.sendHzDraw);
   else if (inputMode !== 'touch') {
     // 겨누는 위치(커서)만 표시
     const moved = !lastXY || Math.hypot((msg.x - lastXY.x) * PW, (msg.y - lastXY.y) * PH) >= gcfg.minMovePx;
     const toolChanged = toolKey !== lastToolKey; // 커서 모양(지우개·굵기)은 바로 바뀌어야 한다
-    send = ((moved || toolChanged) && since >= period(gcfg.sendHzAim)) || since >= gcfg.heartbeatMs;
+    if (moved) stillSince = null;
+    else if (stillSince == null) stillSince = now;
+    const stop = stopPending && stillSince != null && now - stillSince >= (gcfg.stopAfterMs ?? 100);
+    send = ((moved || toolChanged) && since >= period(gcfg.sendHzAim)) || since >= gcfg.heartbeatMs || stop;
+    if (send) stopPending = moved; // 움직여서 보냈으면 멈췄을 때 정지 패킷을 1번 더
   }
   if (!send) return;
   // 지연 측정(P0-2): t = 보낸 시각(서버 시계 기준), src = 입력 방식, q = 입력 품질
@@ -760,6 +791,7 @@ const debugInfo = () => ({
   serverEngine,
   recenter: recenterCount,
   lost: lostCount,
+  unitGuessed,
 });
 if (params.get('debug') === 'gyro') mountGyroDebug(gyro, debugInfo, t('debugRecord'));
 

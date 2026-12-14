@@ -14,19 +14,42 @@ test('interp: 샘플 사이는 직선 보간이고, 단조로운 입력이면 �
   assert.deepEqual(sampleAt(s, 16.5), { x: 5, y: 2.5 });
   assert.deepEqual(sampleAt(s, 66), { x: 30, y: 6 });
   let prev = sampleAt(s, -50);
-  for (let T = -50; T <= 250; T += 1) {
+  // 외삽이 끝나는 last.t + 50ms까지 (그 뒤로는 마지막 샘플로 되돌아온다: P2 V-2, 아래 시험)
+  for (let T = -50; T <= 150; T += 1) {
     const p = sampleAt(s, T);
     assert.ok(p.x >= prev.x - 1e-9 && p.y >= prev.y - 1e-9, `T=${T}`);
     prev = p;
   }
 });
 
-test('interp: 최신 샘플 뒤로는 마지막 속도로 최대 50ms만 외삽하고 멈춘다 (과도한 외삽 없음)', () => {
+test('interp: 최신 샘플 뒤로는 마지막 속도로 최대 50ms만 외삽하고, 그 뒤 80ms에 걸쳐 마지막 샘플로 되돌아온다', () => {
   const s = [{ t: 0, x: 0, y: 0 }, { t: 33, x: 33, y: 0 }]; // 1px/ms
   assert.deepEqual(sampleAt(s, 53), { x: 53, y: 0 });
-  assert.deepEqual(sampleAt(s, 83), { x: 83, y: 0 });
-  assert.deepEqual(sampleAt(s, 500), { x: 83, y: 0 }, '50ms 넘게는 가지 않는다');
+  assert.deepEqual(sampleAt(s, 83), { x: 83, y: 0 }, '외삽 최대 50ms');
+  assert.ok(Math.abs(sampleAt(s, 123).x - 58) < 1e-9, '되돌아오는 중간 (smoothstep 절반)');
+  assert.deepEqual(sampleAt(s, 163), { x: 33, y: 0 }, '50 + 80ms 뒤에는 마지막 샘플');
+  assert.deepEqual(sampleAt(s, 500), { x: 33, y: 0 }, '그 뒤로도 마지막 샘플에 머문다');
   assert.deepEqual(sampleAt(s, -100), { x: 0, y: 0 }, '가장 오래된 샘플 앞으로도 외삽하지 않는다');
+  // 되돌아오는 동안 프레임(16ms)마다 크게 튀지 않는다
+  let prev = sampleAt(s, 83).x;
+  for (let T = 83; T <= 170; T += 16) {
+    const x = sampleAt(s, T).x;
+    assert.ok(x <= prev + 1e-9 && prev - x < 20, `T=${T}: ${prev} → ${x}`);
+    prev = x;
+  }
+});
+
+test('interp: 폰이 멈춘 뒤 커서의 최종 위치는 마지막 샘플과 같다 (정지 패킷이 있든 없든)', () => {
+  // 30Hz로 오른쪽으로 움직이다 멈춤: 마지막 전송은 움직이는 도중의 위치
+  const moving = createTrack();
+  for (let i = 0; i <= 10; i++) moving.push({ t: i * 33, x: i * 10, y: 50 }, i * 33);
+  const end = 10 * 33;
+  const settle = moving.at(end + moving.delay() + 50 + 80 + 1);
+  assert.deepEqual(settle, { x: 100, y: 50 }, '하트비트를 기다리지 않아도 마지막 샘플로 돌아온다');
+  // 정지 패킷(100ms 뒤, 같은 자리 근처)이 오면 그 위치에서 멈춘다
+  moving.push({ t: end + 100, x: 100.3, y: 50 }, end + 100);
+  const stop = moving.at(end + 100 + moving.delay() + 200);
+  assert.deepEqual(stop, { x: 100.3, y: 50 });
 });
 
 test('interp: 샘플 간격이 300ms를 넘으면 보간 없이 새 위치로 바로 옮기고, 그 뒤로 외삽하지 않는다', () => {

@@ -103,7 +103,7 @@ export function mountGyroDebug(gyro, info, recordLabel = '기록') {
       `Hz ${f(s.hz)} · dt± ${f(s.dtJitterMs, 2)}ms · n ${s.count}`,
       `|ω| ${f(s.omegaDegS, 2)}°/s · bias ${s.biasDegS.map((v) => f(v, 2)).join(' ')}`,
       `grav err ${f(s.gravErrDeg, 2)}° ${s.gravityCorrection ? 'corr' : 'free'}${s.still ? ' · still' : ''}${s.drawing ? ' · draw' : ''}`,
-      `sign ${s.sign == null ? '?' : s.sign > 0 ? '+' : '−'} (${s.signSource ?? '…'}) · unit ${s.unit} (${s.unitSource}${s.unitRatio ? ` ${s.unitRatio.toFixed(3)}` : ''})`,
+      `sign ${s.sign == null ? '?' : s.sign > 0 ? '+' : '−'} (${s.signSource ?? '…'}) · unit ${s.unit} (${s.unitSource}${s.unitRatio ? ` ${s.unitRatio.toFixed(3)}` : ''})${i.unitGuessed ? ' · GUESSED' : ''}`,
       `sensorQ ${q ? `${q.ok ? 'ok' : `FAIL ${q.failReason}`} ${f(q.hz, 0)}Hz ${f(q.noiseDegS, 2)}°/s g ${f(q.gravity, 2)}` : '–'}`,
       `K ${c ? `${f(c.kx, 0)}/${f(c.ky, 0)} ${c.mode}` : '–'} · 보정 ${i.calibAgeS == null ? '–' : `${f(i.calibAgeS, 0)}s 전`}${s.gapSinceCalib ? ' · 끊김' : ''}`,
       `x ${f(i.pos?.rawX, 3)} y ${f(i.pos?.rawY, 3)}${i.pos?.outside ? ' behind' : ''}${i.pos?.lost ? ' LOST' : ''}`,

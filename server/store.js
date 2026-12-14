@@ -132,5 +132,19 @@ export function createStore(cfg) {
     latestSnapshotPath: () => path.join(snapDir, 'latest.jpg'),
     appendInputLog: (record) => appendLine(inputLogDir, record),
     appendTargetTest: (record) => appendLine(targetTestDir, record),
+    /**
+     * 오늘(또는 day) 과녁 기록을 읽는다 (P2 V-1: 서버를 켤 때 운영자 표를 다시 채움).
+     * 파일이 없으면 빈 목록, 깨진 줄은 건너뛴다.
+     */
+    readTargetTests(day = dateKey()) {
+      const file = path.join(targetTestDir, `${day}.jsonl`);
+      if (!fs.existsSync(file)) return [];
+      const out = [];
+      for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try { out.push(JSON.parse(line)); } catch { /* 쓰다 끊긴 줄 */ }
+      }
+      return out;
+    },
   };
 }

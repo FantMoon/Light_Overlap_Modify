@@ -67,6 +67,7 @@ function drawMarkerSlots(markers) {
 
 // ── 선 모델 (서버 상태의 사본) ──
 const strokes = new Map();
+const liveStroke = new Map(); // 커서 id(clientId 앞 8자) → 지금 그리는 획 id (stroke:start에서). 누르는 동안 커서 링을 이 획 끝에 붙인다 (V-3)
 let dryOrder = [];
 let wetOrder = [];
 
@@ -147,6 +148,7 @@ onCanvas('canvas:full', (st) => {
 onCanvas('stroke:start', (s) => {
   const st = addStroke(s);
   wetOrder.push(st.id);
+  if (s.clientId) liveStroke.set(s.clientId.slice(0, 8), st.id); // 커서 링을 이 획 끝에 붙인다 (V-3)
   const p = st.px[0];
   dabQueue.push([st, p, p, null]);
   noteT(s.t);
@@ -287,16 +289,24 @@ socket.on('config', (c) => {
 // 받은 위치로 바로 옮기지 않고, 커서마다 최근 샘플 4개를 두고 'serverNow() − 지연' 시각의 위치를 매 프레임 그린다 (P1, interp.js).
 // 샘플 시각은 폰이 보낸 t(서버 시계 기준). t가 없거나 시계를 아직 못 맞췄으면 받은 시각으로 대신한다.
 // 누름·도구·굵기·색은 보간하지 않고 받은 즉시 바꾼다.
-const cursorEls = new Map(); // id → { el, track }
+// 그리는 중(펜을 누르고 있음)에는 커서 링을 보간 위치가 아니라 그 사람 획의 마지막 점에 붙인다 (P2 V-3).
+// 보간은 70ms쯤 뒤처지므로, 선 끝보다 링이 늦게 따라오는 것처럼 보이지 않게 한다. 손을 떼면 다시 보간한다. 렌더러는 그대로.
+const cursorEls = new Map(); // id → { el, track, down }
 const interpOn = q.get('interp') !== '0';
 function placeCursor(c, pos) {
   c.el.style.transform = `translate(${pos.x * W}px, ${pos.y * H}px)`;
 }
+/** 누르고 있는 펜 커서면 그 획의 마지막 점 (그림 영역 0~1), 아니면 null */
+function strokeTip(id, c) {
+  if (!c.down) return null;
+  const st = strokes.get(liveStroke.get(id));
+  const p = st?.points[st.points.length - 1];
+  return p ? { x: p[0], y: p[1] } : null;
+}
 function updateCursors() {
-  if (!interpOn) return;
   const now = clock.now();
-  for (const c of cursorEls.values()) {
-    const pos = c.track.at(now);
+  for (const [id, c] of cursorEls) {
+    const pos = strokeTip(id, c) || (interpOn ? c.track.at(now) : null);
     if (pos) placeCursor(c, pos);
   }
 }
@@ -325,13 +335,15 @@ socket.on('cursors', (list) => {
     const t = clock.synced && Number.isFinite(c.t) ? c.t : now;
     const first = !cur.track.samples.length;
     cur.track.push({ t, x: c.x, y: c.y }, now);
-    if (!interpOn || first) placeCursor(cur, c); // 처음 나타날 때는 받은 자리에 바로
+    cur.down = c.down && !eraser;
+    if (!c.down) liveStroke.delete(c.id); // 손을 뗐다: 다음 획은 stroke:start에서 다시 잡는다
+    if ((!interpOn || first) && !strokeTip(c.id, cur)) placeCursor(cur, c); // 처음 나타날 때는 받은 자리에 바로
     el.classList.toggle('down', c.down);
     el.classList.toggle('eraser', eraser);
     const ring = el.firstChild;
     ring.style.width = ring.style.height = `${size}px`;
   }
-  for (const [id, cur] of cursorEls) if (!seen.has(id)) { cur.el.remove(); cursorEls.delete(id); }
+  for (const [id, cur] of cursorEls) if (!seen.has(id)) { cur.el.remove(); cursorEls.delete(id); liveStroke.delete(id); }
 });
 
 // ── 보정 링 (P1): 폰이 2점 보정 중이면 그 사람 색 링을 겨눌 모서리에 띄운다 ──

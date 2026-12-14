@@ -77,6 +77,22 @@ function renderEngine(engine) {
   $('engine-note').textContent = engine ? `지금 기본값: ${engine}` : '';
 }
 
+// ── 운영자 설정 저장 (P2): 값마다 출처(파일/환경변수/기본값), 환경변수 값으로 되돌리기 ──
+const SOURCE_LABEL = { file: '파일', env: '환경변수', default: '기본값' };
+function renderSettings(st) {
+  if (!st) return;
+  const item = (label, s, unit = '') => `${label} <b>${esc(s.value)}${unit}</b> <small>(${SOURCE_LABEL[s.source] || s.source})</small>`;
+  const saved = st.updatedAt ? ` · 마지막 저장 ${new Date(st.updatedAt).toLocaleString('ko-KR')}` : ' · 저장된 파일 없음';
+  $('settings-note').innerHTML = `${item('엔진', st.aimEngine)} · ${item('측정 거리', st.targetDistanceM, 'm')} · ${item('카메라', st.camMode)}${saved}`;
+  const anyFile = ['aimEngine', 'targetDistanceM', 'camMode'].some((k) => st[k].source === 'file');
+  $('btn-settings-revert').disabled = !anyFile;
+  $('btn-settings-revert').title = `되돌리면: 엔진 ${st.aimEngine.base} · 측정 거리 ${st.targetDistanceM.base}m · 카메라 ${st.camMode.base}`;
+}
+$('btn-settings-revert').onclick = () => {
+  if (!confirm(`운영자가 바꾼 설정을 지우고 환경변수(없으면 기본값)로 되돌릴까요?\n${$('btn-settings-revert').title}\n엔진은 새로 시작하는 참여부터 적용됩니다.`)) return;
+  socket.emit('revertSettings', null, (r) => { if (!r?.ok) alert('되돌리지 못했습니다'); });
+};
+
 const SRC_LABEL = { aim: '겨누기 (aim)', gyro: '자이로 (gyro)', touch: '터치 (touch)' };
 function renderTarget(tg) {
   if (!tg) return;
@@ -148,6 +164,7 @@ function render(s) {
   drawChart(s.brightnessLog, s.thresholds);
   renderTarget(s.target);
   renderEngine(s.aimEngine);
+  renderSettings(s.settings);
 }
 
 function drawChart(log, th) {

@@ -6,6 +6,10 @@ const env = process.env;
 const num = (key, fallback) => (env[key] !== undefined && env[key] !== '' ? Number(env[key]) : fallback);
 /** 폰 입력 엔진 이름 (pointer.src와 같은 이름) */
 export const ENGINES = ['aim', 'gyro', 'touch'];
+/** 카메라 모드 (P2): 'off' = 표식 없음·cam 엔진 불가, 'auto' = 표식을 띄우고 cam 엔진 허용 (등급 자동 판단은 P3) */
+export const CAM_MODES = ['off', 'auto'];
+const envAimEngine = ENGINES.includes(env.AIM_ENGINE) ? env.AIM_ENGINE : null;
+const envCamMode = CAM_MODES.includes(env.CAM_MODE) ? env.CAM_MODE : null;
 
 // ── 화면 구조 (P0-3) ──
 // 무대 = 프로젝터에 나가는 전체 화면 (일반적인 1080p 16:9 기준)
@@ -109,7 +113,16 @@ export const config = {
   // 입력 엔진: 'aim'(기존 방향 센서) | 'gyro'(자이로 적분) | 'touch'.
   // 폰 주소 ?engine= → 이 값(AIM_ENGINE, 운영자 토글) 순서로 정한다. 운영자 토글은 새로 시작하는 참여부터 적용.
   // 개선 전(aim) 과녁 기준 측정이 끝날 때까지 기본은 'aim' (P1 결정 Q0 = 나). 끝나면 AIM_ENGINE=gyro로 바꾼다.
-  aimEngine: ENGINES.includes(env.AIM_ENGINE) ? env.AIM_ENGINE : 'aim',
+  aimEngine: envAimEngine || 'aim',
+  // 카메라 모드 (P2, CAM_MODE): 'off'(기본) | 'auto'. 운영자 화면에서 바꾸면 data/settings.json에 남는다.
+  camMode: envCamMode || 'off',
+  // 운영자 설정의 출처 (data/settings.json이 없을 때). 우선순위는 파일 → 환경변수 → 기본값 (P2 Q2 = 가).
+  // 측정 거리(targetTest.distanceM)는 환경변수가 없어 파일·기본값만.
+  settingSources: {
+    aimEngine: envAimEngine ? 'env' : 'default',
+    camMode: envCamMode ? 'env' : 'default',
+    targetDistanceM: 'default',
+  },
   // 자이로 엔진 (public/phone/gyro-core.js). /api/config로 폰에 전달된다. 값의 뜻은 gyro-core.js GYRO_DEFAULTS 참고.
   gyro: {
     // 전송: 조준 중(버튼 안 누름)·그리는 중 최대 Hz. 조준 중엔 무대 좌표로 minMovePx 이상 움직였을 때만, 가만히 있으면 heartbeatMs마다 1번.
@@ -117,6 +130,9 @@ export const config = {
     sendHzDraw: 30,
     minMovePx: 0.5,
     heartbeatMs: 500,
+    // 정지 패킷 (P2 V-2): 겨누는 중 minMovePx 미만 움직임이 stopAfterMs 이어지면 하트비트를 기다리지 않고 지금 위치를 1번 보낸다.
+    // 표시 화면이 움직이던 속도로 외삽한 채 멈추지 않게 (모든 겨누기 엔진 aim·gyro·cam 공통)
+    stopAfterMs: 100,
     // 출력 좌표(그림 영역 px)에 거는 One Euro 필터. 폰 주소 ?oe=minCutoff,beta로 덮어쓸 수 있다.
     oneEuro: { minCutoff: 1.2, beta: 0.03, dCutoff: 1.0 },
     kp: 1.0, // 중력 보정 이득 (1/s, Mahony식 상보 필터)
@@ -152,8 +168,9 @@ export const config = {
   pulse: { minIntervalMs: 2000, durationMs: 1200 },
   // 표시 화면 커서 보간 (public/shared/interp.js): serverNow() − delay 시각의 위치를 그린다.
   // delay = 기본 delayMs, 평균 도착 간격 × gapFactor가 더 크면 그만큼 (minDelayMs~maxDelayMs).
-  // 최신 샘플 뒤로는 maxExtrapMs까지만 외삽, 샘플 간격이 jumpGapMs를 넘으면 보간 없이 바로 이동.
-  cursorInterp: { keep: 4, delayMs: 70, minDelayMs: 40, maxDelayMs: 120, gapFactor: 1.5, maxExtrapMs: 50, jumpGapMs: 300 },
+  // 최신 샘플 뒤로는 maxExtrapMs까지만 외삽하고, 그 뒤 returnMs에 걸쳐 마지막 샘플 위치로 되돌아온다 (P2 V-2).
+  // 샘플 간격이 jumpGapMs를 넘으면 보간 없이 바로 이동.
+  cursorInterp: { keep: 4, delayMs: 70, minDelayMs: 40, maxDelayMs: 120, gapFactor: 1.5, maxExtrapMs: 50, jumpGapMs: 300, returnMs: 80 },
 
   // 저장
   autosaveMs: num('AUTOSAVE_MS', 60 * 1000),

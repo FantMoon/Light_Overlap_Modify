@@ -328,7 +328,7 @@ test('inputlog: 참여가 끝나면 요약 1건을 내보낸다 (사진·얼굴 
   g.finish('abcdefgh-1234', 'timeout');
   const rec = events.find((e) => e.type === 'inputlog').payload;
   assert.deepEqual(Object.keys(rec), ['t', 'id', 'reason', 'durationMs', 'strokes', 'pointers', 'src', 'latency', 'ua', 'lang',
-    'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean']); // P1에서 뒤 7개 추가
+    'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean', 'unitGuessed']); // P1에서 7개, P2에서 unitGuessed 추가
   assert.equal(rec.id, 'abcdefgh');
   assert.equal(rec.reason, 'timeout');
   assert.equal(rec.durationMs, 1500);

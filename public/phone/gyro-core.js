@@ -25,6 +25,7 @@ export const GYRO_DEFAULTS = {
   sendHzDraw: 30,
   minMovePx: 0.5,
   heartbeatMs: 500,
+  stopAfterMs: 100, // 정지 패킷 (P2 V-2, phone.js 전송 루프)
   oneEuro: { minCutoff: 1.2, beta: 0.03, dCutoff: 1.0 },
   kp: 1.0,
   gravity: 9.81,
