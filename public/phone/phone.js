@@ -337,7 +337,8 @@ hold.addEventListener('pointerdown', (e) => { e.preventDefault(); hold.setPointe
 for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) hold.addEventListener(ev, () => setHold(false));
 hold.addEventListener('contextmenu', (e) => e.preventDefault());
 
-// 터치 패드 (터치 모드): 패드 = 캔버스와 같은 16:9 비율
+// 터치 패드 (터치 모드): 패드 = 그림 영역과 같은 비율 (1920×800 = 2.4:1, phone.css --paint-aspect).
+// 네 모서리가 그림 영역의 네 모서리. 둥근 모서리는 바로 누를 수 없지만 누른 채 밖으로 끌면 0~1로 잘려 닿는다.
 const pad = $('pad');
 const padCtx = pad.getContext('2d');
 let touchPos = null;
