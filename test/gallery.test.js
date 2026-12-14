@@ -4,9 +4,11 @@ import { Gallery } from '../server/gallery.js';
 import { rgbToLab, lchToHex, hexToRgb, maxChroma } from '../public/shared/color.js';
 import { colorFromSamples, normCdf, NORMS } from '../public/phone/face-color.js';
 import { pointingAngles } from '../public/phone/aim.js';
+import { markerLayout, config } from '../server/config.js';
 
+// 캔버스 = 그림 영역 1920×800 (P0-3)
 const baseCfg = {
-  canvasW: 1920, canvasH: 1080, maxActive: 2, sessionMs: 10_000, graceMs: 1_000,
+  canvasW: 1920, canvasH: 800, physicalWidthM: 3, maxActive: 2, sessionMs: 10_000, graceMs: 1_000,
   recoveryEnter: 45, recoveryExit: 60, lightnessBasic: [60, 80], lightnessRecovery: [85, 95], maxChroma: 75,
   brightnessStat: 'mean', minPointDistPx: 2, eraserRadiusPx: 36, widths: { s: 8, m: 18, l: 34 }, styles: ['brush', 'marker', 'crayon'],
 };
@@ -236,4 +238,179 @@ test('겨누기: 오른쪽으로 돌리면 yaw 증가, 위로 들면 pitch 증�
   const center = pointingAngles(0, 10);
   assert.ok(pointingAngles(-10, 10).yaw > center.yaw);
   assert.ok(pointingAngles(0, 20).pitch > center.pitch);
+});
+
+// ───────────── 그림 영역 1920×800 (P0-3) ─────────────
+
+test('그림 영역 1920×800: 점 간격은 세로 800px 기준으로 거른다', () => {
+  const { g } = setup();
+  g.join('a', { hue: 0 });
+  // 세로 0.002 = 1.6px(< 2px, 버림), 0.005 = 4px(남김). 1080 기준이었다면 0.002도 2.16px로 남았을 것
+  draw(g, 'a', [[0.5, 0.5], [0.5, 0.502], [0.5, 0.505]]);
+  assert.deepEqual(g.canvasState().wet[0].points, [[0.5, 0.5], [0.5, 0.505]]);
+});
+
+test('그림 영역 1920×800: 지우개 반지름(36px + 선 굵기/2)은 px 기준이다', () => {
+  const { g } = setup();
+  g.join('a', { hue: 0 });
+  draw(g, 'a', [[0.3, 0.5], [0.7, 0.5]]); // 굵기 m=18 → 닿는 거리 45px
+  g.pointer('a', { x: 0.5, y: 0.5 + 48 / 800, down: true, tool: 'eraser' });
+  assert.equal(g.canvasState().wet.length, 1, '48px 떨어지면 지워지지 않는다');
+  g.pointer('a', { x: 0.5, y: 0.5 + 44 / 800, down: true, tool: 'eraser' });
+  assert.equal(g.canvasState().wet.length, 0, '44px면 지워진다');
+});
+
+test('markerLayout: 위 8개·아래 6개 표식이 띠 안에 있고, 서로 20px 이상 떨어지며 안내·QR 자리와 겹치지 않는다', () => {
+  const { layout } = config.markers;
+  const size = config.markers.size;
+  assert.deepEqual(layout.map(([id]) => id), [...Array(14).keys()]);
+  const bottom = layout.filter(([id]) => id >= 8);
+  for (const [, x, y] of layout) {
+    const inTop = y + size <= config.paint.y;
+    const inBottom = y >= config.paint.y + config.paint.h && y + size <= config.stage.h;
+    assert.ok(inTop || inBottom, '띠 안');
+  }
+  for (const [, x] of bottom) {
+    assert.ok(x >= config.band.guideW && x + size <= config.stage.w - config.band.qrW, '안내·QR 자리 밖');
+  }
+  for (const row of [layout.slice(0, 8), bottom]) {
+    for (let i = 1; i < row.length; i++) assert.ok(row[i][1] - (row[i - 1][1] + size) >= 20);
+  }
+  // 위 띠에 14개를 넣으면 간격이 20px보다 좁아지므로 계산 단계에서 거절한다
+  assert.throws(() => markerLayout({ stage: config.stage, paint: config.paint, band: config.band, size: 120, margin: 10, minGap: 20, top: 14, bottom: 6 }));
+});
+
+// ───────────── 지연 (P0-2) ─────────────
+
+test('손 → 서버 지연: t가 맞으면 기록하고 선 이벤트에 t를 싣는다. 잘못된 t는 무시한다', () => {
+  const { g, events } = setup();
+  g.join('a', { hue: 0 });
+  const now = g.now();
+  g.pointer('a', { x: 0.1, y: 0.1, down: true, t: now - 40, src: 'touch' });
+  for (const t of [undefined, -5, now + 10, now - 5001, '100', NaN]) g.pointer('a', { x: 0.5, y: 0.5, down: true, t, src: 'aim' });
+  g.pointer('a', { x: 0.9, y: 0.9, down: true, t: now - 100, src: 'touch' });
+  const lat = g.adminState().latency.server;
+  assert.deepEqual(lat, { p50: 40, p95: 100, n: 2 });
+  const strokeEvents = events.filter((e) => e.type.startsWith('stroke:'));
+  assert.equal(strokeEvents[0].payload.t, now - 40);
+  assert.equal(strokeEvents[1].payload.t, undefined, '잘못된 t는 넘기지 않는다');
+  assert.equal(strokeEvents.at(-1).payload.t, now - 100);
+  assert.deepEqual(g.participants.get('a').src, { aim: 6, touch: 2 });
+});
+
+test('손 → 화면 지연: 표시 화면 보고는 staleMs 안에서만 요약에 들어가고, 이상한 값은 버린다', () => {
+  const { g, advance } = setup({ latency: { staleMs: 15000 } });
+  assert.equal(g.setDisplayLatency('d1', { p50: 30, p95: -1, n: 3 }), false);
+  assert.equal(g.setDisplayLatency('d1', { p50: 30, p95: 70, n: 3 }), true);
+  g.setDisplayLatency('d2', { p50: 35, p95: 120, n: 5 });
+  assert.deepEqual(g.latencySummary().display, { p50: 35, p95: 120, n: 5 }, '여러 화면이면 p95가 가장 나쁜 화면');
+  advance(16000);
+  assert.equal(g.latencySummary().display, null);
+});
+
+// ───────────── 입력 기록·과녁 테스트 (J) ─────────────
+
+/** ms 동안 누르고 있다가 놓는다 (점마다 시간을 나눠 흘려 보냄) */
+function hold(g, advance, id, pts, ms, extra = {}) {
+  for (const [x, y] of pts) {
+    g.pointer(id, { x, y, down: true, ...extra });
+    advance(ms / pts.length);
+  }
+  g.pointer(id, { x: 0, y: 0, down: false, ...extra });
+}
+
+test('inputlog: 참여가 끝나면 요약 1건을 내보낸다 (사진·얼굴 정보 없음)', () => {
+  const { g, events, advance } = setup();
+  g.setClientInfo('abcdefgh-1234', { ua: 'u'.repeat(300), lang: 'ko' });
+  g.join('abcdefgh-1234', { hue: 0 });
+  hold(g, advance, 'abcdefgh-1234', [[0.1, 0.1], [0.2, 0.2]], 1000, { src: 'touch', t: g.now() });
+  advance(500);
+  g.finish('abcdefgh-1234', 'timeout');
+  const rec = events.find((e) => e.type === 'inputlog').payload;
+  assert.deepEqual(Object.keys(rec), ['t', 'id', 'reason', 'durationMs', 'strokes', 'pointers', 'src', 'latency', 'ua', 'lang']);
+  assert.equal(rec.id, 'abcdefgh');
+  assert.equal(rec.reason, 'timeout');
+  assert.equal(rec.durationMs, 1500);
+  assert.equal(rec.strokes, 1);
+  assert.equal(rec.pointers, 3);
+  assert.deepEqual(rec.src, { aim: 0, touch: 3 });
+  assert.equal(rec.ua.length, 160);
+});
+
+test('과녁: 지름 = 0.2m × 1920px / 3m = 128px, 가장자리에서 지름만큼 안쪽에 놓인다', () => {
+  const { g, events } = setup();
+  assert.deepEqual(g.setTargetTest(true), { on: true, id: 1, x: 960, y: 400, d: 128 });
+  assert.ok(events.some((e) => e.type === 'target' && e.payload.on));
+  const lo = setup();
+  lo.g.random = () => 0;
+  assert.deepEqual(lo.g.setTargetTest(true), { on: true, id: 1, x: 128, y: 128, d: 128 });
+  const hi = setup();
+  hi.g.random = () => 1;
+  assert.deepEqual(hi.g.setTargetTest(true), { on: true, id: 1, x: 1920 - 128, y: 800 - 128, d: 128 });
+  assert.deepEqual(g.setTargetTest(false), { on: false });
+});
+
+test('과녁: 점들의 x·y 중앙값이 원 안이면 성공, 밖이면 실패. 기록 후 과녁을 옮긴다', () => {
+  const { g, events, advance } = setup();
+  g.join('a', { hue: 0 });
+  g.setTargetTest(true); // (960, 400), 반지름 64px
+  // 한 점이 멀리 튀어도 중앙값은 과녁 안
+  hold(g, advance, 'a', [[0.5, 0.5], [0.502, 0.5], [0.504, 0.5], [0.9, 0.9], [0.5, 0.505]], 400, { src: 'aim' });
+  let r = g.targetResults[0];
+  assert.equal(r.success, true);
+  assert.equal(r.src, 'aim');
+  assert.equal(r.points, 5);
+  assert.ok(r.distancePx < 5);
+  assert.equal(g.target.id, 2, '과녁이 옮겨졌다');
+
+  // 중심에서 오른쪽으로 96px (> 64px) → 실패, 96px × 300cm/1920px = 15cm
+  hold(g, advance, 'a', [[0.55, 0.5], [0.55, 0.505], [0.55, 0.495]], 400, { src: 'touch' });
+  r = g.targetResults[1];
+  assert.equal(r.success, false);
+  assert.equal(r.distancePx, 96);
+  assert.equal(r.distanceCm, 15);
+  assert.equal(events.filter((e) => e.type === 'targettest').length, 2);
+  const sum = g.adminState().target.summary;
+  assert.deepEqual([sum.aim.attempts, sum.aim.successes, sum.touch.attempts, sum.touch.successes], [1, 1, 1, 0]);
+  assert.equal(sum.all.rate, 0.5);
+  g.resetTargetResults();
+  assert.equal(g.adminState().target.summary.all.attempts, 0);
+});
+
+test('과녁: 0.3초 미만으로 누른 획은 시도로 세지 않고 과녁도 그대로다', () => {
+  const { g, advance } = setup();
+  g.join('a', { hue: 0 });
+  g.setTargetTest(true);
+  hold(g, advance, 'a', [[0.5, 0.5], [0.51, 0.5]], 200);
+  assert.equal(g.targetResults.length, 0);
+  assert.equal(g.target.id, 1);
+  advance(500);
+  g.sweep();
+  assert.equal(g.canvasState().wet.length, 0, '짧은 시험 획도 지운다');
+});
+
+test('과녁: 시험 획은 놓은 뒤 0.5초에 지워지고, 완료·저장해도 고정되지 않는다', () => {
+  const { g, events, advance } = setup();
+  g.join('a', { hue: 0 });
+  draw(g, 'a', [[0.1, 0.1], [0.2, 0.1]]); // 테스트 전 보통 선
+  g.setTargetTest(true);
+  hold(g, advance, 'a', [[0.5, 0.5], [0.51, 0.5]], 400);
+  advance(499);
+  g.sweep();
+  assert.equal(g.canvasState().wet.length, 2, '0.5초 전에는 남아 있다');
+  advance(1);
+  const removed = g.sweep();
+  assert.equal(removed.length, 1);
+  assert.ok(events.some((e) => e.type === 'strokes:remove' && e.payload.ids[0] === removed[0]));
+
+  // 누른 채로 완료해도 시험 획은 고정되지 않고 바로 지워진다
+  g.pointer('a', { x: 0.3, y: 0.3, down: true });
+  advance(400);
+  g.pointer('a', { x: 0.35, y: 0.3, down: true });
+  assert.equal(g.serialize().strokes.length, 1, '저장에는 시험 획이 빠진다');
+  const ids = g.finish('a');
+  assert.equal(ids.length, 1, '보통 선만 고정');
+  assert.equal(g.canvasState().dry.length, 1);
+  assert.equal(g.canvasState().wet.length, 0);
+  assert.equal(g.targetResults.length, 2, '누르고 있던 획도 시도로 판정');
 });

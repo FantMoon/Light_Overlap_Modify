@@ -211,8 +211,8 @@ export class Gallery {
     this.endStroke(p); // 누르고 있던 시험 획도 놓은 것으로 판정
     const mine = this.wetOrder.filter((id) => this.strokes.get(id)?.clientId === clientId);
     // 과녁 테스트 시험 획은 고정하지 않고 바로 지운다
+    const ids = mine.filter((id) => !this.strokes.get(id).test);
     this.removeStrokes(mine.filter((id) => this.strokes.get(id).test));
-    const ids = mine.filter((id) => !this.strokes.get(id)?.test);
     if (ids.length) {
       this.wetOrder = this.wetOrder.filter((id) => !ids.includes(id));
       for (const id of ids) {

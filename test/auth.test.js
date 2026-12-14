@@ -1,43 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { io } from 'socket.io-client';
 import { config } from '../server/config.js';
-import { startServer } from '../server/app.js';
-
-const DISPLAY_TOKEN = 'display-test-token';
-const ADMIN_PASSWORD = 'admin-test-password';
-
-// 테스트마다 임시 data 폴더와 임의 포트로 서버를 켜고, 끝나면 close()로 끈다.
-function start(t, extra = {}) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gyeopbit-auth-'));
-  const srv = startServer(
-    { ...config, dataDir, displayToken: DISPLAY_TOKEN, adminPassword: ADMIN_PASSWORD, debugToken: '', publicUrl: '', supabaseUrl: '', ...extra },
-    { port: 0 },
-  );
-  const sockets = [];
-  t.after(async () => {
-    sockets.forEach((s) => s.close());
-    await srv.close();
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  });
-  const base = `http://127.0.0.1:${srv.http.address().port}`;
-  const connect = (nsp, auth) => {
-    const s = io(base + nsp, { auth, transports: ['websocket'], reconnection: false, forceNew: true });
-    sockets.push(s);
-    return s;
-  };
-  return { srv, base, connect };
-}
-
-/** 첫 번째로 일어난 일을 돌려준다: 'error:<메시지>' 또는 '<이벤트>' */
-const outcome = (socket, event) => new Promise((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error(`시간 초과: ${event}`)), 3000);
-  socket.once('connect_error', (e) => { clearTimeout(timer); resolve(`error:${e.message}`); });
-  socket.once(event, (payload) => { clearTimeout(timer); resolve({ event, payload }); });
-});
+import { start, outcome, DISPLAY_TOKEN, ADMIN_PASSWORD } from './helpers.js';
 
 test('표시 화면: 토큰 없이 또는 틀린 토큰으로 /display에 접속하면 unauthorized로 거절된다', async (t) => {
   const { connect } = start(t);

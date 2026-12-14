@@ -73,3 +73,34 @@ test('store: archive는 archive/ 폴더에 파일을 만들고 current.json은 �
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).strokes.length, 2);
   assert.equal(store.load().strokes[0].id, 'cur-0');
 });
+
+test('store: 화면 구조 이전(layoutVersion 2)은 한 번만 일어나고, 원본은 archive/에 그대로 보관된다', (t) => {
+  const { store, canvasDir } = tmpStore(t);
+  const old = canvas('v1', 3); // layoutVersion 없음 = 1920×1080 좌표
+  writeJson(path.join(canvasDir, 'current.json'), old);
+
+  const first = store.migrateLayout(store.load());
+  assert.ok(first.archived, '보관 파일');
+  assert.match(path.basename(first.archived), /_layout-v1\.json$/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(first.archived, 'utf8')), old, '원본 그대로');
+  assert.equal(first.data.layoutVersion, 2);
+  assert.deepEqual(first.data.strokes, [], 'Q2(가): 빈 캔버스로 시작');
+  assert.deepEqual(first.data.colors, old.colors, '사람의 색은 유지');
+  assert.equal(store.load().layoutVersion, 2, '바꾼 결과를 바로 저장');
+
+  const second = store.migrateLayout(store.load());
+  assert.equal(second.archived, null, '두 번째 실행에서는 다시 하지 않는다');
+  assert.equal(fs.readdirSync(path.join(canvasDir, 'archive')).length, 1);
+});
+
+test('store: 입력 기록·과녁 테스트는 날짜별 jsonl에 한 줄씩 덧붙인다', (t) => {
+  const { store, dataDir } = tmpStore(t);
+  const a = store.appendInputLog({ id: 'a', reason: 'finished' });
+  store.appendInputLog({ id: 'b', reason: 'timeout' });
+  const b = store.appendTargetTest({ id: 'a', success: true });
+  assert.equal(path.dirname(a), path.join(dataDir, 'inputlog'));
+  assert.equal(path.basename(a), `${store.dateKey()}.jsonl`);
+  assert.equal(path.dirname(b), path.join(dataDir, 'targettest'));
+  const lines = fs.readFileSync(a, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((l) => l.id), ['a', 'b']);
+});
