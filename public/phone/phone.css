@@ -128,4 +128,30 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .small-btn { width: auto; min-height: 40px; padding: 0 18px; }
 .touch-area { display: flex; flex-direction: column; gap: 8px; }
 /* 터치 패드 = 그림 영역과 같은 비율. --paint-aspect는 /api/config의 paint로 phone.js가 정한다 */
-.pad { width: 100%; aspect-ratio: var(--paint-aspect, 1920 / 800); border-radius: 14px; background: #f6f2ea; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .06), var(--shadow); touch-action: none; }
+/* 손가락을 받는 네모난 바깥 상자 (Q1): 패드보다 사방 10px 크고, 음수 여백으로 배치는 그대로. 좌표는 캔버스 기준으로 0~1로 자른다 */
+.pad-hit { padding: 10px; margin: -10px; touch-action: none; }
+.pad { display: block; width: 100%; aspect-ratio: var(--paint-aspect, 1920 / 800); border-radius: 14px; background: #f6f2ea; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .06), var(--shadow); touch-action: none; pointer-events: none; }
+
+/* ── P1: 자이로 엔진 ── */
+.banner.note { background: var(--ink); text-align: center; font-size: 14px; cursor: pointer; }
+.aim-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+/* 어긋남·다시 맞추기 칩 */
+.warn-chip { background: #fff4d6; color: #7a5200; border: 1px solid #f0c75e; border-radius: 999px; padding: 10px 18px; font-size: 15px; font-weight: 700;
+  box-shadow: 0 4px 14px rgba(240, 180, 40, .25); animation: chip-in .25s ease-out; }
+@keyframes chip-in { from { transform: translateY(-6px); opacity: 0; } }
+/* 2점 보정: 그림 속 벽의 모서리 표시 */
+.gcal-corner { position: absolute; width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--pink);
+  box-shadow: 0 0 0 8px rgba(236, 58, 109, .15); animation: pulse 1.6s infinite; transform: translate(-50%, -50%); }
+.gcal-corner[data-corner="tl"] { left: 0; top: 0; }
+.gcal-corner[data-corner="br"] { left: 100%; top: 100%; }
+.gcal-corner[data-corner="center"] { left: 50%; top: 50%; }
+.gcal-tap { min-height: 88px; padding: 12px 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; line-height: 1.35; }
+.gcal-tap b { font-weight: 900; text-decoration: underline; text-underline-offset: 3px; }
+.gcal-tap[disabled] { opacity: .55; }
+.gcal-step { font-size: 13px; font-weight: 800; letter-spacing: .08em; background: rgba(255, 255, 255, .25); border-radius: 999px; padding: 2px 10px; }
+.gcal-retry { text-align: center; font-weight: 800; color: var(--pink); }
+/* ?debug=gyro */
+.gdebug { position: fixed; left: 6px; bottom: 6px; z-index: 50; max-width: calc(100vw - 12px); background: rgba(10, 10, 20, .82); color: #d8ffd8;
+  border-radius: 10px; padding: 6px 8px; display: flex; gap: 8px; align-items: flex-end; pointer-events: none; }
+.gdebug pre { margin: 0; font: 10.5px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+.gdebug button { pointer-events: auto; background: #d8ffd8; color: #111; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 800; flex: none; }

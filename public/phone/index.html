@@ -18,6 +18,7 @@
   </div>
 </div>
 <div id="offline" class="banner warn" hidden data-i18n="lostConnection"></div>
+<div id="notice" class="banner note" role="status" hidden></div>
 
 <button id="lang" class="lang" aria-label="language">EN</button>
 
@@ -88,7 +89,15 @@
     <div class="actions"><button id="btn-leave" class="ghost" data-i18n="leaveQueue"></button></div>
   </section>
 
-  <!-- 5. 기준점 맞추기 -->
+  <!-- 4-2. 센서 점검 (자이로 엔진, 1.5초) -->
+  <section class="screen" data-screen="prep" hidden>
+    <div class="center-block">
+      <div class="pulse"></div>
+      <h2 data-i18n="prep"></h2>
+    </div>
+  </section>
+
+  <!-- 5. 기준점 맞추기 (aim: 가운데 1점) -->
   <section class="screen" data-screen="calib" hidden>
     <h2 data-i18n="calibTitle"></h2>
     <div class="calib-figure" aria-hidden="true">
@@ -99,6 +108,22 @@
     <div class="actions">
       <button id="btn-calib" class="primary" data-i18n="calibBtn"></button>
       <button id="btn-to-touch" class="ghost" data-i18n="useTouch"></button>
+    </div>
+  </section>
+
+  <!-- 5-2. 기준점 맞추기 (자이로: 왼쪽 위 → 오른쪽 아래 2점, 또는 빨리 시작 = 가운데 1점) -->
+  <section class="screen" data-screen="gcalib" hidden>
+    <h2 data-i18n="calibTitle"></h2>
+    <div class="calib-figure" aria-hidden="true">
+      <div class="calib-wall"><span id="gcal-corner" class="gcal-corner" data-corner="tl"></span></div>
+      <div class="calib-phone"></div>
+    </div>
+    <p id="gcal-desc" class="muted" data-i18n="calibDesc" hidden></p>
+    <p id="gcal-retry" class="gcal-retry" role="alert" data-i18n="calibRetry" hidden></p>
+    <div class="actions">
+      <button id="gcal-tap" class="primary gcal-tap"><span id="gcal-step" class="gcal-step">1/2</span><span id="gcal-prompt"></span></button>
+      <button id="gcal-quick" class="ghost" data-i18n="quickStart"></button>
+      <button id="gcal-to-touch" class="ghost" data-i18n="useTouch"></button>
     </div>
   </section>
 
@@ -132,11 +157,15 @@
     <p id="eraser-note" class="small muted center" hidden data-i18n="eraserNote"></p>
 
     <div id="aim-area" class="aim-area">
+      <button id="gyro-chip" class="warn-chip" hidden></button>
       <button id="hold" class="hold"><span id="hold-label" data-i18n="hold"></span></button>
-      <button id="btn-recalib" class="ghost small-btn" data-i18n="recalib"></button>
+      <div class="aim-actions">
+        <button id="btn-recalib" class="ghost small-btn" data-i18n="recalib"></button>
+        <button id="btn-find" class="ghost small-btn" data-i18n="findCursor"></button>
+      </div>
     </div>
     <div id="touch-area" class="touch-area" hidden>
-      <canvas id="pad" class="pad"></canvas>
+      <div id="pad-hit" class="pad-hit"><canvas id="pad" class="pad"></canvas></div>
       <p class="small muted center" data-i18n="touchHint"></p>
     </div>
 

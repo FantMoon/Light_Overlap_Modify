@@ -1,6 +1,8 @@
-// 관객 폰 웹앱: QR 접속 → 얼굴로 나의 색 → (대기) → 기준점 → 그리기 → 완료
+// 관객 폰 웹앱: QR 접속 → 얼굴로 나의 색 → (센서 점검) → (대기) → 기준점 → 그리기 → 완료
 import { t, applyI18n, setLang, getLang } from './i18n.js';
 import { createAim } from './aim.js';
+import { createGyro, parseOneEuro, mountGyroDebug } from './gyro.js';
+import { solveTwoPoint, quickCalibration, GYRO_DEFAULTS } from './gyro-core.js';
 import { randomColor } from './face-color.js';
 import { lchToHex } from '/shared/color.js';
 import { logoSvg } from '/shared/logo.js';
@@ -22,7 +24,16 @@ store.set('clientId', clientId);
 
 let myColor = store.get('color'); // { hue, family, source } — 서버가 기억하는 색이 기준
 let myHex = null; // 서버가 정해 준 실제 색 (명도 포함)
-let inputMode = params.get('input') || store.get('inputMode'); // 'aim' | 'touch'
+// 입력 방식 (= pointer.src): 'aim'(방향 센서, aim.js) | 'gyro'(자이로 엔진, P1) | 'touch'
+// 참여할 때 고르는 순서: 주소 ?engine= (예전 ?input=도 받음) → 이 기기에서 터치를 고른 적이 있으면 터치
+//   → 서버 기본 엔진(aimEngine: AIM_ENGINE 환경 변수, 운영자 화면 전환. 새로 시작하는 참여부터) → aim
+const ENGINES = ['aim', 'gyro', 'touch'];
+const urlEngine = [params.get('engine'), params.get('input')].find((v) => ENGINES.includes(v)) || null;
+let serverEngine = null; // hello 응답·'engine' 이벤트·/api/config로 받는다
+let inputMode = null; // 이번 참여의 입력 방식
+let pointEngine = null; // 이번 참여에서 겨누기에 쓰는 엔진 ('aim' | 'gyro'). 터치로 바꿨다가 돌아올 때 쓴다
+let fallbackFrom = null; // 자이로 센서 점검에 실패해 다른 방식으로 바뀌었으면 'gyro'
+let sensorQ = null; // 자이로 센서 점검 결과 { hz, noiseDegS, gravity, unit, ok, failReason }
 let current = 'intro';
 let endAt = null;
 let artist = false;
@@ -32,10 +43,24 @@ const configReady = fetch('/api/config').then((r) => r.json()).catch(() => null)
 // 겨누기: 세로 시야각은 그림 영역 비율로 정한다. 설정이 오기 전에는 같은 기본 비율(1920×800)을 쓴다.
 const DEFAULT_PAINT_ASPECT = 1920 / 800;
 const aim = createAim({ aspect: DEFAULT_PAINT_ASPECT });
+// 자이로 엔진 (P1). 그림 영역 px 크기와 서버 설정(gyro)은 설정이 오면 넣는다. ?oe=minCutoff,beta로 One Euro 필터를 바꿔 볼 수 있다.
+const gyro = createGyro({ log: (m) => console.log(m) });
+const oeParam = parseOneEuro(params.get('oe'));
+if (oeParam) gyro.core.configure(oeParam);
+let gcfg = GYRO_DEFAULTS; // 전송 주기·움직임 문턱 등 (서버 config.gyro와 같은 값)
+let PW = 1920, PH = 800; // 그림 영역 px (전송 문턱 minMovePx 계산용)
 configReady.then((cfg) => {
+  if (cfg?.gyro) {
+    gcfg = { ...GYRO_DEFAULTS, ...cfg.gyro };
+    gyro.core.configure(cfg.gyro);
+    if (oeParam) gyro.core.configure(oeParam);
+  }
+  if (!serverEngine && ENGINES.includes(cfg?.aimEngine)) serverEngine = cfg.aimEngine;
   const p = cfg?.paint;
   if (!(p?.w > 0 && p?.h > 0)) return;
   aim.setAspect(p.w / p.h);
+  PW = p.w; PH = p.h;
+  gyro.core.setPaintSize(p.w, p.h);
   // 터치 패드 = 그림 영역과 같은 비율 (phone.css의 .pad)
   document.documentElement.style.setProperty('--paint-aspect', `${p.w} / ${p.h}`);
   if (current === 'draw' && inputMode === 'touch') sizePad();
@@ -63,7 +88,7 @@ const debugReady = (async () => {
     clientId = uuid();
     store.set('clientId', clientId);
     myColor = null;
-    inputMode = params.get('input');
+    inputMode = null;
     params.delete('reset'); // 새로고침해도 다시 초기화되지 않게
     document.documentElement.style.removeProperty('--me');
     renderIntro();
@@ -76,11 +101,26 @@ const debugReady = (async () => {
 
 // ── 화면 전환 ──
 function show(name) {
+  const prev = current;
   current = name;
   document.querySelectorAll('.screen').forEach((s) => (s.hidden = s.dataset.screen !== name));
   scrollTo(0, 0);
+  if (prev === 'gcalib' && name !== 'gcalib') emitCalib(null); // 표시 화면의 보정 링을 지운다
   if (name === 'draw') enterDraw();
+  if (name === 'gcalib') enterGcalib();
 }
+
+// 잠깐 보이는 안내 (자이로 → 간단 모드·터치로 바뀜 등). 탭하면 닫힌다.
+let noticeKey = null;
+let noticeTimer = null;
+function notice(key, ms = 7000) {
+  noticeKey = key;
+  $('notice').textContent = t(key);
+  $('notice').hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(hideNotice, ms);
+}
+function hideNotice() { noticeKey = null; $('notice').hidden = true; }
 function setMe(hex) {
   document.documentElement.style.setProperty('--me', hex);
 }
@@ -94,7 +134,11 @@ $('lang').onclick = () => {
   setLang(getLang() === 'ko' ? 'en' : 'ko');
   $('lang').textContent = getLang() === 'ko' ? 'EN' : '한국어';
   refreshDynamicText();
+  if (noticeKey) $('notice').textContent = t(noticeKey);
+  if (current === 'gcalib') renderGcalib();
+  renderChip();
 };
+$('notice').onclick = hideNotice;
 
 function renderIntro() {
   const has = !!myColor;
@@ -206,13 +250,80 @@ function setColor(c) {
 $('btn-join').onclick = () => join();
 
 // ── 참여 ──
+function pickEngine() {
+  if (urlEngine) return urlEngine;
+  if (store.get('inputMode') === 'touch') return 'touch'; // 이 기기에서 터치를 고른 적이 있다
+  return serverEngine || 'aim';
+}
+
+/** 참여할 때 입력 방식을 정한다. 버튼 탭 안에서 불러야 한다 (iOS 센서 권한은 첫 await 전에 요청). */
 async function decideInputMode() {
-  if (inputMode) {
-    if (inputMode === 'aim') { await aim.requestPermission(); aim.start(); }
+  const engine = pickEngine();
+  fallbackFrom = null;
+  sensorQ = null;
+  // 입력 기록은 참여 단위. 자이로 기준은 시간이 지나면 수평 방향이 흐르므로 새 참여마다 다시 맞춘다 (aim은 P0처럼 유지)
+  calibInfo = null; recenterCount = 0; lostCount = 0; lostActive = false;
+  gyro.core.clearCalibration();
+  if (engine === 'gyro') return prepareGyro();
+  if (engine === 'touch') { inputMode = 'touch'; pointEngine = null; return; }
+  // aim: P0까지와 같은 경로. 이 기기에서 겨누기로 그린 적이 있거나 주소로 정했으면 점검 없이, 아니면 센서 값이 오는지 확인
+  if (urlEngine === 'aim' || store.get('inputMode') === 'aim') {
+    await aim.requestPermission(); aim.start();
+    inputMode = pointEngine = 'aim';
     return;
   }
   const ok = (await aim.requestPermission()) && (await aim.probe());
   inputMode = ok ? 'aim' : 'touch';
+  pointEngine = ok ? 'aim' : null;
+}
+
+let preparing = false; // 센서 점검 중에는 서버 상태가 와도 화면을 바꾸지 않는다 (끝나면 부른 쪽이 정한다)
+/**
+ * 자이로 엔진 준비: 권한 → '준비 중…' 동안 1.5초 센서 점검 → 통과하면 gyro.
+ * 실패하면 간단 모드(aim) → 그것도 안 되면 터치로 바꾸고 안내한다 (Q2). 버튼 탭 안에서 불러야 한다.
+ * @returns {Promise<string>} 정해진 inputMode
+ */
+async function prepareGyro() {
+  const permission = gyro.requestPermission(); // await 전에 (탭 안에서) 두 권한을 함께 요청
+  preparing = true;
+  show('prep');
+  try {
+    return await runGyroCheck(permission);
+  } finally {
+    preparing = false;
+  }
+}
+async function runGyroCheck(permission) {
+  const granted = await permission;
+  if (granted) {
+    gyro.start();
+    sensorQ = await gyro.check();
+  } else {
+    sensorQ = { hz: 0, noiseDegS: null, gravity: null, unit: 'unknown', ok: false, failReason: 'permission' };
+  }
+  const q = sensorQ;
+  console.log(`[gyro] 센서 점검 ${q.ok ? '통과' : `실패 (${q.failReason})`}: ${q.hz}Hz, 정지 잡음 ${q.noiseDegS ?? '–'}°/s, 중력 ${q.gravity ?? '–'}m/s², 단위 ${q.unit}`);
+  if (q.ok) {
+    inputMode = pointEngine = 'gyro';
+  } else {
+    gyro.stop();
+    fallbackFrom = 'gyro';
+    const ok = (await aim.requestPermission()) && (await aim.probe());
+    inputMode = ok ? 'aim' : 'touch';
+    pointEngine = ok ? 'aim' : null;
+    notice(ok ? 'fallbackAim' : 'fallbackTouch');
+    console.log(`[gyro] 최종 입력 방식: ${inputMode} (자이로 점검 실패: ${q.failReason})`);
+  }
+  return inputMode;
+}
+
+/** 참여 중에 겨누기를 (다시) 준비한 뒤 알맞은 화면으로: 새로고침 뒤 보정 화면의 첫 탭, 터치 → 겨누기 전환 */
+async function resumePointing() {
+  await prepareGyro();
+  sendInputInfo();
+  if (inputMode === 'gyro') show('gcalib');
+  else if (inputMode === 'aim') show('calib');
+  else show('draw');
 }
 
 async function join() {
@@ -261,13 +372,20 @@ function route(status) {
     setMe(myHex);
     artist = status.artist;
     endAt = status.remainingMs == null ? null : Date.now() + status.remainingMs;
-    if (current === 'draw' || current === 'calib') { updateTimer(); return; }
+    if (!inputMode) {
+      // 새로고침 뒤 이어서 그리기: 이 기기에 저장한 방식으로. 자이로는 보정 화면의 첫 탭에서 센서를 다시 켠다 (iOS 권한)
+      inputMode = urlEngine || store.get('inputMode') || serverEngine || 'aim';
+      pointEngine = inputMode === 'touch' ? null : inputMode;
+    }
+    sendInputInfo();
+    if (preparing || ['draw', 'calib', 'gcalib'].includes(current)) { updateTimer(); return; }
     if (inputMode === 'aim' && !aim.calibrated) show('calib');
+    else if (inputMode === 'gyro' && !gyro.core.calibration) show('gcalib');
     else show('draw');
   } else if (status.state === 'queued') {
     $('queue-pos').textContent = t('queuePos', status.position);
     show('queue');
-  } else if (status.state === 'idle' && ['queue', 'draw', 'calib'].includes(current)) {
+  } else if (status.state === 'idle' && ['queue', 'draw', 'calib', 'gcalib'].includes(current)) {
     if (current === 'queue') { renderIntro(); show('intro'); }
     // 그리는 중인데 서버는 참여가 끝났다고 함 (서버 재시작, 끊긴 동안 유예 시간 초과 등)
     // → 계속 그려도 좌표가 버려지므로 완료 화면으로 보낸다.
@@ -284,34 +402,164 @@ $('btn-calib').onclick = async () => {
   if (!aim.calibrate() && (await aim.requestPermission()) && (await aim.probe(800))) aim.calibrate();
   if (!aim.calibrated) { inputMode = 'touch'; show('draw'); return; }
   navigator.vibrate?.(40);
+  calibInfo = { kx: null, ky: null, count: (calibInfo?.count || 0) + 1, mode: null, at: clock.now(), atLocal: performance.now() };
+  pulsePending = true; // 첫 좌표를 보낸 뒤 표시 화면에 '내 커서' 링
   show('draw');
+  sendInputInfo();
 };
-$('btn-to-touch').onclick = () => { inputMode = 'touch'; store.set('inputMode', 'touch'); show('draw'); };
-$('btn-recalib').onclick = () => show('calib');
+const toTouch = () => { inputMode = 'touch'; store.set('inputMode', 'touch'); show('draw'); sendInputInfo(); };
+$('btn-to-touch').onclick = toTouch;
+$('btn-recalib').onclick = () => { recenterCount++; show(inputMode === 'gyro' ? 'gcalib' : 'calib'); };
+
+// ── 자이로 기준 맞추기 (Q3: 2점 + 빨리 시작) ──
+// 2점: 그림 영역 왼쪽 위 모서리 → 오른쪽 아래 모서리를 차례로 가리키고 탭. 표시 화면에는 그 모서리에 내 색 링 (calib 이벤트).
+// 빨리 시작: 가운데 1점 + 기본 시야각 감도 (pointer.q = 0.5).
+// 두 점이 너무 가깝거나(5° 미만) 감도가 기본값의 0.3~3배를 벗어나면 '다시 해 주세요'로 처음부터.
+let calibInfo = null; // { kx, ky, count, mode: '2pt' | 'quick' | null(aim), at: 서버 시계 ms, atLocal: performance.now() }
+let recenterCount = 0; // '다시 맞추기'를 누른 횟수
+const gcal = { step: 0, quick: false, d1: null, cp: null, unitVersion: 0, retry: false };
+let calibStepSent; // 서버에 마지막으로 알린 보정 단계 (재접속 때 다시 알린다)
+function emitCalib(step) {
+  calibStepSent = step;
+  socket.emit('calib', { step });
+}
+function enterGcalib() {
+  setHold(false);
+  Object.assign(gcal, { step: 0, quick: false, d1: null, cp: null, retry: false });
+  hideChip();
+  renderGcalib();
+  if (gyro.running) emitCalib(0); // 센서를 아직 안 켰으면(새로고침 뒤) 첫 탭에서 켠 다음에
+}
+function renderGcalib() {
+  const quick = gcal.quick;
+  $('gcal-step').textContent = quick ? '' : `${gcal.step + 1}/2`;
+  $('gcal-step').hidden = quick;
+  $('gcal-corner').dataset.corner = quick ? 'center' : gcal.step === 0 ? 'tl' : 'br';
+  const prompt = $('gcal-prompt');
+  prompt.replaceChildren();
+  if (quick) prompt.textContent = t('calibBtn');
+  else {
+    const [pre, bold, post] = t(gcal.step === 0 ? 'calibTL' : 'calibBR');
+    const b = document.createElement('b');
+    b.textContent = bold;
+    prompt.append(pre, b, post);
+  }
+  $('gcal-desc').hidden = !quick;
+  $('gcal-quick').hidden = quick;
+  $('gcal-retry').hidden = !gcal.retry;
+}
+function gcalRetry(reason) {
+  console.log(`[gyro] 보정 다시: ${reason}`);
+  navigator.vibrate?.([30, 60, 30]);
+  Object.assign(gcal, { step: 0, d1: null, cp: null, retry: true });
+  if (!gcal.quick) emitCalib(0);
+  renderGcalib();
+}
+function finishGyroCalib(cal) {
+  gyro.core.setCalibration(cal);
+  calibInfo = { kx: cal.Kx, ky: cal.Ky, count: (calibInfo?.count || 0) + 1, mode: cal.mode, at: clock.now(), atLocal: performance.now() };
+  console.log(`[gyro] 보정 ${cal.mode}: Kx ${cal.Kx.toFixed(0)} Ky ${cal.Ky.toFixed(0)}${cal.angle ? `, 두 점 ${cal.angle.toFixed(1)}°` : ''}`);
+  lostActive = false;
+  pulsePending = true;
+  navigator.vibrate?.(40);
+  show('draw');
+  sendInputInfo();
+}
+$('gcal-tap').onclick = async () => {
+  if (!gyro.running) { await resumePointing(); return; } // 새로고침 뒤: 센서 권한·점검부터 (탭 안에서)
+  const core = gyro.core;
+  const c = core.options.calib;
+  const d = core.captureDir();
+  if (!d) return gcalRetry('자세를 아직 못 잡음');
+  if (gcal.quick) return finishGyroCalib(quickCalibration(d, { W: PW, H: PH, fovXDeg: c.defaultFovXDeg }));
+  if (gcal.step === 0) {
+    Object.assign(gcal, { step: 1, d1: d, cp: core.unitCheckpoint(), unitVersion: core.stats.unitVersion, retry: false });
+    navigator.vibrate?.(20);
+    emitCalib(1);
+    renderGcalib();
+    return;
+  }
+  core.unitCompare(gcal.cp); // 두 탭 사이 움직임으로 rotationRate 단위를 확인 (바뀌면 첫 점은 못 쓴다)
+  if (core.stats.unitVersion !== gcal.unitVersion) return gcalRetry('rotationRate 단위가 바뀜');
+  const res = solveTwoPoint(gcal.d1, core.captureDir() || d, { W: PW, H: PH, fovXDeg: c.defaultFovXDeg, kRange: c.kRange, minAngleDeg: c.minAngleDeg });
+  if (!res.ok) return gcalRetry(`${res.reason} (두 점 ${res.angle?.toFixed(1)}°${res.Kx ? `, Kx ${res.Kx.toFixed(0)} Ky ${res.Ky.toFixed(0)}` : ''})`);
+  finishGyroCalib(res);
+};
+$('gcal-quick').onclick = () => {
+  Object.assign(gcal, { quick: true, step: 0, d1: null, cp: null, retry: false });
+  if (gyro.running) emitCalib(2);
+  renderGcalib();
+};
+$('gcal-to-touch').onclick = toTouch;
+
+// ── 내 커서 찾기 / 어긋남 칩 ──
+let pulsePending = false; // 보정 직후: 첫 좌표를 보낸 다음 pulse
+let lastPulseAt = -Infinity;
+function sendPulse() {
+  const now = performance.now();
+  if (now - lastPulseAt < 2000) return; // 서버도 사람당 2초에 1번만 받는다
+  lastPulseAt = now;
+  socket.emit('pulse');
+}
+$('btn-find').onclick = () => { sendPulse(); navigator.vibrate?.(15); };
+let chip = null; // null | 'lost'(화면이 어긋났어요) | 'gap'(센서가 멈췄었음: 다시 맞추기)
+let lostActive = false;
+let lostCount = 0;
+function renderChip() {
+  $('gyro-chip').hidden = !chip;
+  if (chip) $('gyro-chip').textContent = t(chip === 'lost' ? 'lostChip' : 'recalib');
+}
+function showChip(kind) { if (chip !== kind) { chip = kind; renderChip(); } }
+function hideChip() { if (chip) { chip = null; renderChip(); } }
+$('gyro-chip').onclick = () => { recenterCount++; show('gcalib'); };
+
+// 입력 기록용 정보 (inputlog: engine, sensorQ, calib, recenter, lost, fallbackFrom). 참여 중일 때만 서버가 받는다.
+function sendInputInfo() {
+  if (!inputMode) return;
+  const s = gyro.core.stats;
+  const unit = s.unitSource !== 'default' ? s.unit : sensorQ?.unit;
+  socket.emit('inputinfo', {
+    engine: inputMode,
+    fallbackFrom,
+    sensorQ: sensorQ && { ...sensorQ, unit },
+    calib: calibInfo && { kx: calibInfo.kx, ky: calibInfo.ky, count: calibInfo.count, mode: calibInfo.mode, at: calibInfo.at },
+    recenter: recenterCount,
+    lost: lostCount,
+  });
+}
 
 // ── 그리기 ──
 function enterDraw() {
   store.set('inputMode', inputMode);
   $('my-swatch').style.background = myHex;
-  $('aim-area').hidden = inputMode !== 'aim';
+  $('aim-area').hidden = inputMode === 'touch'; // aim·gyro는 같은 '누르는 동안 그리기' 화면
   $('touch-area').hidden = inputMode !== 'touch';
+  if (inputMode !== 'gyro') hideChip();
   refreshDynamicText();
   if (inputMode === 'touch') sizePad();
   updateTimer();
 }
 
 function refreshDynamicText() {
-  $('btn-mode').textContent = inputMode === 'aim' ? t('useTouch') : t('useAim');
+  $('btn-mode').textContent = inputMode !== 'touch' ? t('useTouch') : t('useAim');
   $('hold-label').textContent = tool.tool === 'eraser' ? t('holdErase') : t('hold');
   $('time-label').textContent = artist ? t('artist') : t('remaining');
 }
 
 $('btn-mode').onclick = async () => {
-  if (inputMode === 'aim') { inputMode = 'touch'; show('draw'); return; }
+  if (inputMode !== 'touch') { setHold(false); inputMode = 'touch'; show('draw'); sendInputInfo(); return; }
+  // 터치 → 겨누기: 이번 참여의 겨누기 엔진으로 (자이로가 켜져 있고 보정도 살아 있으면 바로 그리기)
+  const engine = pointEngine || (urlEngine && urlEngine !== 'touch' ? urlEngine : serverEngine) || 'aim';
+  if (engine === 'gyro') {
+    if (gyro.running && sensorQ?.ok) { inputMode = 'gyro'; show(gyro.core.calibration ? 'draw' : 'gcalib'); sendInputInfo(); return; }
+    await resumePointing(); // 권한 → 점검 → (실패하면 간단 모드·터치)
+    return;
+  }
   const ok = (await aim.requestPermission()) && (await aim.probe());
   if (!ok) { alert('이 기기에서는 방향 센서를 쓸 수 없어요 / Motion sensor unavailable'); return; }
-  inputMode = 'aim';
+  inputMode = pointEngine = 'aim';
   show('calib');
+  sendInputInfo();
 };
 
 function bindSeg(id, key) {
@@ -332,14 +580,21 @@ bindSeg('width-seg', 'width');
 // 누르는 동안 그리기 (겨누기 모드)
 let holding = false;
 const hold = $('hold');
-const setHold = (v) => { holding = v; hold.classList.toggle('active', v); if (v) navigator.vibrate?.(10); };
+const setHold = (v) => {
+  holding = v;
+  hold.classList.toggle('active', v);
+  gyro.core.setDrawing(v); // 그리는 동안은 자이로 바이어스를 추정하지 않는다
+  if (v) navigator.vibrate?.(10);
+};
 hold.addEventListener('pointerdown', (e) => { e.preventDefault(); hold.setPointerCapture(e.pointerId); setHold(true); });
 for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) hold.addEventListener(ev, () => setHold(false));
 hold.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // 터치 패드 (터치 모드): 패드 = 그림 영역과 같은 비율 (1920×800 = 2.4:1, phone.css --paint-aspect).
-// 네 모서리가 그림 영역의 네 모서리. 둥근 모서리는 바로 누를 수 없지만 누른 채 밖으로 끌면 0~1로 잘려 닿는다.
+// 네 모서리가 그림 영역의 네 모서리. 손가락은 패드를 둘러싼 네모난 바깥 상자(.pad-hit, 패드보다 사방 10px 큼)에서 받으므로 (Q1),
+// 둥근 모서리 바로 위나 테두리 바로 밖을 눌러도 0~1로 잘려 모서리·가장자리에 닿는다. 좌표는 캔버스 기준이다.
 const pad = $('pad');
+const padHit = $('pad-hit');
 const padCtx = pad.getContext('2d');
 let touchPos = null;
 let touching = false;
@@ -354,9 +609,9 @@ const padPoint = (e) => {
   const r = pad.getBoundingClientRect();
   return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
 };
-pad.addEventListener('pointerdown', (e) => { e.preventDefault(); pad.setPointerCapture(e.pointerId); touching = true; touchPos = padPoint(e); trail.push({ ...touchPos, t: performance.now(), start: true }); });
-pad.addEventListener('pointermove', (e) => { if (!touching) return; touchPos = padPoint(e); trail.push({ ...touchPos, t: performance.now() }); });
-for (const ev of ['pointerup', 'pointercancel']) pad.addEventListener(ev, () => { touching = false; });
+padHit.addEventListener('pointerdown', (e) => { e.preventDefault(); padHit.setPointerCapture(e.pointerId); touching = true; touchPos = padPoint(e); trail.push({ ...touchPos, t: performance.now(), start: true }); });
+padHit.addEventListener('pointermove', (e) => { if (!touching) return; touchPos = padPoint(e); trail.push({ ...touchPos, t: performance.now() }); });
+for (const ev of ['pointerup', 'pointercancel']) padHit.addEventListener(ev, () => { touching = false; });
 
 function drawTrail(now) {
   const w = pad.width, h = pad.height;
@@ -377,29 +632,74 @@ function drawTrail(now) {
   padCtx.globalAlpha = 1;
 }
 
-// 좌표 전송 루프: 그리는 중엔 최대 30회/초, 겨누기 모드에선 커서 표시용으로 5회/초
+// 좌표 전송 루프 (P1): 그리는 중 최대 sendHzDraw(30)회/초, 겨누는 중(누르지 않음) 최대 sendHzAim(30)회/초.
+// 겨누는 중에는 그림 영역에서 minMovePx(0.5px) 넘게 움직였을 때만 보내고, 가만히 있어도 heartbeatMs(500ms)마다 한 번 보낸다.
+// 누름/뗌은 바로 보낸다. 서버는 폰 한 대당 초당 45개까지만 받는다.
 let lastSent = 0;
 let lastMsg = '';
+let lastXY = null;
+let lastToolKey = '';
 let wasDown = false;
+const period = (hz) => (1000 / hz) * 0.85; // 화면 주사율(60Hz) 프레임 경계에 걸려 한 프레임 늦어지지 않도록 조금 여유
+function readGyro(now) {
+  const r = gyro.core.read(now);
+  if (!r.calibrated) {
+    // 단위 판별이 바뀌는 등으로 기준이 사라졌다: 다시 맞추기
+    if (current === 'draw') show('gcalib');
+    return null;
+  }
+  // 어긋남: 누르지 않은 채 커서가 [-0.25, 1.25] 밖에 1.5초 → 칩 (보정한 지 5분이 넘었으면 칩 없이 기록만)
+  if (r.lost && !lostActive) {
+    lostActive = true;
+    lostCount++;
+    const ageMs = calibInfo ? now - calibInfo.atLocal : Infinity;
+    if (ageMs <= gcfg.lost.quietAfterMs) showChip('lost');
+    console.log(`[gyro] 커서가 화면 밖 (lost ${lostCount}회, 보정 ${Math.round(ageMs / 1000)}초 전)`);
+    sendInputInfo();
+  } else if (!r.lost && lostActive) {
+    lostActive = false;
+    if (chip === 'lost') hideChip();
+  }
+  // 화면 꺼짐·탭 전환 등으로 센서가 1초 넘게 멈췄었다: 수평 방향이 어긋났을 수 있으니 다시 맞추기 칩
+  if (chip !== 'lost' && gyro.core.stats.gapSinceCalib) showChip('gap');
+  if (r.x == null) return null;
+  const Q = gcfg.quality;
+  return { pos: r, q: r.out ? Q.lost : r.mode === 'quick' ? Q.quick : Q.full };
+}
+let lastGyroRead = null; // 디버그 화면용
 function loop(now) {
   requestAnimationFrame(loop);
+  // 보정 화면: 자세를 처음 잡기 전(중력 부호 판별 중)에는 탭 버튼을 잠근다
+  if (current === 'gcalib') $('gcal-tap').disabled = gyro.running && !gyro.core.stats.ready;
   if (current !== 'draw') return;
-  let pos = null, down = false;
+  let pos = null, down = false, q = 1;
   if (inputMode === 'aim') { pos = aim.read(now); down = holding && !!pos; }
-  else { pos = touchPos; down = touching; drawTrail(now); }
+  else if (inputMode === 'gyro') {
+    const g = readGyro(now);
+    if (g) { pos = g.pos; q = g.q; down = holding; lastGyroRead = g.pos; }
+  } else { pos = touchPos; down = touching; drawTrail(now); }
   if (!pos) return;
   const msg = { x: +pos.x.toFixed(4), y: +pos.y.toFixed(4), down, tool: tool.tool, style: tool.style, width: tool.width };
   const key = JSON.stringify(msg);
+  const toolKey = `${msg.tool}|${msg.style}|${msg.width}`;
   const changed = key !== lastMsg;
+  const since = now - lastSent;
   let send = false;
   if (down !== wasDown) send = true; // 누름/뗌은 바로 보낸다
-  else if (down) send = changed && now - lastSent >= 33;
-  else if (inputMode === 'aim') send = changed && now - lastSent >= 200; // 겨누는 위치(커서)만 표시
+  else if (down) send = changed && since >= period(gcfg.sendHzDraw);
+  else if (inputMode !== 'touch') {
+    // 겨누는 위치(커서)만 표시
+    const moved = !lastXY || Math.hypot((msg.x - lastXY.x) * PW, (msg.y - lastXY.y) * PH) >= gcfg.minMovePx;
+    const toolChanged = toolKey !== lastToolKey; // 커서 모양(지우개·굵기)은 바로 바뀌어야 한다
+    send = ((moved || toolChanged) && since >= period(gcfg.sendHzAim)) || since >= gcfg.heartbeatMs;
+  }
   if (!send) return;
-  // 지연 측정(P0-2): t = 보낸 시각(서버 시계 기준), src = 입력 방식, q = 입력 품질(지금은 항상 1).
+  // 지연 측정(P0-2): t = 보낸 시각(서버 시계 기준), src = 입력 방식, q = 입력 품질
+  // (gyro: 2점 보정 1.0, 빨리 시작 0.5, 화면에서 크게 벗어남 0.3. aim·touch는 1).
   // 시계를 맞추기 전에는 t를 빼고 보낸다 (서버는 t 없는 값은 지연 기록에서 무시).
-  socket.emit('pointer', { ...msg, src: inputMode, q: 1, ...(clock.synced && { t: clock.now() }) });
-  lastSent = now; lastMsg = key; wasDown = down;
+  socket.emit('pointer', { ...msg, src: inputMode, q, ...(clock.synced && { t: clock.now() }) });
+  lastSent = now; lastMsg = key; lastXY = { x: msg.x, y: msg.y }; lastToolKey = toolKey; wasDown = down;
+  if (pulsePending && inputMode !== 'touch') { pulsePending = false; sendPulse(); } // 보정 직후 첫 좌표 뒤: 내 커서 찾기 링
 }
 requestAnimationFrame(loop);
 
@@ -421,6 +721,7 @@ function showDone(reason) {
   $('done-swatch').style.background = myHex || previewHex(myColor);
   $('done-title').textContent = t({ timeout: 'doneTimeout', admin: 'doneAdmin', disconnect: 'doneDisconnect', lost: 'doneLost' }[reason] || 'doneTitle');
   setHold(false); touching = false; trail = [];
+  hideChip();
   wakeLock?.release?.().catch(() => {});
   show('done');
 }
@@ -433,13 +734,36 @@ debugReady.then(() => socket.connect());
 socket.on('connect', () => {
   $('offline').hidden = true;
   // ua는 입력 기록(inputlog)에서 기기별 정확도·지연을 나눠 보려고 보낸다 (160자까지)
-  socket.emit('hello', { clientId, lang: getLang(), ua: navigator.userAgent.slice(0, 160) }, ({ status }) => {
+  socket.emit('hello', { clientId, lang: getLang(), ua: navigator.userAgent.slice(0, 160) }, ({ status, engine } = {}) => {
+    if (ENGINES.includes(engine)) serverEngine = engine; // 서버 기본 엔진 (새로 시작하는 참여에 쓴다)
     // 새로고침·재접속: 진행 중이던 상태로 복귀. idle도 넘겨야 그리던 화면이 멈추지 않는다.
     route(status);
+    // 끊긴 동안 서버가 지운 보정 링을 다시 띄운다
+    if (current === 'gcalib' && gyro.running && calibStepSent != null) emitCalib(calibStepSent);
   });
 });
 socket.on('disconnect', () => ($('offline').hidden = false));
 socket.on('status', route);
 socket.on('ended', ({ reason }) => showDone(reason));
+// 운영자가 기본 엔진을 바꿈: 지금 참여는 그대로, 다음 참여부터
+socket.on('engine', ({ engine } = {}) => { if (ENGINES.includes(engine)) serverEngine = engine; });
 
-window.gyeopbit = { aim, socket, clock, get clientId() { return clientId; }, get state() { return { current, inputMode, myHex, myColor }; } };
+// ?debug=gyro: 자이로 디버그 오버레이 (+ 최근 30초 원시 샘플 '기록' 내려받기, 이 폰에만 저장)
+const debugInfo = () => ({
+  engine: inputMode,
+  fallbackFrom,
+  sensorQ,
+  calib: calibInfo,
+  calibAgeS: calibInfo ? (performance.now() - calibInfo.atLocal) / 1000 : null,
+  pos: lastGyroRead,
+  serverEngine,
+  recenter: recenterCount,
+  lost: lostCount,
+});
+if (params.get('debug') === 'gyro') mountGyroDebug(gyro, debugInfo, t('debugRecord'));
+
+window.gyeopbit = {
+  aim, gyro, socket, clock,
+  get clientId() { return clientId; },
+  get state() { return { current, inputMode, myHex, myColor, pointEngine, serverEngine, fallbackFrom, sensorQ, calib: calibInfo, chip, lost: lostCount, recenter: recenterCount, gcalStep: gcal.step }; },
+};

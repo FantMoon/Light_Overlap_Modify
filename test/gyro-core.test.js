@@ -381,4 +381,7 @@ test('13. 센서 점검: rotationRate null, 낮은 Hz, 큰 잡음, 중력 이상
   const shaky = make();
   for (let i = 0; i < 40; i++) shaky[i].r = shaky[i].r.map((v) => v + 40 * gauss());
   assert.equal(evaluateSensorCheck(shaky).ok, true);
+  // rad/s로 판별된 기기: 0.1 rad/s ≈ 5.7°/s 잡음은 실패, 0.005 rad/s ≈ 0.3°/s는 통과
+  assert.equal(evaluateSensorCheck(make({ noise: 0.1 }), {}, 'rad').failReason, 'noisy');
+  assert.equal(evaluateSensorCheck(make({ noise: 0.005 }), {}, 'rad').ok, true);
 });

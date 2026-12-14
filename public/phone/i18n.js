@@ -63,6 +63,17 @@ export const STRINGS = {
     loggedIn: (who) => `${who} 계정에 색이 저장돼요`,
     logout: '로그아웃',
     artist: '작가 세션',
+    // P1: 자이로 엔진
+    prep: '준비 중…',
+    fallbackAim: '이 폰에서는 간단 모드로 그려요.',
+    fallbackTouch: '이 폰에서는 센서가 불안정해서 터치로 그려요.',
+    calibTL: ['화면 ', '왼쪽 위 모서리', '를 가리키고 탭하세요'], // [앞, 굵게, 뒤]
+    calibBR: ['', '오른쪽 아래 모서리', '를 가리키고 탭하세요'],
+    quickStart: '빨리 시작',
+    calibRetry: '다시 해 주세요',
+    findCursor: '내 커서 찾기',
+    lostChip: '화면이 어긋났어요 · 다시 맞추기',
+    debugRecord: '기록',
   },
   en: {
     tagline: 'A canvas completed only by overlapping',
@@ -127,6 +138,17 @@ export const STRINGS = {
     loggedIn: (who) => `Your color is saved to ${who}`,
     logout: 'Sign out',
     artist: 'Artist session',
+    // P1: gyro engine
+    prep: 'Getting ready…',
+    fallbackAim: 'This phone will draw in simple mode.',
+    fallbackTouch: "This phone's motion sensor is unstable, so you'll draw with touch.",
+    calibTL: ['Point at the ', 'top-left corner', ' of the screen and tap'],
+    calibBR: ['Now point at the ', 'bottom-right corner', ' and tap'],
+    quickStart: 'Quick start',
+    calibRetry: 'Please try again',
+    findCursor: 'Find my cursor',
+    lostChip: 'Off the screen · Re-center',
+    debugRecord: 'Record',
   },
 };
 

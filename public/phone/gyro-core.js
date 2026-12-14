@@ -236,6 +236,7 @@ function spread(vs) {
 
 /**
  * 센서 점검 결과. samples = 점검 시간 동안의 원시 샘플 [{t(ms), r: [alpha,beta,gamma] | null, a: [x,y,z] | null}]
+ * unit = 원시 회전 속도의 단위 ('deg' | 'rad' | 'unknown'). 'rad'일 때만 잡음을 °/s로 바꾼다.
  *  - 이벤트 도착률 ≥ minHz, rotationRate가 null이 아님, 중력 크기 gravityMin~gravityMax, 정지 잡음 < maxNoiseDegS
  *  - 잡음은 관객이 점검 중에 폰을 움직일 수 있으므로, 점검 시간 안에서 가장 조용한 noiseWindowMs 구간의 표준편차로 잰다.
  * @returns {{ hz, noiseDegS, gravity, unit, ok, failReason }}
@@ -258,7 +259,8 @@ export function evaluateSensorCheck(samples, cfg = {}, unit = 'unknown') {
       for (let j = i; j < rr.length && rr[j].t - rr[i].t <= c.noiseWindowMs; j++) win.push(rr[j].r);
       if (win.length >= 5) best = Math.min(best, spread(win));
     }
-    res.noiseDegS = round(Number.isFinite(best) ? best : spread(rr.map((s) => s.r)), 100);
+    const k = unit === 'rad' ? R2D : 1; // 원시 값이 rad/s로 판별됐으면 °/s로 바꿔 비교 (모르면 표준대로 °/s)
+    res.noiseDegS = round(k * (Number.isFinite(best) ? best : spread(rr.map((s) => s.r))), 100);
   }
   const fail =
     n < 2 ? 'no-events'
