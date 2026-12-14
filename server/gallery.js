@@ -313,7 +313,7 @@ export class Gallery {
       this.strokes.set(id, stroke);
       this.wetOrder.push(id);
       p.current = id;
-      this.touchRecent(clientId, p.color, 1);
+      this.touchRecent(clientId, p.color, stroke.test ? 0 : 1); // 시험 획은 곧 지워지므로 선 수에 넣지 않는다
       this.emit('stroke:start', { ...stroke, ...tag });
       return;
     }

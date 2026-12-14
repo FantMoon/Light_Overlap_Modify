@@ -413,4 +413,5 @@ test('과녁: 시험 획은 놓은 뒤 0.5초에 지워지고, 완료·저장해
   assert.equal(g.canvasState().dry.length, 1);
   assert.equal(g.canvasState().wet.length, 0);
   assert.equal(g.targetResults.length, 2, '누르고 있던 획도 시도로 판정');
+  assert.equal(g.adminState().recent[0].strokeCount, 1, '최근 참여자 선 수에 시험 획은 넣지 않는다');
 });
