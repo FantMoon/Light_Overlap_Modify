@@ -60,11 +60,21 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     },
   });
 
-  const today = store.loadToday();
-  if (today) {
-    gallery.load(today);
-    console.log(`[store] 오늘 캔버스 복구: 선 ${gallery.dryOrder.length}개`);
+  // 캔버스는 날짜와 상관없이 끝까지 쌓는다 → 마지막으로 저장한 캔버스를 복구
+  const saved = store.load();
+  if (saved) {
+    gallery.load(saved);
+    console.log(`[store] 캔버스 복구: 선 ${gallery.dryOrder.length}개, 색 ${gallery.colors.size}명`);
   }
+  const save = () => {
+    try {
+      return store.save(gallery.serialize());
+    } catch (e) {
+      // 저장 실패로 서버가 죽지 않게 (다음 주기에 다시 시도)
+      console.error('[store] 저장 실패', e.message);
+      return null;
+    }
+  };
 
   // 상태 요약은 최대 4회/초로 묶어서 보낸다.
   timers.push(setInterval(() => {
@@ -85,7 +95,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   }, 33));
 
   timers.push(setInterval(() => gallery.tick(), 1000));
-  timers.push(setInterval(() => store.saveToday(gallery.serialize()), cfg.autosaveMs));
+  timers.push(setInterval(save, cfg.autosaveMs));
 
   // ─── 소켓: 관객 폰 ───
   phones.on('connection', (socket) => {
@@ -149,13 +159,13 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     socket.on('endSession', ({ clientId }) => gallery.finish(clientId, 'admin'));
     socket.on('setArtist', ({ clientId, on }) => gallery.setArtist(clientId, on));
     socket.on('resetCanvas', (_, ack) => {
-      const file = store.archiveToday(gallery.serialize());
-      gallery.clearCanvas();
-      store.saveToday(gallery.serialize());
+      const file = store.archive(gallery.serialize());
+      gallery.clearCanvas(); // 사람의 색(gallery.colors)은 지우지 않는다
+      save();
       log(`캔버스 초기화 (보관: ${file})`);
       ack?.({ archived: file });
     });
-    socket.on('saveNow', (_, ack) => ack?.({ file: store.saveToday(gallery.serialize()) }));
+    socket.on('saveNow', (_, ack) => ack?.({ file: save() }));
   });
 
   // ─── HTTP ───

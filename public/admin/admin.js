@@ -34,7 +34,7 @@ if (saved) connect(saved); else $('login').hidden = false;
 
 $('btn-save').onclick = () => socket.emit('saveNow', null, ({ file }) => alert(`저장했습니다\n${file}`));
 $('btn-reset').onclick = () => {
-  if (!confirm('캔버스를 비우고 새로 시작할까요?\n현재 캔버스는 data/canvas/ 에 보관됩니다.')) return;
+  if (!confirm('캔버스를 비우고 새로 시작할까요?\n현재 캔버스는 data/canvas/archive/ 에 보관됩니다.')) return;
   socket.emit('resetCanvas', null, ({ archived }) => alert(`초기화했습니다. 보관 파일:\n${archived}`));
 };
 

@@ -92,9 +92,17 @@ ngrok을 쓴다면 `ngrok http 3000`도 같습니다.
 
 ## 저장과 기록
 
-- `data/canvas/YYYY-MM-DD.json`: 오늘의 모든 선. 1분마다 저장하며, 서버를 다시 켜면 자동으로 복구합니다.
+캔버스는 날짜가 바뀌어도 지워지지 않고 끝까지 쌓입니다. 운영자 화면의 '캔버스 초기화'를 눌렀을 때만 비워집니다.
+
+- `data/canvas/current.json`: 지금 캔버스의 모든 선과 관객별 색. 1분마다(그리고 서버를 끌 때) 저장하며, 서버를 다시 켜면 날짜와 상관없이 이 파일을 복구합니다.
+- `data/canvas/daily/YYYY-MM-DD.json`: 날짜별 백업. 저장할 때마다 같은 내용을 덮어써서 그날의 마지막 상태가 남습니다. `current.json`이 깨지면 가장 최근 백업으로 대신 복구합니다.
+- `data/canvas/archive/<시각>.json`: 운영자가 '캔버스 초기화'를 누르기 직전의 캔버스.
+- 이전 버전의 `data/canvas/YYYY-MM-DD.json`만 있으면, 처음 켤 때 가장 늦은 날짜 파일을 읽어 `current.json`으로 옮겨 갑니다.
 - `data/snapshots/YYYY-MM-DD/*.jpg`: 캔버스 스냅샷 (바뀐 경우에만 저장).
-- 타임랩스 영상 만들기 (ffmpeg 필요): `npm run timelapse -- 2027-06-01`. 결과는 `data/timelapse/`에 생깁니다.
+- 타임랩스 영상 만들기 (ffmpeg 필요). 결과는 `data/timelapse/`에 생깁니다.
+  - 하루치: `npm run timelapse -- 2027-06-01` → `gyeopbit-2027-06-01.mp4`
+  - 전체 기간: `npm run timelapse -- all` → 모든 날짜를 날짜순으로 이어 `gyeopbit-all.mp4`
+  - 뒤에 fps를 붙일 수 있습니다 (기본 24): `npm run timelapse -- all 30`
 
 ## 테스트
 

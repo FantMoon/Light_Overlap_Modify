@@ -20,7 +20,7 @@ const { gallery, store } = startServer(config);
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    store.saveToday(gallery.serialize());
+    store.save(gallery.serialize());
     console.log('\n[store] 저장 후 종료');
     process.exit(0);
   });
