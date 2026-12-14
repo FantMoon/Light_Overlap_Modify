@@ -1,0 +1,9 @@
+{
+  "name": "겹빛 Gyeopbit",
+  "short_name": "겹빛",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f2fb",
+  "theme_color": "#f4f2fb",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

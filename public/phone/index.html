@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#f4f2fb">
+<title>겹빛</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="/phone/phone.css">
+</head>
+<body>
+<div id="inapp" class="banner" hidden>
+  <span data-i18n="inapp"></span>
+  <div class="banner-actions">
+    <button id="inapp-open" class="chip" data-i18n="inappOpen"></button>
+    <button id="inapp-copy" class="chip" data-i18n="inappCopy"></button>
+  </div>
+</div>
+<div id="offline" class="banner warn" hidden data-i18n="lostConnection"></div>
+
+<button id="lang" class="lang" aria-label="language">EN</button>
+
+<main>
+  <!-- 1. 첫 화면 -->
+  <section class="screen" data-screen="intro">
+    <div class="hero">
+      <div id="logo" class="logo"></div>
+      <div class="eyebrow">GYEOPBIT</div>
+      <h1 class="grad">겹빛</h1>
+      <p class="tagline" data-i18n="tagline"></p>
+    </div>
+    <ol class="rules">
+      <li><span class="rule-dot one"></span><span data-i18n="rule1"></span></li>
+      <li><span class="rule-dot two"></span><span data-i18n="rule2"></span></li>
+      <li><span class="rule-dot three"></span><span data-i18n="rule3"></span></li>
+    </ol>
+    <div id="saved" class="card saved" hidden>
+      <div class="swatch-row"><span class="swatch" id="saved-swatch"></span>
+        <div><b data-i18n="savedColorTitle"></b><p class="muted" data-i18n="savedColorDesc"></p></div></div>
+    </div>
+    <div class="actions">
+      <button id="btn-start" class="primary" data-i18n="start"></button>
+      <button id="btn-join-saved" class="primary" hidden data-i18n="joinWithSaved"></button>
+      <button id="btn-login" class="ghost" hidden data-i18n="login"></button>
+      <p id="account-info" class="muted small center" hidden></p>
+    </div>
+  </section>
+
+  <!-- 2. 얼굴 등록 -->
+  <section class="screen" data-screen="face" hidden>
+    <h2 data-i18n="faceTitle"></h2>
+    <div class="face-wrap">
+      <svg id="face-ring" class="face-ring" viewBox="0 0 300 300"></svg>
+      <video id="video" playsinline muted></video>
+    </div>
+    <p id="face-hint" class="hint" data-i18n="faceHint"></p>
+    <p class="muted small privacy" data-i18n="facePrivacy"></p>
+    <div class="actions">
+      <button id="btn-skip" class="ghost" hidden data-i18n="faceSkip"></button>
+    </div>
+  </section>
+
+  <!-- 3. 나의 색 -->
+  <section class="screen" data-screen="color" hidden>
+    <h2 data-i18n="colorTitle"></h2>
+    <div class="color-card card">
+      <div id="color-big" class="color-big"></div>
+      <div class="color-meta">
+        <div id="color-hex" class="hex"></div>
+        <div id="color-family" class="muted"></div>
+      </div>
+    </div>
+    <p class="muted" data-i18n="colorDesc"></p>
+    <div class="actions">
+      <button id="btn-join" class="primary" data-i18n="join"></button>
+    </div>
+  </section>
+
+  <!-- 4. 대기 -->
+  <section class="screen" data-screen="queue" hidden>
+    <div class="center-block">
+      <div class="pulse"></div>
+      <h2 data-i18n="queueTitle"></h2>
+      <p id="queue-pos" class="big grad"></p>
+      <p class="muted" data-i18n="queueDesc"></p>
+    </div>
+    <div class="actions"><button id="btn-leave" class="ghost" data-i18n="leaveQueue"></button></div>
+  </section>
+
+  <!-- 5. 기준점 맞추기 -->
+  <section class="screen" data-screen="calib" hidden>
+    <h2 data-i18n="calibTitle"></h2>
+    <div class="calib-figure" aria-hidden="true">
+      <div class="calib-wall"><span class="calib-target"></span></div>
+      <div class="calib-phone"></div>
+    </div>
+    <p class="muted" data-i18n="calibDesc"></p>
+    <div class="actions">
+      <button id="btn-calib" class="primary" data-i18n="calibBtn"></button>
+      <button id="btn-to-touch" class="ghost" data-i18n="useTouch"></button>
+    </div>
+  </section>
+
+  <!-- 6. 그리기 -->
+  <section class="screen draw" data-screen="draw" hidden>
+    <header class="draw-head">
+      <span class="swatch" id="my-swatch"></span>
+      <div class="grow">
+        <div class="small muted" id="time-label" data-i18n="remaining"></div>
+        <div id="time-left" class="time">10:00</div>
+      </div>
+      <button id="btn-finish" class="finish" data-i18n="finish"></button>
+    </header>
+
+    <div class="tools">
+      <div class="seg" id="tool-seg">
+        <button data-tool="pen" class="on" data-i18n="pen"></button>
+        <button data-tool="eraser" data-i18n="eraser"></button>
+      </div>
+      <div class="seg" id="style-seg">
+        <button data-style="brush" class="on" data-i18n="styleBrush"></button>
+        <button data-style="marker" data-i18n="styleMarker"></button>
+        <button data-style="crayon" data-i18n="styleCrayon"></button>
+      </div>
+      <div class="seg widths" id="width-seg">
+        <button data-width="s" aria-label="S"><i style="--d:6px"></i></button>
+        <button data-width="m" class="on" aria-label="M"><i style="--d:12px"></i></button>
+        <button data-width="l" aria-label="L"><i style="--d:20px"></i></button>
+      </div>
+    </div>
+    <p id="eraser-note" class="small muted center" hidden data-i18n="eraserNote"></p>
+
+    <div id="aim-area" class="aim-area">
+      <button id="hold" class="hold"><span id="hold-label" data-i18n="hold"></span></button>
+      <button id="btn-recalib" class="ghost small-btn" data-i18n="recalib"></button>
+    </div>
+    <div id="touch-area" class="touch-area" hidden>
+      <canvas id="pad" class="pad"></canvas>
+      <p class="small muted center" data-i18n="touchHint"></p>
+    </div>
+
+    <button id="btn-mode" class="link"></button>
+  </section>
+
+  <!-- 7. 완료 -->
+  <section class="screen" data-screen="done" hidden>
+    <div class="center-block">
+      <div class="done-mark"><span class="swatch xl" id="done-swatch"></span></div>
+      <h2 id="done-title" data-i18n="doneTitle"></h2>
+      <p class="muted" data-i18n="doneDesc"></p>
+    </div>
+    <div class="actions"><button id="btn-again" class="primary" data-i18n="again"></button></div>
+  </section>
+</main>
+
+<script src="/vendor/socket.io/socket.io.min.js"></script>
+<script type="module" src="/phone/phone.js"></script>
+</body>
+</html>

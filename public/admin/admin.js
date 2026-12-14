@@ -1,0 +1,107 @@
+// 운영자 화면: 사용자 선 삭제, 캔버스 초기화, 참여자·대기열·명도 확인
+const $ = (id) => document.getElementById(id);
+const short = (id) => id.slice(0, 8);
+const fmtMs = (ms) => (ms == null ? '∞ (작가)' : `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+let socket = null;
+
+function connect(password) {
+  socket?.close();
+  socket = io('/admin', { auth: { password } });
+  socket.on('connect', () => {
+    sessionStorage.setItem('gyeopbit.admin', password);
+    $('login').hidden = true;
+    $('app').hidden = false;
+    $('conn').classList.remove('off');
+  });
+  socket.on('connect_error', (e) => {
+    if (e.message === 'unauthorized') {
+      sessionStorage.removeItem('gyeopbit.admin');
+      $('app').hidden = true;
+      $('login').hidden = false;
+      $('login-err').textContent = '비밀번호가 맞지 않습니다';
+      socket.close();
+    }
+  });
+  socket.on('disconnect', () => $('conn').classList.add('off'));
+  socket.on('state', render);
+}
+
+$('login').onsubmit = (e) => { e.preventDefault(); connect($('pw').value); };
+const saved = sessionStorage.getItem('gyeopbit.admin');
+if (saved) connect(saved); else $('login').hidden = false;
+
+$('btn-save').onclick = () => socket.emit('saveNow', null, ({ file }) => alert(`저장했습니다\n${file}`));
+$('btn-reset').onclick = () => {
+  if (!confirm('캔버스를 비우고 새로 시작할까요?\n현재 캔버스는 data/canvas/ 에 보관됩니다.')) return;
+  socket.emit('resetCanvas', null, ({ archived }) => alert(`초기화했습니다. 보관 파일:\n${archived}`));
+};
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const { act, id } = b.dataset;
+  if (act === 'delete' && confirm(`${short(id)} 관객의 선을 모두 지울까요? (고정된 선 포함)`)) {
+    socket.emit('deleteUser', { clientId: id }, ({ deleted }) => alert(`선 ${deleted}개를 지웠습니다`));
+  } else if (act === 'end' && confirm(`${short(id)} 관객의 참여를 끝내고 선을 고정할까요?`)) {
+    socket.emit('endSession', { clientId: id });
+  } else if (act === 'artist') {
+    socket.emit('setArtist', { clientId: id, on: b.dataset.on === '1' });
+  }
+});
+
+function render(s) {
+  const rec = s.mode === 'recovery';
+  $('k-mode').textContent = rec ? '회복' : '기본';
+  $('k-mode').className = 'v' + (rec ? ' mode-recovery' : '');
+  $('k-l').textContent = s.brightness ? s.brightness.value.toFixed(1) : '–';
+  $('k-active').textContent = `${s.participants.length} / ${s.maxActive}`;
+  $('k-strokes').textContent = `${s.strokeCount.dry} · ${s.strokeCount.wet}`;
+  $('queue-info').textContent = `대기 ${s.queue.length}명`;
+  $('chart-note').textContent = `5초마다 · 회복 진입 < ${s.thresholds.enter} · 복귀 ≥ ${s.thresholds.exit}`;
+
+  $('active').innerHTML = s.participants.map((p) => `<tr>
+      <td><span class="sw" style="background:${p.color}"></span>${short(p.clientId)}
+        ${p.artist ? '<span class="tag">작가</span>' : ''}${p.connected ? '' : '<span class="tag">연결 끊김</span>'}</td>
+      <td class="num">${p.L} <span class="muted">(${p.modeAtJoin === 'recovery' ? '회복' : '기본'})</span></td>
+      <td>${{ face: '얼굴', random: '임의', account: '계정', test: '테스트' }[p.source] || esc(p.source || '-')}</td>
+      <td class="num">${fmtMs(p.remainingMs)}</td>
+      <td class="num">${p.wetStrokes}</td>
+      <td>
+        <button data-act="artist" data-id="${p.clientId}" data-on="${p.artist ? 0 : 1}">${p.artist ? '작가 해제' : '작가 지정'}</button>
+        <button data-act="end" data-id="${p.clientId}">종료·고정</button>
+        <button data-act="delete" data-id="${p.clientId}" class="danger">선 삭제</button>
+      </td></tr>`).join('') || '<tr><td colspan="6" class="muted">참여 중인 관객이 없습니다</td></tr>';
+
+  $('recent').innerHTML = s.recent.map((r) => `<tr>
+      <td><span class="sw" style="background:${r.color}"></span>${short(r.clientId)}</td>
+      <td class="num">${r.strokeCount}</td>
+      <td class="num">${new Date(r.lastSeen).toLocaleTimeString('ko-KR')}</td>
+      <td><button data-act="delete" data-id="${r.clientId}" class="danger" ${r.strokeCount ? '' : 'disabled'}>선 삭제</button></td>
+    </tr>`).join('') || '<tr><td colspan="4" class="muted">아직 없습니다</td></tr>';
+
+  drawChart(s.brightnessLog, s.thresholds);
+}
+
+function drawChart(log, th) {
+  const W = 600, H = 180, pad = 6;
+  const y = (v) => H - pad - (v / 100) * (H - pad * 2);
+  const n = Math.max(2, log.length);
+  const x = (i) => pad + (i / (n - 1)) * (W - pad * 2);
+  const bands = [];
+  log.forEach((p, i) => {
+    if (p.mode === 'recovery') bands.push(`<rect x="${x(i) - (W / n) / 2}" y="0" width="${W / n + 0.5}" height="${H}" fill="#f5c542" opacity=".18"/>`);
+  });
+  const line = log.map((p, i) => `${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
+  $('chart').innerHTML = `${bands.join('')}
+    <line x1="0" x2="${W}" y1="${y(th.exit)}" y2="${y(th.exit)}" stroke="#4f7cf7" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>
+    <line x1="0" x2="${W}" y1="${y(th.enter)}" y2="${y(th.enter)}" stroke="#ec3a6d" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>
+    <text x="4" y="${y(th.exit) - 4}" font-size="11" fill="#4f7cf7">${th.exit}</text>
+    <text x="4" y="${y(th.enter) + 13}" font-size="11" fill="#ec3a6d">${th.enter}</text>
+    ${log.length ? `<polyline points="${line}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/>` : ''}`;
+}
+
+// 스냅샷 미리보기 (10초마다)
+const refreshPreview = () => ($('preview').src = `/api/snapshot/latest.jpg?t=${Date.now()}`);
+refreshPreview();
+setInterval(refreshPreview, 10000);

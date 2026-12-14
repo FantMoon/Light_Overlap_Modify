@@ -1,0 +1,364 @@
+// 겹빛의 규칙을 담은 서버 상태. 소켓과 분리되어 있어 단위 테스트가 가능하다.
+//
+//  - 참여자/대기열 관리 (최대 maxActive명, 1인 sessionMs)
+//  - 선 기록: wet(아직 지울 수 있음) → dry(캔버스에 고정)
+//  - 밝기 모드 판단 (회복/기본, 히스테리시스)
+//
+// 바깥으로 나가는 알림은 모두 emit(type, payload, clientId?) 하나로 보낸다.
+import { lchToHex } from '../public/shared/color.js';
+
+const round4 = (v) => Math.round(v * 10000) / 10000;
+const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+
+export class Gallery {
+  constructor(cfg, { now = Date.now, emit = () => {}, random = Math.random } = {}) {
+    this.cfg = cfg;
+    this.now = now;
+    this.emit = emit;
+    this.random = random;
+
+    this.participants = new Map(); // clientId → participant
+    this.queue = []; // [{ clientId, hue, family, source, connected, disconnectedAt }]
+    this.recent = new Map(); // clientId → { clientId, color, strokeCount, lastSeen } (운영자 화면용)
+
+    this.mode = 'basic';
+    this.brightness = null;
+    this.brightnessLog = []; // [{ t, value, mode }]
+    this.seq = 0;
+    this.clearCanvas(false);
+  }
+
+  // ───────────────────────── 캔버스 ─────────────────────────
+
+  clearCanvas(notify = true) {
+    this.strokes = new Map();
+    this.dryOrder = [];
+    this.wetOrder = [];
+    for (const p of this.participants.values()) p.current = null;
+    if (notify) this.emit('canvas:full', this.canvasState());
+  }
+
+  canvasState() {
+    const pick = (ids) => ids.map((id) => this.strokes.get(id)).filter(Boolean);
+    return { w: this.cfg.canvasW, h: this.cfg.canvasH, dry: pick(this.dryOrder), wet: pick(this.wetOrder) };
+  }
+
+  serialize() {
+    // 재시작 시 젖은 선은 모두 고정된 선으로 복구한다.
+    const ids = [...this.dryOrder, ...this.wetOrder];
+    return {
+      version: 1,
+      savedAt: new Date(this.now()).toISOString(),
+      mode: this.mode,
+      strokes: ids.map((id) => ({ ...this.strokes.get(id), dry: true })),
+    };
+  }
+
+  load(data) {
+    this.clearCanvas(false);
+    for (const s of data?.strokes || []) {
+      this.strokes.set(s.id, { ...s, dry: true });
+      this.dryOrder.push(s.id);
+      this.touchRecent(s.clientId, s.color, 1);
+    }
+    if (data?.mode === 'recovery' || data?.mode === 'basic') this.mode = data.mode;
+  }
+
+  // ───────────────────────── 참여 ─────────────────────────
+
+  statusOf(clientId) {
+    const p = this.participants.get(clientId);
+    if (p) {
+      return {
+        state: 'active',
+        color: p.color,
+        hue: p.hue,
+        L: p.L,
+        artist: p.artist,
+        remainingMs: p.endsAt ? Math.max(0, p.endsAt - this.now()) : null,
+      };
+    }
+    const qi = this.queue.findIndex((q) => q.clientId === clientId);
+    if (qi >= 0) return { state: 'queued', position: qi + 1, queueLength: this.queue.length };
+    return { state: 'idle' };
+  }
+
+  join(clientId, { hue, family, source } = {}) {
+    if (!clientId) return { state: 'idle' };
+    hue = ((Number(hue) % 360) + 360) % 360;
+    if (this.participants.has(clientId)) return this.statusOf(clientId);
+    const existing = this.queue.find((q) => q.clientId === clientId);
+    if (existing) {
+      Object.assign(existing, { hue, family, source, connected: true, disconnectedAt: null });
+      return this.statusOf(clientId);
+    }
+    const entry = { clientId, hue, family, source, connected: true, disconnectedAt: null };
+    if (this.participants.size < this.cfg.maxActive) this.activate(entry);
+    else this.queue.push(entry);
+    this.emitQueueStatus();
+    this.emitState();
+    return this.statusOf(clientId);
+  }
+
+  /** 명도는 참여 시점의 캔버스 상태(모드)로 정한다. 색상(hue)은 얼굴로 고정. */
+  pickLightness() {
+    const [lo, hi] = this.mode === 'recovery' ? this.cfg.lightnessRecovery : this.cfg.lightnessBasic;
+    return Math.round(lo + (hi - lo) * this.random());
+  }
+
+  activate(entry) {
+    const L = this.pickLightness();
+    const now = this.now();
+    const p = {
+      clientId: entry.clientId,
+      hue: entry.hue,
+      family: entry.family,
+      source: entry.source,
+      L,
+      color: lchToHex(L, entry.hue, this.cfg.maxChroma),
+      modeAtJoin: this.mode,
+      joinedAt: now,
+      endsAt: now + this.cfg.sessionMs,
+      artist: false,
+      connected: entry.connected !== false,
+      disconnectedAt: entry.disconnectedAt ?? null,
+      current: null, // 지금 그리고 있는 선 id
+      cursor: null,
+    };
+    this.participants.set(p.clientId, p);
+    this.touchRecent(p.clientId, p.color, 0);
+    this.emit('status', this.statusOf(p.clientId), p.clientId);
+    return p;
+  }
+
+  leaveQueue(clientId) {
+    const before = this.queue.length;
+    this.queue = this.queue.filter((q) => q.clientId !== clientId);
+    if (this.queue.length !== before) {
+      this.emit('status', this.statusOf(clientId), clientId);
+      this.emitQueueStatus();
+      this.emitState();
+    }
+  }
+
+  /** 완료 / 시간 종료 / 운영자 종료: 그 사람의 젖은 선을 캔버스에 고정한다. */
+  finish(clientId, reason = 'finished') {
+    const p = this.participants.get(clientId);
+    if (!p) return [];
+    const ids = this.wetOrder.filter((id) => this.strokes.get(id)?.clientId === clientId);
+    if (ids.length) {
+      this.wetOrder = this.wetOrder.filter((id) => !ids.includes(id));
+      for (const id of ids) {
+        this.strokes.get(id).dry = true;
+        this.dryOrder.push(id);
+      }
+      this.emit('strokes:commit', { ids });
+    }
+    this.participants.delete(clientId);
+    this.emit('ended', { reason, strokeCount: ids.length }, clientId);
+    this.emit('status', this.statusOf(clientId), clientId);
+    this.promote();
+    this.emitState();
+    return ids;
+  }
+
+  promote() {
+    while (this.participants.size < this.cfg.maxActive && this.queue.length) {
+      this.activate(this.queue.shift());
+    }
+    this.emitQueueStatus();
+  }
+
+  emitQueueStatus() {
+    this.queue.forEach((q) => this.emit('status', this.statusOf(q.clientId), q.clientId));
+  }
+
+  setConnected(clientId, connected) {
+    const t = connected ? null : this.now();
+    const p = this.participants.get(clientId);
+    if (p) Object.assign(p, { connected, disconnectedAt: t });
+    if (p && !connected) p.current = null;
+    const q = this.queue.find((e) => e.clientId === clientId);
+    if (q) Object.assign(q, { connected, disconnectedAt: t });
+  }
+
+  setArtist(clientId, on) {
+    const p = this.participants.get(clientId);
+    if (!p) return;
+    p.artist = !!on;
+    p.endsAt = on ? null : this.now() + this.cfg.sessionMs;
+    this.emit('status', this.statusOf(clientId), clientId);
+    this.emitState();
+  }
+
+  /** 1초마다 호출: 시간 초과·연결 끊김 정리 */
+  tick() {
+    const now = this.now();
+    for (const p of [...this.participants.values()]) {
+      if (p.endsAt && now >= p.endsAt) this.finish(p.clientId, 'timeout');
+      else if (!p.connected && now - p.disconnectedAt > this.cfg.graceMs) this.finish(p.clientId, 'disconnect');
+    }
+    const before = this.queue.length;
+    this.queue = this.queue.filter((q) => q.connected || now - q.disconnectedAt <= this.cfg.graceMs);
+    if (this.queue.length !== before) {
+      this.emitQueueStatus();
+      this.emitState();
+    }
+  }
+
+  // ───────────────────────── 그리기 ─────────────────────────
+
+  pointer(clientId, msg = {}) {
+    const p = this.participants.get(clientId);
+    if (!p) return;
+    const x = clamp01(msg.x), y = clamp01(msg.y);
+    const down = !!msg.down;
+    const tool = msg.tool === 'eraser' ? 'eraser' : 'pen';
+    const style = this.cfg.styles.includes(msg.style) ? msg.style : this.cfg.styles[0];
+    const width = this.cfg.widths[msg.width] || this.cfg.widths.m;
+    p.cursor = { x: round4(x), y: round4(y), down, tool, width };
+
+    if (tool === 'eraser' || !down) {
+      p.current = null;
+      if (tool === 'eraser' && down) this.eraseAt(clientId, x, y);
+      return;
+    }
+
+    const pt = [round4(x), round4(y)];
+    const cur = p.current && this.strokes.get(p.current);
+    if (!cur) {
+      const id = `s${this.now().toString(36)}${(this.seq++).toString(36)}`;
+      const stroke = { id, clientId, color: p.color, style, width, points: [pt], dry: false };
+      this.strokes.set(id, stroke);
+      this.wetOrder.push(id);
+      p.current = id;
+      this.touchRecent(clientId, p.color, 1);
+      this.emit('stroke:start', stroke);
+      return;
+    }
+    const last = cur.points[cur.points.length - 1];
+    const dx = (pt[0] - last[0]) * this.cfg.canvasW, dy = (pt[1] - last[1]) * this.cfg.canvasH;
+    if (dx * dx + dy * dy < this.cfg.minPointDistPx ** 2) return;
+    cur.points.push(pt);
+    this.emit('stroke:point', { id: cur.id, p: pt });
+  }
+
+  /** 지우개: 자기 선 중 아직 고정되지 않은 선만 지운다. */
+  eraseAt(clientId, x, y) {
+    const W = this.cfg.canvasW, H = this.cfg.canvasH;
+    const px = x * W, py = y * H;
+    const removed = [];
+    for (const id of this.wetOrder) {
+      const s = this.strokes.get(id);
+      if (s.clientId !== clientId) continue;
+      const r = this.cfg.eraserRadiusPx + s.width / 2;
+      if (distToPolyline(px, py, s.points, W, H) <= r) removed.push(id);
+    }
+    if (!removed.length) return [];
+    this.wetOrder = this.wetOrder.filter((id) => !removed.includes(id));
+    removed.forEach((id) => this.strokes.delete(id));
+    this.emit('strokes:remove', { ids: removed });
+    return removed;
+  }
+
+  /** 운영자: 특정 사용자의 선을 고정 여부와 상관없이 모두 지운다. */
+  deleteUser(clientId) {
+    const ids = [...this.strokes.values()].filter((s) => s.clientId === clientId).map((s) => s.id);
+    if (!ids.length) return 0;
+    ids.forEach((id) => this.strokes.delete(id));
+    this.dryOrder = this.dryOrder.filter((id) => this.strokes.has(id));
+    this.wetOrder = this.wetOrder.filter((id) => this.strokes.has(id));
+    const p = this.participants.get(clientId);
+    if (p) p.current = null;
+    const r = this.recent.get(clientId);
+    if (r) r.strokeCount = 0;
+    this.emit('canvas:full', this.canvasState());
+    this.emitState();
+    return ids.length;
+  }
+
+  cursors() {
+    return [...this.participants.values()]
+      .filter((p) => p.cursor && p.connected)
+      .map((p) => ({ id: p.clientId.slice(0, 8), color: p.color, ...p.cursor }));
+  }
+
+  touchRecent(clientId, color, addStrokes) {
+    const r = this.recent.get(clientId) || { clientId, color, strokeCount: 0 };
+    r.color = color;
+    r.strokeCount += addStrokes;
+    r.lastSeen = this.now();
+    this.recent.delete(clientId);
+    this.recent.set(clientId, r);
+    if (this.recent.size > 200) this.recent.delete(this.recent.keys().next().value);
+  }
+
+  // ───────────────────────── 밝기 균형 ─────────────────────────
+
+  setBrightness({ mean, median } = {}) {
+    const value = this.cfg.brightnessStat === 'median' ? median : mean;
+    if (!Number.isFinite(value)) return this.mode;
+    this.brightness = { mean, median, value };
+    const prev = this.mode;
+    if (this.mode === 'basic' && value < this.cfg.recoveryEnter) this.mode = 'recovery';
+    else if (this.mode === 'recovery' && value >= this.cfg.recoveryExit) this.mode = 'basic';
+    this.brightnessLog.push({ t: this.now(), value: Math.round(value * 10) / 10, mode: this.mode });
+    if (this.brightnessLog.length > 720) this.brightnessLog.shift(); // 1시간 분량
+    if (prev !== this.mode) this.emit('mode', { mode: this.mode, from: prev, value });
+    this.emitState();
+    return this.mode;
+  }
+
+  // ───────────────────────── 상태 요약 ─────────────────────────
+
+  publicState() {
+    const now = this.now();
+    return {
+      mode: this.mode,
+      brightness: this.brightness,
+      thresholds: { enter: this.cfg.recoveryEnter, exit: this.cfg.recoveryExit },
+      maxActive: this.cfg.maxActive,
+      participants: [...this.participants.values()].map((p) => ({
+        clientId: p.clientId,
+        color: p.color,
+        L: p.L,
+        modeAtJoin: p.modeAtJoin,
+        source: p.source,
+        artist: p.artist,
+        connected: p.connected,
+        remainingMs: p.endsAt ? Math.max(0, p.endsAt - now) : null,
+        wetStrokes: this.wetOrder.filter((id) => this.strokes.get(id)?.clientId === p.clientId).length,
+      })),
+      queue: this.queue.map((q) => ({ clientId: q.clientId, connected: q.connected })),
+      strokeCount: { dry: this.dryOrder.length, wet: this.wetOrder.length },
+    };
+  }
+
+  adminState() {
+    return {
+      ...this.publicState(),
+      brightnessLog: this.brightnessLog.slice(-120),
+      recent: [...this.recent.values()].reverse().slice(0, 50),
+    };
+  }
+
+  emitState() {
+    this.emit('state', null);
+  }
+}
+
+/** 점(px,py)과 정규화 좌표 폴리라인 사이의 최소 거리(px) */
+export function distToPolyline(px, py, pts, W, H) {
+  let best = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const ax = pts[i][0] * W, ay = pts[i][1] * H;
+    const b = pts[Math.min(i + 1, pts.length - 1)];
+    const bx = b[0] * W, by = b[1] * H;
+    const dx = bx - ax, dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+    const qx = ax + dx * t - px, qy = ay + dy * t - py;
+    best = Math.min(best, Math.hypot(qx, qy));
+  }
+  return best;
+}

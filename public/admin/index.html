@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>겹빛 운영자</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  :root { --bg: #f4f2fb; --card: #fff; --ink: #17161f; --muted: #6c6a7c; --line: #e7e4f0; --pink: #ec3a6d; --amber: #c58a00; --blue: #4f7cf7; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #121119; --card: #1c1b25; --ink: #eeedf5; --muted: #9a98ab; --line: #2c2a38; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font-family: Pretendard, system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 18px; margin: 0; }
+  header .spacer { flex: 1; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+  section h2 { font-size: 15px; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: baseline; }
+  section h2 small { color: var(--muted); font-weight: 500; }
+  .wide { grid-column: 1 / -1; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .kpi { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .kpi .v { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .kpi .l { font-size: 12px; color: var(--muted); }
+  .mode-recovery { color: var(--amber); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .sw { display: inline-block; width: 16px; height: 16px; border-radius: 50%; vertical-align: -3px; margin-right: 6px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+  button { font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+  button.danger { color: #fff; background: var(--pink); border-color: var(--pink); }
+  button:disabled { opacity: .5; cursor: default; }
+  .scroll { overflow-x: auto; }
+  .muted { color: var(--muted); }
+  #chart { width: 100%; height: 180px; display: block; }
+  #preview { width: 100%; aspect-ratio: 16/9; object-fit: contain; background: #ddd; border-radius: 8px; display: block; }
+  #login { max-width: 360px; margin: 18vh auto; background: var(--card); padding: 24px; border-radius: 14px; border: 1px solid var(--line); display: grid; gap: 10px; }
+  #login input { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: #3bb273; }
+  .status-dot.off { background: var(--pink); }
+  .tag { font-size: 11px; padding: 2px 6px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); margin-left: 4px; }
+  @media (max-width: 600px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <h1 style="margin:0;font-size:20px">겹빛 운영자</h1>
+  <input id="pw" type="password" placeholder="운영자 비밀번호" autocomplete="current-password">
+  <button class="danger" type="submit">들어가기</button>
+  <p id="login-err" class="muted" style="margin:0"></p>
+</form>
+
+<div id="app" hidden>
+  <header>
+    <h1>겹빛 운영자</h1>
+    <span class="status-dot" id="conn"></span>
+    <span class="spacer"></span>
+    <button id="btn-save">지금 저장</button>
+    <button id="btn-reset" class="danger">캔버스 초기화 (새 날)</button>
+  </header>
+  <main>
+    <section class="wide">
+      <div class="kpis">
+        <div class="kpi"><div class="v" id="k-mode">–</div><div class="l">밝기 모드</div></div>
+        <div class="kpi"><div class="v" id="k-l">–</div><div class="l">캔버스 명도 (L*)</div></div>
+        <div class="kpi"><div class="v" id="k-active">–</div><div class="l">그리는 중 / 최대</div></div>
+        <div class="kpi"><div class="v" id="k-strokes">–</div><div class="l">고정된 선 · 작업 중 선</div></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>캔버스 명도 <small id="chart-note">5초마다 · 기준 45 / 60</small></h2>
+      <svg id="chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="캔버스 명도 추이"></svg>
+    </section>
+
+    <section>
+      <h2>현재 캔버스 <small>마지막 스냅샷</small></h2>
+      <img id="preview" alt="캔버스 스냅샷">
+    </section>
+
+    <section class="wide">
+      <h2>참여 중 <small id="queue-info"></small></h2>
+      <div class="scroll"><table>
+        <thead><tr><th>관객</th><th>명도</th><th>색 출처</th><th>남은 시간</th><th>작업 중 선</th><th></th></tr></thead>
+        <tbody id="active"></tbody>
+      </table></div>
+    </section>
+
+    <section class="wide">
+      <h2>최근 참여자 <small>선 삭제는 고정된 선까지 모두 지웁니다</small></h2>
+      <div class="scroll"><table>
+        <thead><tr><th>관객</th><th>선 수</th><th>마지막 활동</th><th></th></tr></thead>
+        <tbody id="recent"></tbody>
+      </table></div>
+    </section>
+  </main>
+</div>
+
+<script src="/vendor/socket.io/socket.io.min.js"></script>
+<script type="module" src="/admin/admin.js"></script>
+</body>
+</html>
