@@ -411,6 +411,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       aimEngine: gallery.aimEngine,
       gyro: cfg.gyro,
       camMode: gallery.camMode, // P2: 'off' | 'auto'
+      cam: cfg.cam, // P2: 카메라 추적 수치
       ...layoutConfig(),
     });
   });

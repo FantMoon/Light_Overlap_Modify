@@ -194,6 +194,42 @@ export const config = {
   // 샘플 간격이 jumpGapMs를 넘으면 보간 없이 바로 이동.
   cursorInterp: { keep: 4, delayMs: 70, minDelayMs: 40, maxDelayMs: 120, gapFactor: 1.5, maxExtrapMs: 50, jumpGapMs: 300, returnMs: 80 },
 
+  // 카메라 추적 (P2, 실험 엔진 cam). 앞부분은 public/phone/camtrack-core.js의 CAM_DEFAULTS와 같아야 한다 (테스트가 확인).
+  // 영상은 폰 안에서만 처리하고, 서버로는 조준점만 간다. 단위: 영상 px = 처리 해상도(짧은 변 procShort) 기준
+  cam: {
+    procShort: num('CAM_PROC_SHORT', 480), // 처리 해상도 짧은 변. 폰 주소 ?campx=로 바꿔 볼 수 있음
+    maxHamming: 0, // 비트 오류 허용 (0 = 사전과 정확히 같아야)
+    ransacPx: 3, // 표식 2개 이상일 때 RANSAC 인라이어 재투영 오차
+    ransacIters: 200,
+    maxRms: 2.0, // 재투영 RMS가 이보다 크면 그 프레임을 버림
+    minMarkerPx: 14, // 가장 큰 표식 한 변이 이보다 작으면 버림
+    refine: true, // 꼭짓점 부분 화소 다듬기
+    roi: true, // 처리 시간 중앙값이 roiSlowMs를 넘으면 이전 표식 영역(+roiMargin)부터 찾기
+    roiSlowMs: 60,
+    roiMargin: 0.3,
+    statWindow: 60, // 처리 시간 중앙값·p90을 낼 최근 프레임 수
+    // q = min + (1 − min) × min(1, n/fullMarkers) × (1 − rms/maxRms) × min(1, 표식px/fullPx) × (1 − aimStd/maxAimStdPx). 그림 영역 밖이면 min
+    q: { min: 0.3, fullMarkers: 4, fullPx: 28 },
+    adaptive: { kernel: 2, threshold: 7 }, // 1차 이진화 (js-aruco2 기본)
+    adaptive2: { kernel: 4, threshold: 4 }, // 표식이 2개 미만이면 2차 이진화
+    sharpen: 3, // 비트 읽기 되돌리기 세기
+    cornerSigmaPx: 0.3, // 조준점 불확실성 계산의 꼭짓점 흔들림 (영상 px)
+    maxAimStdPx: 10, // 조준점 표준편차(그림 영역 px)가 이보다 크면 버림
+    aimStdMaxMarkers: 6,
+    // 폰(camtrack.js)만 쓰는 값
+    lensDenylist: ['ultra', '초광각', 'tele', '망원', '0.5', 'depth'], // 이 말이 이름에 들어간 렌즈는 고르지 않음
+    frontWords: ['front', '전면', 'facing front'],
+    backWords: ['back', 'rear', '후면', 'environment', 'facing back'],
+    mainThreadMaxFps: 8, // 모듈 워커가 없으면 메인 스레드에서 이 횟수 이하로
+    captureLagMs: 60, // requestVideoFrameCallback이 없을 때 촬영 시각 = 도착 − 이 값
+    oneEuro: { minCutoff: 1.0, beta: 0.02, dCutoff: 1.0 }, // 그림 영역 px 단위
+    lostMs: 500, // 표식을 이만큼 못 보면 보내기를 멈추고 안내 (그리는 중이면 획을 끝냄)
+    recFps: 6, // 디버그 '10초 녹화' 프레임 수/초
+    recSeconds: 10,
+    bandingSeconds: 3, // 디버그 '줄무늬 검사' 시간
+    bandingWarn: 0.12, // 행 평균 흔들림이 이 비율을 넘으면 '줄무늬 큼'
+  },
+
   // 저장
   autosaveMs: num('AUTOSAVE_MS', 60 * 1000),
   snapshotMs: num('SNAPSHOT_MS', 10 * 1000),

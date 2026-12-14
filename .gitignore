@@ -2,3 +2,6 @@ node_modules/
 data/
 .env
 test-results/
+# 카메라 녹화 (P2 Q3): 영상은 저장소에 넣지 않는다. 안내문만 올린다
+test/fixtures/cam/*
+!test/fixtures/cam/README.md
