@@ -65,6 +65,7 @@ export const STRINGS = {
     artist: '작가 세션',
     // P1: 자이로 엔진
     prep: '준비 중…',
+    gcalibTitle: '기준점 맞추기', // 자이로 2점 보정 화면 제목 (한국어는 aim과 같고, 영어만 다르다)
     fallbackAim: '이 폰에서는 간단 모드로 그려요.',
     fallbackTouch: '이 폰에서는 센서가 불안정해서 터치로 그려요.',
     calibTL: ['화면 ', '왼쪽 위 모서리', '를 가리키고 탭하세요'], // [앞, 굵게, 뒤]
@@ -140,6 +141,7 @@ export const STRINGS = {
     artist: 'Artist session',
     // P1: gyro engine
     prep: 'Getting ready…',
+    gcalibTitle: 'Line up with the screen',
     fallbackAim: 'This phone will draw in simple mode.',
     fallbackTouch: "This phone's motion sensor is unstable, so you'll draw with touch.",
     calibTL: ['Point at the ', 'top-left corner', ' of the screen and tap'],
