@@ -34,7 +34,9 @@ if (saved) connect(saved); else $('login').hidden = false;
 
 $('btn-save').onclick = () => socket.emit('saveNow', null, ({ file }) => alert(`저장했습니다\n${file}`));
 $('btn-reset').onclick = () => {
-  if (!confirm('캔버스를 비우고 새로 시작할까요?\n현재 캔버스는 data/canvas/archive/ 에 보관됩니다.')) return;
+  // 캔버스는 끝까지 쌓는 것이 원칙이므로 실수로 누르지 않게 두 번 묻는다.
+  if (!confirm('캔버스는 원래 끝까지 쌓는 것이 원칙입니다. 정말 비울까요? 현재 캔버스는 보관됩니다.')) return;
+  if (!confirm('한 번 더 확인합니다. 지금 캔버스를 비우고 새로 시작할까요?\n(보관 위치: data/canvas/archive/)')) return;
   socket.emit('resetCanvas', null, ({ archived }) => alert(`초기화했습니다. 보관 파일:\n${archived}`));
 };
 

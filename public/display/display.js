@@ -237,7 +237,12 @@ socket.on('state', (s) => {
     : `지금 ${s.participants.length} / ${s.maxActive}명 그리는 중`;
 });
 
-socket.on('connect', () => $('error').classList.add('hidden'));
+socket.on('connect', () => {
+  $('error').classList.add('hidden');
+  // 끊긴 동안의 커서가 남지 않게 모두 지운다 (서버가 곧 현재 목록을 보낸다)
+  for (const el of cursorEls.values()) el.remove();
+  cursorEls.clear();
+});
 socket.on('disconnect', () => {
   $('error').textContent = '서버 연결이 끊겼습니다. 다시 연결하는 중…';
   $('error').classList.remove('hidden');

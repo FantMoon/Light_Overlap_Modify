@@ -21,13 +21,45 @@ function sameSecret(given, secret) {
 }
 
 /**
+ * 표시 화면 토큰 정하기: 설정값 → (개발 중) data/.display-token → 새로 만듦.
+ * 개발 중에는 만든 토큰을 파일에 남겨 서버를 다시 켜도(npm run dev 포함) 같은 주소를 쓸 수 있게 한다.
+ */
+function resolveDisplayToken(cfg) {
+  if (cfg.displayToken) return { token: cfg.displayToken, how: 'env' };
+  const make = () => crypto.randomBytes(9).toString('base64url');
+  if (process.env.NODE_ENV === 'production') return { token: make(), how: 'generated' };
+  const file = path.join(cfg.dataDir, '.display-token');
+  try {
+    const saved = fs.readFileSync(file, 'utf8').trim();
+    if (saved) return { token: saved, how: 'file' };
+  } catch { /* 아직 없음 */ }
+  const token = make();
+  try {
+    fs.mkdirSync(cfg.dataDir, { recursive: true });
+    fs.writeFileSync(file, token + '\n');
+    return { token, how: 'saved' };
+  } catch (e) {
+    console.warn(`[token] ${file}에 저장하지 못했습니다 (${e.message})`);
+    return { token, how: 'generated' };
+  }
+}
+
+/** 요청한 쪽 IP. 터널(cloudflared·ngrok)은 같은 PC에서 들어오므로 그때만 전달 헤더를 믿는다. */
+function clientIp(req) {
+  const remote = req.socket.remoteAddress || '';
+  const loopback = remote === '::1' || remote.startsWith('127.') || remote.startsWith('::ffff:127.');
+  if (!loopback) return remote;
+  return req.get('cf-connecting-ip') || req.get('x-forwarded-for')?.split(',')[0].trim() || remote;
+}
+
+/**
  * 서버를 만들고 cfg.port(또는 port 인자)로 연다. port 0이면 임의 포트.
- * cfg.displayToken이 비어 있으면 이번 실행용 토큰을 만든다 (반환값의 cfg에 들어 있음).
+ * cfg.displayToken이 비어 있으면 resolveDisplayToken()으로 정한다 (반환값의 cfg에 들어 있음).
  * @returns {{ http, io, gallery, store, cfg, close: () => Promise<void> }}
  */
 export function startServer(cfg, { port = cfg.port } = {}) {
-  const generatedToken = !cfg.displayToken;
-  cfg = { ...cfg, displayToken: cfg.displayToken || crypto.randomBytes(9).toString('base64url') };
+  const tokenInfo = resolveDisplayToken(cfg);
+  cfg = { ...cfg, displayToken: tokenInfo.token };
   const app = express();
   const http = createServer(app);
   const io = new Server(http, { maxHttpBufferSize: 1e6 });
@@ -140,6 +172,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     });
     socket.emit('canvas:full', gallery.canvasState());
     socket.emit('state', gallery.publicState());
+    // 커서는 바뀔 때만 보내므로, 새로 붙은 화면에는 지금 목록을 바로 준다 (빈 목록이어도).
+    socket.emit('cursors', gallery.cursors());
+    lastCursorJson = '';
     socket.on('brightness', (msg) => gallery.setBrightness(msg));
   });
 
@@ -200,9 +235,22 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     });
   });
 
-  // 폰의 테스트·시연용 주소 옵션(?reset, ?hue)을 열어도 되는지 확인
+  // 폰의 테스트·시연용 주소 옵션(?reset, ?hue)을 열어도 되는지 확인.
+  // 토큰을 마구 넣어 보지 못하게 IP별로 시도 횟수를 센다 (의존성 없이 메모리에).
+  const debugHits = new Map(); // ip → { n, since }
+  timers.push(setInterval(() => debugHits.clear(), cfg.debugCheckLimit.clearMs));
   app.get('/api/debug-check', (req, res) => {
-    res.set('Cache-Control', 'no-store').json({ ok: sameSecret(req.query.token, cfg.debugToken) });
+    const { max, windowMs } = cfg.debugCheckLimit;
+    const ip = clientIp(req);
+    const now = Date.now();
+    let hit = debugHits.get(ip);
+    if (!hit || now - hit.since >= windowMs) debugHits.set(ip, (hit = { n: 0, since: now }));
+    res.set('Cache-Control', 'no-store');
+    if (++hit.n > max) {
+      res.set('Retry-After', String(Math.ceil((hit.since + windowMs - now) / 1000)));
+      return res.status(429).json({ ok: false, error: 'too-many-requests' });
+    }
+    res.json({ ok: sameSecret(req.query.token, cfg.debugToken) });
   });
 
   // 표시 화면이 주기적으로 올리는 캔버스 스냅샷 (타임랩스 재료). 본문을 읽기 전에 토큰부터 확인한다.
@@ -225,7 +273,12 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     console.log(`겹빛 서버 실행 중 → http://localhost:${actualPort}`);
     console.log(`  관객 폰:    /          운영자: /admin`);
     console.log(`  표시 화면: http://localhost:${actualPort}/display?token=${encodeURIComponent(cfg.displayToken)}`);
-    if (generatedToken) console.log('  ℹ DISPLAY_TOKEN 미설정: 이번 실행용 토큰을 만들었습니다 (서버를 다시 켜면 바뀜)');
+    const tokenNote = {
+      file: 'ℹ DISPLAY_TOKEN 미설정: data/.display-token의 토큰을 다시 씁니다',
+      saved: 'ℹ DISPLAY_TOKEN 미설정: 토큰을 새로 만들어 data/.display-token에 저장했습니다 (다음 실행부터 같은 주소)',
+      generated: 'ℹ DISPLAY_TOKEN 미설정: 이번 실행용 토큰을 만들었습니다 (서버를 다시 켜면 바뀜)',
+    }[tokenInfo.how];
+    if (tokenNote) console.log(`  ${tokenNote}`);
     if (cfg.adminPassword === 'gyeopbit') console.log('  ⚠ ADMIN_PASSWORD 기본값 사용 중');
     if (!cfg.publicUrl) console.log('  ℹ PUBLIC_URL 미설정: QR은 표시 화면을 연 주소를 따라갑니다');
   });

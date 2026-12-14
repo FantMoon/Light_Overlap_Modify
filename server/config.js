@@ -12,7 +12,10 @@ export const config = {
   adminPassword: env.ADMIN_PASSWORD || 'gyeopbit',
   // 테스트·시연용 폰 주소 옵션(?reset, ?hue)을 여는 토큰. 비워 두면 그 옵션은 아무도 못 쓴다.
   debugToken: env.DEBUG_TOKEN || '',
-  // 표시 화면(/display) 소켓과 스냅샷 업로드를 여는 토큰. 비워 두면 서버를 켤 때마다 새로 만든다.
+  // 디버그 토큰 확인(/api/debug-check) 시도 제한: IP별로 windowMs 동안 max회를 넘으면 429. 카운터는 clearMs마다 비운다.
+  debugCheckLimit: { max: 10, windowMs: 60 * 1000, clearMs: 5 * 60 * 1000 },
+  // 표시 화면(/display) 소켓과 스냅샷 업로드를 여는 토큰.
+  // 비워 두면: 개발 중에는 data/.display-token에 만들어 두고 다시 쓴다. 운영 모드(NODE_ENV=production)는 필수.
   displayToken: env.DISPLAY_TOKEN || '',
   timezone: env.TZ_NAME || 'Asia/Seoul',
 
