@@ -12,6 +12,8 @@ export const config = {
   adminPassword: env.ADMIN_PASSWORD || 'gyeopbit',
   // 테스트·시연용 폰 주소 옵션(?reset, ?hue)을 여는 토큰. 비워 두면 그 옵션은 아무도 못 쓴다.
   debugToken: env.DEBUG_TOKEN || '',
+  // 표시 화면(/display) 소켓과 스냅샷 업로드를 여는 토큰. 비워 두면 서버를 켤 때마다 새로 만든다.
+  displayToken: env.DISPLAY_TOKEN || '',
   timezone: env.TZ_NAME || 'Asia/Seoul',
 
   // 캔버스 (표시 화면 내부 해상도, 16:9)

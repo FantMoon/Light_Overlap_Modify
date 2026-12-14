@@ -22,9 +22,12 @@ function sameSecret(given, secret) {
 
 /**
  * 서버를 만들고 cfg.port(또는 port 인자)로 연다. port 0이면 임의 포트.
- * @returns {{ http, io, gallery, store, close: () => Promise<void> }}
+ * cfg.displayToken이 비어 있으면 이번 실행용 토큰을 만든다 (반환값의 cfg에 들어 있음).
+ * @returns {{ http, io, gallery, store, cfg, close: () => Promise<void> }}
  */
 export function startServer(cfg, { port = cfg.port } = {}) {
+  const generatedToken = !cfg.displayToken;
+  cfg = { ...cfg, displayToken: cfg.displayToken || crypto.randomBytes(9).toString('base64url') };
   const app = express();
   const http = createServer(app);
   const io = new Server(http, { maxHttpBufferSize: 1e6 });
@@ -113,7 +116,11 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     });
   });
 
-  // ─── 소켓: 표시 화면 ───
+  // ─── 소켓: 표시 화면 (토큰 인증: 아무나 명도를 보내 회복 모드를 켜지 못하게) ───
+  displays.use((socket, next) => {
+    if (sameSecret(socket.handshake.auth?.token, cfg.displayToken)) return next();
+    next(new Error('unauthorized'));
+  });
   displays.on('connection', (socket) => {
     socket.emit('config', {
       w: cfg.canvasW,
@@ -128,7 +135,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
   // ─── 소켓: 운영자 ───
   admins.use((socket, next) => {
-    if (socket.handshake.auth?.password === cfg.adminPassword) return next();
+    if (sameSecret(socket.handshake.auth?.password, cfg.adminPassword)) return next();
     next(new Error('unauthorized'));
   });
   admins.on('connection', (socket) => {
@@ -188,12 +195,16 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     res.set('Cache-Control', 'no-store').json({ ok: sameSecret(req.query.token, cfg.debugToken) });
   });
 
-  // 표시 화면이 주기적으로 올리는 캔버스 스냅샷 (타임랩스 재료)
-  app.post('/api/snapshot', express.raw({ type: 'image/jpeg', limit: '20mb' }), (req, res) => {
+  // 표시 화면이 주기적으로 올리는 캔버스 스냅샷 (타임랩스 재료). 본문을 읽기 전에 토큰부터 확인한다.
+  const displayOnly = (req, res, next) => (sameSecret(req.get('x-display-token'), cfg.displayToken) ? next() : res.status(401).end());
+  app.post('/api/snapshot', displayOnly, express.raw({ type: 'image/jpeg', limit: '20mb' }), (req, res) => {
     if (!req.body?.length) return res.status(400).end();
     res.json({ file: store.saveSnapshot(req.body) });
   });
-  app.get('/api/snapshot/latest.jpg', (_req, res) => {
+  // 최신 스냅샷 (운영자 화면 미리보기): ?key= 운영자 비밀번호 또는 표시 화면 토큰
+  app.get('/api/snapshot/latest.jpg', (req, res) => {
+    const key = req.query.key;
+    if (!sameSecret(key, cfg.adminPassword) && !sameSecret(key, cfg.displayToken)) return res.status(401).end();
     const f = store.latestSnapshotPath();
     if (!fs.existsSync(f)) return res.status(404).end();
     res.set('Cache-Control', 'no-store').sendFile(f);
@@ -202,7 +213,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   http.listen(port, () => {
     const actualPort = http.address().port;
     console.log(`겹빛 서버 실행 중 → http://localhost:${actualPort}`);
-    console.log(`  관객 폰:    /          표시 화면: /display      운영자: /admin`);
+    console.log(`  관객 폰:    /          운영자: /admin`);
+    console.log(`  표시 화면: http://localhost:${actualPort}/display?token=${encodeURIComponent(cfg.displayToken)}`);
+    if (generatedToken) console.log('  ℹ DISPLAY_TOKEN 미설정: 이번 실행용 토큰을 만들었습니다 (서버를 다시 켜면 바뀜)');
     if (cfg.adminPassword === 'gyeopbit') console.log('  ⚠ ADMIN_PASSWORD 기본값 사용 중');
     if (!cfg.publicUrl) console.log('  ℹ PUBLIC_URL 미설정: QR은 표시 화면을 연 주소를 따라갑니다');
   });
@@ -212,6 +225,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     io,
     gallery,
     store,
+    cfg,
     /** 주기 작업을 멈추고 소켓·HTTP 서버를 닫는다. 저장은 하지 않는다 (필요하면 호출하는 쪽에서). */
     async close() {
       for (const t of timers) clearInterval(t);

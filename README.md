@@ -19,10 +19,12 @@ npm start
 | 화면 | 주소 | 누가 |
 |---|---|---|
 | 관객 폰 웹앱 | `/` | QR로 접속한 관객 |
-| 표시 화면 | `/display` | 프로젝터에 연결한 노트북 (전체화면) |
+| 표시 화면 | `/display?token=…` | 프로젝터에 연결한 노트북 (전체화면) |
 | 운영자 | `/admin` | 운영자 (기본 비밀번호 `gyeopbit`) |
 
-노트북 한 대에서 확인만 하려면 `http://localhost:3000/display`와 `http://localhost:3000/?input=touch`를 브라우저 창 두 개로 띄우면 됩니다. PC는 카메라·방향 센서가 없으니 `얼굴 인식 없이 참여`를 누르면 됩니다.
+표시 화면은 **토큰이 있어야** 열립니다. 서버를 켜면 콘솔에 `표시 화면: http://localhost:3000/display?token=...` 주소가 나옵니다. 그 주소로 한 번 열면 토큰이 그 브라우저에 저장되고 주소창에서는 지워지므로, 다음부터는 `/display`만 열어도 됩니다. `DISPLAY_TOKEN`을 주지 않으면 서버를 켤 때마다 토큰이 바뀌니, 바뀐 주소로 다시 여세요.
+
+노트북 한 대에서 확인만 하려면 콘솔에 나온 표시 화면 주소와 `http://localhost:3000/?input=touch`를 브라우저 창 두 개로 띄우면 됩니다. PC는 카메라·방향 센서가 없으니 `얼굴 인식 없이 참여`를 누르면 됩니다.
 
 ## 폰으로 접속하기 (로컬 + 터널)
 
@@ -38,11 +40,13 @@ npm start
 cloudflared tunnel --url http://localhost:3000
 ```
 
-출력된 `https://xxxx.trycloudflare.com` 주소로 **표시 화면도 열어야** QR이 그 주소를 가리킵니다. 고정하려면 서버를 켤 때 `PUBLIC_URL`을 줍니다.
+출력된 `https://xxxx.trycloudflare.com` 주소로 **표시 화면도 열어야** QR이 그 주소를 가리킵니다 (`https://xxxx.trycloudflare.com/display?token=<콘솔에 나온 토큰>`). 고정하려면 서버를 켤 때 `PUBLIC_URL`을 줍니다.
 
 ```bash
-PUBLIC_URL=https://xxxx.trycloudflare.com ADMIN_PASSWORD=바꾸세요 npm start
+PUBLIC_URL=https://xxxx.trycloudflare.com ADMIN_PASSWORD=바꾸세요 DISPLAY_TOKEN=바꾸세요 npm start
 ```
+
+전시 운영 때는 `NODE_ENV=production`으로 켭니다. 이때 `ADMIN_PASSWORD`가 비었거나 기본값(`gyeopbit`)이면, 또는 `DISPLAY_TOKEN`이 비었으면 서버가 이유를 출력하고 시작하지 않습니다.
 
 ngrok을 쓴다면 `ngrok http 3000`도 같습니다.
 
@@ -74,6 +78,7 @@ ngrok을 쓴다면 `ngrok http 3000`도 같습니다.
 | `PORT` | 3000 | |
 | `PUBLIC_URL` | (요청 주소) | QR에 넣을 공개 주소 |
 | `ADMIN_PASSWORD` | `gyeopbit` | 운영자 화면 비밀번호 |
+| `DISPLAY_TOKEN` | (실행마다 새로 만듦) | 표시 화면 접속·스냅샷 업로드 토큰. 운영 모드에선 필수 |
 | `DEBUG_TOKEN` | (없음) | 폰의 `?reset`·`?hue` 테스트 옵션을 여는 토큰. 비워 두면 아무도 못 씀 |
 | `MAX_ACTIVE` | 10 | 동시에 그리는 최대 인원 |
 | `SESSION_MS` | 600000 | 1인 참여 시간 (10분) |

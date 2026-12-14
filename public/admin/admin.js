@@ -13,6 +13,7 @@ function connect(password) {
     $('login').hidden = true;
     $('app').hidden = false;
     $('conn').classList.remove('off');
+    refreshPreview(); // 처음 로그인하면 10초를 기다리지 않고 바로 보여 준다
   });
   socket.on('connect_error', (e) => {
     if (e.message === 'unauthorized') {
@@ -101,7 +102,11 @@ function drawChart(log, th) {
     ${log.length ? `<polyline points="${line}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/>` : ''}`;
 }
 
-// 스냅샷 미리보기 (10초마다)
-const refreshPreview = () => ($('preview').src = `/api/snapshot/latest.jpg?t=${Date.now()}`);
+// 스냅샷 미리보기 (10초마다). 운영자 비밀번호를 key로 붙여야 받을 수 있다.
+const refreshPreview = () => {
+  const key = sessionStorage.getItem('gyeopbit.admin');
+  if (!key) return; // 아직 로그인 전
+  $('preview').src = `/api/snapshot/latest.jpg?key=${encodeURIComponent(key)}&t=${Date.now()}`;
+};
 refreshPreview();
 setInterval(refreshPreview, 10000);
