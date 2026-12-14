@@ -56,6 +56,7 @@ configReady.then((cfg) => {
     if (oeParam) gyro.core.configure(oeParam);
   }
   if (!serverEngine && ENGINES.includes(cfg?.aimEngine)) serverEngine = cfg.aimEngine;
+  if (cfg?.clock) clock.configure(cfg.clock); // 시계 재동기 주기 (서버 config.clock)
   const p = cfg?.paint;
   if (!(p?.w > 0 && p?.h > 0)) return;
   aim.setAspect(p.w / p.h);
