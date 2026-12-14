@@ -135,6 +135,79 @@ test('저장 후 불러오면 모든 선이 고정된 선으로 복구된다', (
   assert.equal(g2.canvasState().dry.length, 1);
 });
 
+test('한 사람에게 한 색: 완료 후 다른 hue로 다시 참여해도 처음 hue가 유지된다', () => {
+  const { g } = setup();
+  assert.equal(g.join('a', { hue: 30, family: 'warm', source: 'face' }).hue, 30);
+  g.finish('a');
+  assert.deepEqual([g.statusOf('a').state, g.statusOf('a').hue], ['idle', 30], 'idle 상태에도 저장된 색을 알려 준다');
+  const again = g.join('a', { hue: 250, family: 'cool', source: 'random' });
+  assert.equal(again.state, 'active');
+  assert.equal(again.hue, 30);
+  assert.equal(again.family, 'warm');
+  assert.equal(g.participants.get('a').source, 'face');
+});
+
+test('한 사람에게 한 색: 대기 중에 다른 hue로 다시 join해도 처음 hue가 유지된다', () => {
+  const { g } = setup();
+  g.join('a', { hue: 0 });
+  g.join('b', { hue: 0 });
+  assert.equal(g.join('c', { hue: 100, family: 'warm', source: 'face' }).state, 'queued');
+  const re = g.join('c', { hue: 200, family: 'cool', source: 'random' });
+  assert.deepEqual([re.state, re.hue, re.family], ['queued', 100, 'warm']);
+  g.finish('a');
+  const st = g.statusOf('c');
+  assert.equal(st.state, 'active');
+  assert.equal(st.hue, 100);
+});
+
+test("색 직접 지정(source 'test')은 디버그 토큰이 맞을 때만 허용된다", () => {
+  const noToken = setup().g; // cfg.debugToken 없음
+  assert.deepEqual(noToken.join('a', { hue: 10, source: 'test' }), { state: 'idle', error: 'debug-only' });
+  assert.deepEqual(noToken.join('a', { hue: 10, source: 'test', debugToken: '' }), { state: 'idle', error: 'debug-only' });
+  assert.equal(noToken.colors.has('a'), false, '거절하면 색을 저장하지 않는다');
+
+  const { g } = setup({ debugToken: 'secret' });
+  assert.deepEqual(g.join('a', { hue: 10, source: 'test' }), { state: 'idle', error: 'debug-only' });
+  assert.deepEqual(g.join('a', { hue: 10, source: 'test', debugToken: 'wrong' }), { state: 'idle', error: 'debug-only' });
+  assert.equal(g.colors.has('a'), false);
+  const ok = g.join('a', { hue: 10, source: 'test', debugToken: 'secret' });
+  assert.deepEqual([ok.state, ok.hue], ['active', 10]);
+  assert.equal(g.colors.get('a').source, 'test');
+});
+
+test('저장 후 불러오면 관객별 색 목록도 유지되고, version 1 데이터도 읽힌다', () => {
+  const { g } = setup();
+  g.join('a', { hue: 30, family: 'warm', source: 'face' });
+  draw(g, 'a', [[0.1, 0.1], [0.2, 0.2]]);
+  g.finish('a');
+  const data = JSON.parse(JSON.stringify(g.serialize()));
+  assert.equal(data.version, 2);
+
+  const { g: g2 } = setup();
+  g2.load(data);
+  assert.equal(g2.canvasState().dry.length, 1);
+  assert.deepEqual(g2.colors.get('a'), g.colors.get('a'));
+  assert.equal(g2.join('a', { hue: 300, family: 'cool' }).hue, 30, '재시작 뒤에도 처음 색');
+
+  const { g: g3 } = setup();
+  const v1 = { version: 1, mode: 'recovery', strokes: data.strokes };
+  g3.load(v1);
+  assert.equal(g3.canvasState().dry.length, 1);
+  assert.equal(g3.mode, 'recovery');
+  assert.equal(g3.colors.size, 0);
+});
+
+test('캔버스 초기화(clearCanvas) 후에도 색 목록은 남는다', () => {
+  const { g } = setup();
+  g.join('a', { hue: 30, family: 'warm', source: 'face' });
+  draw(g, 'a', [[0.1, 0.1], [0.2, 0.2]]);
+  g.finish('a');
+  g.clearCanvas();
+  assert.equal(g.canvasState().dry.length, 0);
+  assert.equal(g.colors.get('a').hue, 30);
+  assert.equal(g.join('a', { hue: 200 }).hue, 30);
+});
+
 test('색 변환: 흰색 L*=100, 검정 L*=0, 지정 명도대로 색이 나온다', () => {
   assert.ok(Math.abs(rgbToLab(255, 255, 255)[0] - 100) < 0.01);
   assert.ok(Math.abs(rgbToLab(0, 0, 0)[0]) < 0.01);

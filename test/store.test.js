@@ -1,0 +1,75 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createStore } from '../server/store.js';
+
+// 테스트마다 빈 임시 data 폴더를 만들고, 끝나면 지운다.
+function tmpStore(t) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gyeopbit-store-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const store = createStore({ dataDir, timezone: 'Asia/Seoul' });
+  return { store, dataDir, canvasDir: path.join(dataDir, 'canvas') };
+}
+
+const canvas = (tag, n = 1) => ({
+  version: 2,
+  mode: 'basic',
+  strokes: Array.from({ length: n }, (_, i) => ({ id: `${tag}-${i}`, clientId: 'c', color: '#808080', style: 'brush', width: 18, points: [[0.1, 0.1]], dry: true })),
+  colors: [['c', { hue: 30, family: 'warm', source: 'face', firstAt: 1 }]],
+});
+const writeJson = (file, data) => fs.writeFileSync(file, typeof data === 'string' ? data : JSON.stringify(data));
+
+test('store: save → load 왕복, 같은 내용이 오늘 날짜 백업에도 남는다', (t) => {
+  const { store, canvasDir } = tmpStore(t);
+  assert.equal(store.load(), null, '처음에는 복구할 캔버스가 없다');
+  const data = canvas('a', 3);
+  const file = store.save(data);
+  assert.equal(file, path.join(canvasDir, 'current.json'));
+  assert.deepEqual(store.load(), data);
+  const daily = path.join(canvasDir, 'daily', `${store.dateKey()}.json`);
+  assert.deepEqual(JSON.parse(fs.readFileSync(daily, 'utf8')), data);
+
+  const next = canvas('b', 5);
+  store.save(next);
+  assert.deepEqual(store.load(), next, '다시 저장하면 덮어쓴다');
+  assert.deepEqual(JSON.parse(fs.readFileSync(daily, 'utf8')), next, '그날의 마지막 상태가 남는다');
+  assert.deepEqual(fs.readdirSync(path.join(canvasDir, 'daily')), [`${store.dateKey()}.json`]);
+});
+
+test('store: current.json이 없으면 이전 형식 YYYY-MM-DD.json 중 가장 늦은 것에서 이전한다 (_archived_ 무시)', (t) => {
+  const { store, canvasDir } = tmpStore(t);
+  writeJson(path.join(canvasDir, '2026-11-30.json'), canvas('nov30'));
+  writeJson(path.join(canvasDir, '2026-12-02.json'), canvas('dec02'));
+  writeJson(path.join(canvasDir, '2026-12-01.json'), canvas('dec01'));
+  writeJson(path.join(canvasDir, '2026-12-09_archived_2026-12-09T10-00-00-000Z.json'), canvas('archived'));
+  const loaded = store.load();
+  assert.equal(loaded.strokes[0].id, 'dec02-0');
+
+  // 이전한 뒤 저장하면 current.json이 생기고, 그 다음부터는 current.json을 읽는다.
+  store.save(canvas('after'));
+  writeJson(path.join(canvasDir, '2026-12-31.json'), canvas('later-legacy'));
+  assert.equal(store.load().strokes[0].id, 'after-0');
+});
+
+test('store: current.json이 깨졌으면 daily/의 가장 최근 파일로 대체한다', (t) => {
+  const { store, canvasDir } = tmpStore(t);
+  const dailyDir = path.join(canvasDir, 'daily');
+  writeJson(path.join(dailyDir, '2026-12-01.json'), canvas('d01'));
+  writeJson(path.join(dailyDir, '2026-12-03.json'), canvas('d03'));
+  writeJson(path.join(dailyDir, '2026-12-02.json'), canvas('d02'));
+  writeJson(path.join(canvasDir, 'current.json'), '{"version":2,"strokes":[{"id":');
+  assert.equal(store.load().strokes[0].id, 'd03-0');
+  assert.ok(fs.readdirSync(canvasDir).some((f) => f.startsWith('current.broken-')), '깨진 원본은 따로 남긴다');
+});
+
+test('store: archive는 archive/ 폴더에 파일을 만들고 current.json은 건드리지 않는다', (t) => {
+  const { store, canvasDir } = tmpStore(t);
+  store.save(canvas('cur'));
+  const file = store.archive(canvas('old', 2));
+  assert.equal(path.dirname(file), path.join(canvasDir, 'archive'));
+  assert.match(path.basename(file), /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.json$/);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).strokes.length, 2);
+  assert.equal(store.load().strokes[0].id, 'cur-0');
+});
