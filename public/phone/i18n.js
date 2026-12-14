@@ -75,6 +75,8 @@ export const STRINGS = {
     findCursor: '내 커서 찾기',
     lostChip: '화면이 어긋났어요 · 다시 맞추기',
     debugRecord: '기록',
+    // P2: 카메라 (뒷면)
+    camPrivacy: '뒷면 카메라 영상은 이 폰 안에서 위치 계산에만 쓰이고 저장·전송되지 않아요.',
   },
   en: {
     tagline: 'A canvas completed only by overlapping',
@@ -151,6 +153,8 @@ export const STRINGS = {
     findCursor: 'Find my cursor',
     lostChip: 'Off the screen · Re-center',
     debugRecord: 'Record',
+    // P2: camera (back)
+    camPrivacy: "The back camera is used only on this phone to work out where you're pointing. Nothing is stored or sent.",
   },
 };
 

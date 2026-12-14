@@ -204,3 +204,16 @@ export function randomScene(rnd, preset = 'any', over = {}) {
 export const aimErrorPx = (res, truth, paint) => Math.hypot((res.rawX ?? res.x) * paint.w - truth.x * paint.w, (res.rawY ?? res.y) * paint.h - truth.y * paint.h);
 
 export { apply };
+
+/**
+ * 회색 프레임들을 Y4M(4:2:0, 색 없음) 조각으로: 크롬 가짜 카메라(--use-file-for-fake-video-capture)에 넣는다 (E2E).
+ * w·h는 짝수여야 한다. 크롬은 파일 끝에서 처음으로 돌아가 되풀이한다.
+ * @param {Uint8Array[]} frames @returns {Buffer[]}
+ */
+export function y4mParts(frames, w, h, fps = 30) {
+  if (w % 2 || h % 2) throw new Error('Y4M 4:2:0은 가로·세로가 짝수여야 함');
+  const chroma = Buffer.alloc((w / 2) * (h / 2) * 2, 128);
+  const parts = [Buffer.from(`YUV4MPEG2 W${w} H${h} F${fps}:1 Ip A1:1 C420jpeg\n`)];
+  for (const f of frames) parts.push(Buffer.from('FRAME\n'), Buffer.from(f.buffer, f.byteOffset, f.byteLength), chroma);
+  return parts;
+}

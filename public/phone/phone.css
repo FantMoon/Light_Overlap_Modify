@@ -155,3 +155,21 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   border-radius: 10px; padding: 6px 8px; display: flex; gap: 8px; align-items: flex-end; pointer-events: none; }
 .gdebug pre { margin: 0; font: 10.5px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
 .gdebug button { pointer-events: auto; background: #d8ffd8; color: #111; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 800; flex: none; }
+/* ?debug=cam (P2 Z): 카메라 미리보기 + 표식 겹쳐 그리기 + 녹화·줄무늬·시야각 */
+.cdebug { position: fixed; left: 0; right: 0; top: 0; z-index: 60; max-height: 100vh; overflow-y: auto; background: #0e0f16; color: #d8ffd8;
+  padding: 6px 8px 10px; font: 12px/1.4 ui-monospace, Menlo, Consolas, 'Pretendard', monospace; -webkit-overflow-scrolling: touch; }
+.cdebug.folded { max-height: none; height: auto; }
+.cdebug.folded > :not(.cd-head):not(.cd-stats) { display: none; }
+.cd-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cd-note { margin: 4px 0; color: #9fb7a3; font: 11px/1.4 'Pretendard', system-ui, sans-serif; }
+.cd-view { position: relative; width: min(100%, 46vh); margin: 4px auto; background: #000; aspect-ratio: 9 / 16; }
+.cd-view video, .cd-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.cd-view video { object-fit: fill; }
+.cd-stats, .cd-table { margin: 4px 0; white-space: pre-wrap; font: inherit; font-size: 11px; }
+.cd-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.cdebug button, .cd-dl { background: #d8ffd8; color: #111; border-radius: 8px; padding: 6px 10px; font: 800 12px/1.2 system-ui, sans-serif; text-decoration: none; display: inline-block; }
+.cdebug button:disabled { opacity: .45; }
+.cdebug input { flex: 1 1 8em; min-width: 6em; padding: 5px 6px; border-radius: 6px; border: 1px solid #4a5a4d; background: #12161a; color: #e8ffe8; font: 12px system-ui, sans-serif; }
+.cdebug input[type=number] { flex: 0 1 7em; }
+.cd-out.warn { color: #ff8a7a; font-weight: 800; }
+.cd-files { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

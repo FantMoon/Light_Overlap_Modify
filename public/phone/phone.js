@@ -8,6 +8,7 @@ import { lchToHex } from '/shared/color.js';
 import { logoSvg } from '/shared/logo.js';
 import { createClock } from '/shared/clock.js';
 import * as account from './account.js';
+import { createCamTrack } from './camtrack.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -795,8 +796,37 @@ const debugInfo = () => ({
 });
 if (params.get('debug') === 'gyro') mountGyroDebug(gyro, debugInfo, t('debugRecord'));
 
+// ── 뒷면 카메라 (P2): 실험 엔진 cam과 ?debug=cam이 같은 카메라 하나를 쓴다 ──
+// 영상은 이 폰 안에서만 처리한다. 서버로는 조준점(pointer)과 처리 수치(inputinfo)만 간다.
+// ?campx=360|480|640|720: 처리 해상도 짧은 변 (없으면 서버 config.cam.procShort)
+const camDebug = params.get('debug') === 'cam';
+const camListeners = new Set();
+let camTrack = null;
+async function getCamTrack() {
+  if (camTrack) return camTrack;
+  const cfg = await configReady;
+  if (!cfg?.cam || !cfg?.markers?.layout) throw Object.assign(new Error('서버 설정에 카메라 값이 없음'), { name: 'ConfigError' });
+  camTrack = createCamTrack({
+    cam: cfg.cam, markers: cfg.markers, paint: cfg.paint, now: () => clock.now(),
+    procShort: params.get('campx'), debug: camDebug,
+    onResult: (res, info) => camListeners.forEach((fn) => fn(res, info)),
+  });
+  return camTrack;
+}
+const camSubscribe = (fn) => { camListeners.add(fn); return () => camListeners.delete(fn); };
+
+// ?debug=cam: 카메라 디버그 화면 (운영자·개발용). 녹화는 이 폰에 파일로만 내려받는다
+if (camDebug) {
+  configReady.then(async (cfg) => {
+    if (!cfg?.cam) return;
+    const [track, { mountCamDebug }] = await Promise.all([getCamTrack(), import('./camdebug.js')]);
+    mountCamDebug({ track, cfg, subscribe: camSubscribe, privacyText: t('camPrivacy') });
+  }).catch((e) => console.warn('[cam] 디버그 화면을 열 수 없음', e));
+}
+
 window.gyeopbit = {
   aim, gyro, socket, clock,
+  get cam() { return camTrack; },
   get clientId() { return clientId; },
   get state() { return { current, inputMode, myHex, myColor, pointEngine, serverEngine, fallbackFrom, sensorQ, calib: calibInfo, chip, lost: lostCount, recenter: recenterCount, gcalStep: gcal.step }; },
 };
