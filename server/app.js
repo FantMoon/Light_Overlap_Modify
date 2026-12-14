@@ -86,11 +86,26 @@ export function startServer(cfg, { port = cfg.port } = {}) {
           console.log(`[mode] ${payload.from} → ${payload.mode} (L*=${payload.value.toFixed(1)})`);
           stateDirty = true;
           break;
-        default: // stroke:start, stroke:point, strokes:remove, strokes:commit, canvas:full
+        // 측정 기록은 파일에만 남긴다 (표시 화면으로 보내지 않음). 쓰기에 실패해도 경고만.
+        case 'inputlog':
+          appendLog('inputlog', () => store.appendInputLog(payload));
+          break;
+        case 'targettest':
+          appendLog('targettest', () => store.appendTargetTest(payload));
+          break;
+        default: // stroke:start, stroke:point, strokes:remove, strokes:commit, canvas:full, target
           displays.emit(type, payload);
       }
     },
   });
+
+  function appendLog(what, write) {
+    try {
+      write();
+    } catch (e) {
+      console.warn(`[${what}] 기록 실패 (${e.message})`);
+    }
+  }
 
   // 캔버스는 날짜와 상관없이 끝까지 쌓는다 → 마지막으로 저장한 캔버스를 복구
   const saved = store.load();
@@ -133,6 +148,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   }, 33));
 
   timers.push(setInterval(() => gallery.tick(), 1000));
+  timers.push(setInterval(() => gallery.sweep(), cfg.targetTest.sweepMs)); // 과녁 테스트 시험 획 지우기
   timers.push(setInterval(save, cfg.autosaveMs));
 
   // 화면 구조 (표시 화면 config 이벤트와 /api/config에 함께 실림)
@@ -157,6 +173,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       clientId = String(msg?.clientId || '').slice(0, 64);
       if (!clientId) return;
       socket.join(`c:${clientId}`);
+      gallery.setClientInfo(clientId, { ua: msg.ua, lang: msg.lang });
       gallery.setConnected(clientId, true);
       ack?.({ status: gallery.statusOf(clientId), sessionMs: cfg.sessionMs });
     });
@@ -198,6 +215,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     // 커서는 바뀔 때만 보내므로, 새로 붙은 화면에는 지금 목록을 바로 준다 (빈 목록이어도).
     socket.emit('cursors', gallery.cursors());
     lastCursorJson = '';
+    socket.emit('target', gallery.targetState());
     answerClock(socket);
     socket.on('brightness', (msg) => gallery.setBrightness(msg));
     socket.on('latency', (msg) => gallery.setDisplayLatency(socket.id, msg || {}));
@@ -227,6 +245,18 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       ack?.({ archived: file });
     });
     socket.on('saveNow', (_, ack) => ack?.({ file: save() }));
+    // 과녁 테스트 (P0-2)
+    socket.on('targetTest', (msg, ack) => {
+      const st = gallery.setTargetTest(!!msg?.on);
+      log(`과녁 테스트 ${st.on ? '시작' : '끝'}`);
+      ack?.(st);
+    });
+    socket.on('targetReset', (_, ack) => {
+      gallery.resetTargetResults();
+      log('과녁 테스트 결과 초기화 (파일 기록은 그대로)');
+      ack?.({ ok: true });
+    });
+    socket.on('targetResults', (_, ack) => ack?.(gallery.targetResults));
   });
 
   // ─── HTTP ───

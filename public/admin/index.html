@@ -45,6 +45,9 @@
   #login input { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
   .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: #3bb273; }
   .status-dot.off { background: var(--pink); }
+  .row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .row .spacer { flex: 1; }
+  button.on { color: #fff; background: var(--blue); border-color: var(--blue); }
   .tag { font-size: 11px; padding: 2px 6px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); margin-left: 4px; }
   @media (max-width: 600px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
 </style>
@@ -85,6 +88,20 @@
     <section>
       <h2>현재 캔버스 <small>마지막 스냅샷</small></h2>
       <img id="preview" alt="캔버스 스냅샷">
+    </section>
+
+    <section class="wide">
+      <h2>과녁 테스트 <small id="target-note"></small></h2>
+      <div class="row">
+        <button id="btn-target">과녁 테스트 시작</button>
+        <span class="spacer"></span>
+        <button id="btn-target-reset">결과 초기화</button>
+        <button id="btn-target-csv">CSV 내려받기</button>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th>입력 방식</th><th>시도</th><th>성공</th><th>성공률</th><th>평균 거리 (cm)</th></tr></thead>
+        <tbody id="target-table"></tbody>
+      </table></div>
     </section>
 
     <section class="wide">

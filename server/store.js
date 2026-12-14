@@ -3,6 +3,8 @@
 //   data/canvas/daily/YYYY-MM-DD.json     그날의 마지막 상태 (백업, 저장할 때마다 덮어씀)
 //   data/canvas/archive/<시각>.json       운영자 '캔버스 초기화' 직전 상태
 //   data/snapshots/YYYY-MM-DD/*.jpg       타임랩스용 스냅샷
+//   data/inputlog/YYYY-MM-DD.jsonl        참여 1회 = 1줄 (입력 방식·지연 요약. 사진·영상·얼굴 정보 없음)
+//   data/targettest/YYYY-MM-DD.jsonl      과녁 테스트 시도 1회 = 1줄
 import fs from 'node:fs';
 import path from 'node:path';
 import { needsLayoutUpgrade, upgradeLayout } from './layout.js';
@@ -16,6 +18,8 @@ export function createStore(cfg) {
   const dailyDir = path.join(canvasDir, 'daily');
   const archiveDir = path.join(canvasDir, 'archive');
   const snapDir = path.join(cfg.dataDir, 'snapshots');
+  const inputLogDir = path.join(cfg.dataDir, 'inputlog');
+  const targetTestDir = path.join(cfg.dataDir, 'targettest');
   const currentFile = path.join(canvasDir, 'current.json');
   for (const dir of [canvasDir, dailyDir, archiveDir, snapDir]) fs.mkdirSync(dir, { recursive: true });
 
@@ -24,6 +28,13 @@ export function createStore(cfg) {
     fs.renameSync(file + '.tmp', file);
   };
   const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  /** dir/YYYY-MM-DD.jsonl 끝에 한 줄 덧붙인다 (폴더는 처음 쓸 때 만든다). 실패하면 예외 → 호출하는 쪽에서 경고만 */
+  const appendLine = (dir, record) => {
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${dateKey()}.jsonl`);
+    fs.appendFileSync(file, JSON.stringify(record) + '\n');
+    return file;
+  };
 
   /** dir 안의 YYYY-MM-DD.json을 최신부터 읽어 처음으로 읽히는 것을 돌려준다. */
   const latestDated = (dir) => {
@@ -119,5 +130,7 @@ export function createStore(cfg) {
       return file;
     },
     latestSnapshotPath: () => path.join(snapDir, 'latest.jpg'),
+    appendInputLog: (record) => appendLine(inputLogDir, record),
+    appendTargetTest: (record) => appendLine(targetTestDir, record),
   };
 }

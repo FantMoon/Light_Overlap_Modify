@@ -94,6 +94,10 @@ export const config = {
   // maxMs를 넘거나 음수인 값(시계 오차·멈춘 탭)은 버린다. 화면 보고가 staleMs 넘게 없으면 운영자 화면에 '–'.
   latency: { buffer: 600, maxMs: 5000, reportMs: 5000, staleMs: 15000 },
 
+  // 과녁 테스트 (운영자 화면에서 켬): 지름 diameterM(m) 원 = diameterM × paint.w / physicalWidthM px.
+  // minStrokeMs 이상 누른 획만 시도로 센다. 시험 획은 놓은 뒤 removeAfterMs에 지운다 (고정하지 않음).
+  targetTest: { diameterM: 0.2, minStrokeMs: 300, removeAfterMs: 500, sweepMs: 100, keep: 10000 },
+
   // 저장
   autosaveMs: num('AUTOSAVE_MS', 60 * 1000),
   snapshotMs: num('SNAPSHOT_MS', 10 * 1000),

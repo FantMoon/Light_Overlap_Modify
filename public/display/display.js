@@ -303,6 +303,20 @@ socket.on('cursors', (list) => {
   for (const [id, el] of cursorEls) if (!seen.has(id)) { el.remove(); cursorEls.delete(id); }
 });
 
+// ── 과녁 테스트 (운영자가 켬): 그림 영역 px 기준 { on, id, x, y, d } ──
+socket.on('target', (tg) => {
+  const layer = $('target-layer');
+  let el = layer.firstElementChild;
+  if (!tg?.on) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'target';
+    layer.appendChild(el);
+  }
+  el.dataset.id = tg.id;
+  Object.assign(el.style, { width: `${tg.d}px`, height: `${tg.d}px`, transform: `translate(${tg.x - tg.d / 2}px, ${tg.y - tg.d / 2}px)` });
+});
+
 // ── 상태 표시 ──
 socket.on('state', (s) => {
   const recovery = s.mode === 'recovery';

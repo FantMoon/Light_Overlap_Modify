@@ -42,6 +42,36 @@ $('btn-reset').onclick = () => {
   socket.emit('resetCanvas', null, ({ archived }) => alert(`초기화했습니다. 보관 파일:\n${archived}`));
 };
 
+// ── 과녁 테스트 (P0-2) ──
+let targetOn = false;
+$('btn-target').onclick = () => socket.emit('targetTest', { on: !targetOn });
+$('btn-target-reset').onclick = () => {
+  if (!confirm('과녁 테스트 결과(이 화면의 표)를 초기화할까요?\n파일 기록(data/targettest/)은 지워지지 않습니다.')) return;
+  socket.emit('targetReset');
+};
+$('btn-target-csv').onclick = () => socket.emit('targetResults', null, (rows) => {
+  const head = ['t', 'id', 'src', 'success', 'distance_px', 'distance_cm', 'points', 'duration_ms', 'target_x', 'target_y', 'target_d_px'];
+  const lines = rows.map((r) => [r.t, r.id, r.src ?? '', r.success ? 1 : 0, r.distancePx, r.distanceCm, r.points, r.durationMs, r.target.x, r.target.y, r.target.d].join(','));
+  const blob = new Blob([[head.join(','), ...lines].join('\n') + '\n'], { type: 'text/csv' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `targettest-${new Date().toISOString().slice(0, 19).replace(/:/g, '')}.csv` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+function renderTarget(tg) {
+  if (!tg) return;
+  targetOn = tg.on;
+  $('btn-target').textContent = tg.on ? '과녁 테스트 끝내기' : '과녁 테스트 시작';
+  $('btn-target').classList.toggle('on', tg.on);
+  $('target-note').textContent = tg.on
+    ? `진행 중 · 과녁 지름 ${tg.d}px (투사면 가로 ${tg.physicalWidthM}m 기준 ${Math.round(tg.diameterM * 100)}cm) · 0.3초 이상 누른 획 = 시도 1회`
+    : `꺼짐 · 투사면 가로 ${tg.physicalWidthM}m (PHYSICAL_WIDTH_M)`;
+  const row = (label, g) => `<tr><td>${label}</td><td class="num">${g.attempts}</td><td class="num">${g.successes}</td>
+    <td class="num">${g.rate == null ? '–' : `${Math.round(g.rate * 100)}%`}</td><td class="num">${g.avgCm ?? '–'}</td></tr>`;
+  const s = tg.summary;
+  $('target-table').innerHTML = row('겨누기 (aim)', s.aim) + row('터치 (touch)', s.touch) + row('<strong>전체</strong>', s.all);
+}
+
 document.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
@@ -90,6 +120,7 @@ function render(s) {
     </tr>`).join('') || '<tr><td colspan="4" class="muted">아직 없습니다</td></tr>';
 
   drawChart(s.brightnessLog, s.thresholds);
+  renderTarget(s.target);
 }
 
 function drawChart(log, th) {

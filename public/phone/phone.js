@@ -431,7 +431,8 @@ const clock = createClock(socket); // 접속·재접속마다 서버 시계와 �
 debugReady.then(() => socket.connect());
 socket.on('connect', () => {
   $('offline').hidden = true;
-  socket.emit('hello', { clientId, lang: getLang() }, ({ status }) => {
+  // ua는 입력 기록(inputlog)에서 기기별 정확도·지연을 나눠 보려고 보낸다 (160자까지)
+  socket.emit('hello', { clientId, lang: getLang(), ua: navigator.userAgent.slice(0, 160) }, ({ status }) => {
     // 새로고침·재접속: 진행 중이던 상태로 복귀. idle도 넘겨야 그리던 화면이 멈추지 않는다.
     route(status);
   });

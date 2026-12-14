@@ -4,6 +4,7 @@
 //  - 선 기록: wet(아직 지울 수 있음) → dry(캔버스에 고정)
 //  - 밝기 모드 판단 (회복/기본, 히스테리시스)
 //  - 한 사람에게 한 색: clientId별로 처음 정해진 색상(hue)을 끝까지 쓴다
+//  - 측정 (P0-2): 손 → 서버 지연, 참여 1회 입력 기록(inputlog), 과녁 테스트
 //
 // 바깥으로 나가는 알림은 모두 emit(type, payload, clientId?) 하나로 보낸다.
 import { lchToHex } from '../public/shared/color.js';
@@ -13,6 +14,13 @@ import { createRing, summarize } from '../public/shared/latency.js';
 const round4 = (v) => Math.round(v * 10000) / 10000;
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
 const normHue = (h) => ((Number(h) % 360) + 360) % 360;
+const round1 = (v) => Math.round(v * 10) / 10;
+const median = (arr) => {
+  const s = [...arr].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const SRC = new Set(['aim', 'touch']);
 
 export class Gallery {
   constructor(cfg, { now = Date.now, emit = () => {}, random = Math.random } = {}) {
@@ -35,6 +43,12 @@ export class Gallery {
     // 지연 측정 (P0-2)
     this.lat = { buffer: 600, maxMs: 5000, staleMs: 15000, ...cfg.latency };
     this.displayLatency = new Map(); // 표시 화면 소켓 id → { p50, p95, n, at }
+    this.clients = new Map(); // clientId → { ua, lang } (hello에서 받음, inputlog용)
+    // 과녁 테스트
+    this.tt = { diameterM: 0.2, minStrokeMs: 300, removeAfterMs: 500, keep: 10000, ...cfg.targetTest };
+    this.target = null; // { id, x, y, d } 그림 영역 px. null = 꺼짐
+    this.targetSeq = 0;
+    this.targetResults = []; // 운영자가 '결과 초기화'하기 전까지의 시도 (파일에는 모두 남음)
     this.clearCanvas(false);
   }
 
@@ -44,6 +58,8 @@ export class Gallery {
     this.strokes = new Map();
     this.dryOrder = [];
     this.wetOrder = [];
+    this.testStrokes = new Map(); // 선 id → { clientId, src, startedAt, endedAt, target } (과녁 테스트 시험 획)
+    this.pendingRemove = []; // [{ id, at }] 놓은 뒤 지울 시험 획
     for (const p of this.participants.values()) p.current = null;
     if (notify) this.emit('canvas:full', this.canvasState());
   }
@@ -54,8 +70,8 @@ export class Gallery {
   }
 
   serialize() {
-    // 재시작 시 젖은 선은 모두 고정된 선으로 복구한다.
-    const ids = [...this.dryOrder, ...this.wetOrder];
+    // 재시작 시 젖은 선은 모두 고정된 선으로 복구한다. 과녁 테스트 시험 획은 저장하지 않는다.
+    const ids = [...this.dryOrder, ...this.wetOrder].filter((id) => !this.strokes.get(id)?.test);
     return {
       version: 2, // 2: colors 추가
       layoutVersion: LAYOUT_VERSION, // 선 좌표의 기준 (2 = 그림 영역 1920×800)
@@ -192,7 +208,11 @@ export class Gallery {
   finish(clientId, reason = 'finished') {
     const p = this.participants.get(clientId);
     if (!p) return [];
-    const ids = this.wetOrder.filter((id) => this.strokes.get(id)?.clientId === clientId);
+    this.endStroke(p); // 누르고 있던 시험 획도 놓은 것으로 판정
+    const mine = this.wetOrder.filter((id) => this.strokes.get(id)?.clientId === clientId);
+    // 과녁 테스트 시험 획은 고정하지 않고 바로 지운다
+    this.removeStrokes(mine.filter((id) => this.strokes.get(id).test));
+    const ids = mine.filter((id) => !this.strokes.get(id)?.test);
     if (ids.length) {
       this.wetOrder = this.wetOrder.filter((id) => !ids.includes(id));
       for (const id of ids) {
@@ -201,6 +221,7 @@ export class Gallery {
       }
       this.emit('strokes:commit', { ids });
     }
+    this.emit('inputlog', this.inputLogRecord(p, reason, ids.length), clientId);
     this.participants.delete(clientId);
     this.emit('ended', { reason, strokeCount: ids.length }, clientId);
     this.emit('status', this.statusOf(clientId), clientId);
@@ -224,7 +245,10 @@ export class Gallery {
     const t = connected ? null : this.now();
     const p = this.participants.get(clientId);
     if (p) Object.assign(p, { connected, disconnectedAt: t });
-    if (p && !connected) p.current = null;
+    if (p && !connected) {
+      this.endStroke(p);
+      p.current = null;
+    }
     const q = this.queue.find((e) => e.clientId === clientId);
     if (q) Object.assign(q, { connected, disconnectedAt: t });
   }
@@ -270,6 +294,7 @@ export class Gallery {
     p.cursor = { x: round4(x), y: round4(y), down, tool, width };
 
     if (tool === 'eraser' || !down) {
+      this.endStroke(p);
       p.current = null;
       if (tool === 'eraser' && down) this.eraseAt(clientId, x, y);
       return;
@@ -280,6 +305,11 @@ export class Gallery {
     if (!cur) {
       const id = `s${this.now().toString(36)}${(this.seq++).toString(36)}`;
       const stroke = { id, clientId, color: p.color, style, width, points: [pt], dry: false };
+      if (this.target) {
+        // 과녁 테스트 중: 시험 획. 판정은 시작할 때의 과녁 기준 (그 사이 다른 사람 시도로 과녁이 옮겨 가도)
+        stroke.test = true;
+        this.testStrokes.set(id, { clientId, src: SRC.has(msg.src) ? msg.src : null, startedAt: this.now(), endedAt: null, target: { ...this.target } });
+      }
       this.strokes.set(id, stroke);
       this.wetOrder.push(id);
       p.current = id;
@@ -336,6 +366,149 @@ export class Gallery {
     return { server, display: worst && { p50: worst.p50, p95: worst.p95, n: worst.n }, displays: fresh.length };
   }
 
+  // ───────────────────────── 과녁 테스트 ─────────────────────────
+
+  targetState() {
+    return this.target ? { on: true, ...this.target } : { on: false };
+  }
+
+  /** 운영자 토글. 켜면 과녁을 놓고, 끄면 치운다. 이미 그 상태면 아무것도 하지 않는다. */
+  setTargetTest(on) {
+    if (!!on !== !!this.target) {
+      if (on) this.moveTarget();
+      else {
+        this.target = null;
+        this.emit('target', this.targetState());
+      }
+      this.emitState();
+    }
+    return this.targetState();
+  }
+
+  /** 과녁을 새 무작위 위치로: 그림 영역 가장자리에서 지름만큼 안쪽 */
+  moveTarget() {
+    const W = this.cfg.canvasW, H = this.cfg.canvasH;
+    const d = Math.round((this.tt.diameterM * W) / (this.cfg.physicalWidthM || 3));
+    const x = Math.round(d + this.random() * Math.max(0, W - 2 * d));
+    const y = Math.round(d + this.random() * Math.max(0, H - 2 * d));
+    this.target = { id: ++this.targetSeq, x, y, d };
+    this.emit('target', this.targetState());
+  }
+
+  /** 획을 놓았을 때: 시험 획이면 지울 시각을 잡고 시도로 판정한다. */
+  endStroke(p) {
+    const id = p.current;
+    const info = id && this.testStrokes.get(id);
+    if (!info || info.endedAt != null) return null;
+    info.endedAt = this.now();
+    this.pendingRemove.push({ id, at: info.endedAt + this.tt.removeAfterMs });
+    const s = this.strokes.get(id);
+    return s ? this.judgeAttempt(s, info) : null;
+  }
+
+  /**
+   * 시도 판정: minStrokeMs 이상 누른 획만 센다.
+   * 점들의 x 중앙값, y 중앙값이 과녁 원 안이면 성공. 기록 후 (그 과녁이 아직 그대로면) 과녁을 옮긴다.
+   */
+  judgeAttempt(s, info) {
+    const durationMs = info.endedAt - info.startedAt;
+    if (durationMs < this.tt.minStrokeMs) return null;
+    const W = this.cfg.canvasW, H = this.cfg.canvasH;
+    const T = info.target;
+    const mx = median(s.points.map((q) => q[0] * W));
+    const my = median(s.points.map((q) => q[1] * H));
+    const distPx = Math.hypot(mx - T.x, my - T.y);
+    const cmPerPx = ((this.cfg.physicalWidthM || 3) * 100) / W;
+    const rec = {
+      t: new Date(info.endedAt).toISOString(),
+      id: info.clientId.slice(0, 8),
+      src: info.src,
+      success: distPx <= T.d / 2,
+      distancePx: round1(distPx),
+      distanceCm: round1(distPx * cmPerPx),
+      points: s.points.length,
+      durationMs,
+      target: { x: T.x, y: T.y, d: T.d },
+    };
+    this.targetResults.push(rec);
+    if (this.targetResults.length > this.tt.keep) this.targetResults.shift();
+    this.emit('targettest', rec);
+    if (this.target && this.target.id === T.id) this.moveTarget();
+    this.emitState();
+    return rec;
+  }
+
+  resetTargetResults() {
+    this.targetResults = [];
+    this.emitState();
+  }
+
+  /** 입력 방식별 요약: 시도 수, 성공 수, 성공률(0~1), 평균 거리(cm) */
+  targetSummary() {
+    const group = (list) => {
+      const ok = list.filter((r) => r.success).length;
+      const avg = list.length ? list.reduce((a, r) => a + r.distanceCm, 0) / list.length : null;
+      return { attempts: list.length, successes: ok, rate: list.length ? ok / list.length : null, avgCm: avg == null ? null : round1(avg) };
+    };
+    const all = this.targetResults;
+    return { aim: group(all.filter((r) => r.src === 'aim')), touch: group(all.filter((r) => r.src === 'touch')), all: group(all) };
+  }
+
+  /** 놓은 지 removeAfterMs가 지난 시험 획을 지운다. app.js가 짧은 주기로 부른다. */
+  sweep() {
+    if (!this.pendingRemove.length) return [];
+    const now = this.now();
+    const due = this.pendingRemove.filter((e) => e.at <= now).map((e) => e.id);
+    if (!due.length) return [];
+    this.pendingRemove = this.pendingRemove.filter((e) => e.at > now);
+    return this.removeStrokes(due);
+  }
+
+  /** 아직 고정되지 않은 선을 지우고 표시 화면에 알린다. */
+  removeStrokes(ids) {
+    const set = new Set(ids.filter((id) => this.strokes.has(id) && !this.strokes.get(id).dry));
+    ids.forEach((id) => this.testStrokes.delete(id));
+    if (!set.size) return [];
+    this.wetOrder = this.wetOrder.filter((id) => !set.has(id));
+    for (const id of set) this.strokes.delete(id);
+    for (const p of this.participants.values()) if (set.has(p.current)) p.current = null;
+    this.emit('strokes:remove', { ids: [...set] });
+    this.emitState();
+    return [...set];
+  }
+
+  // ───────────────────────── 입력 기록 ─────────────────────────
+
+  /** hello에서 받은 기기 정보 (inputlog에 남김). 최근 500명만 */
+  setClientInfo(clientId, { ua, lang } = {}) {
+    if (!clientId) return;
+    this.clients.delete(clientId);
+    this.clients.set(clientId, {
+      ua: typeof ua === 'string' ? ua.slice(0, 160) : null,
+      lang: typeof lang === 'string' ? lang.slice(0, 16) : null,
+    });
+    if (this.clients.size > 500) this.clients.delete(this.clients.keys().next().value);
+  }
+
+  /** 참여 1회 요약 (data/inputlog/YYYY-MM-DD.jsonl 한 줄). 사진·영상·얼굴 정보는 넣지 않는다. */
+  inputLogRecord(p, reason, strokes) {
+    const now = this.now();
+    const info = this.clients.get(p.clientId) || {};
+    const lat = summarize(p.latency.values());
+    return {
+      t: new Date(now).toISOString(),
+      id: p.clientId.slice(0, 8),
+      reason,
+      durationMs: now - p.joinedAt,
+      strokes,
+      pointers: p.pointers,
+      src: { ...p.src },
+      latency: { p50: lat?.p50 ?? null, p95: lat?.p95 ?? null },
+      ua: info.ua ?? null,
+      lang: info.lang ?? null,
+    };
+  }
+
   /** 지우개: 자기 선 중 아직 고정되지 않은 선만 지운다. */
   eraseAt(clientId, x, y) {
     const W = this.cfg.canvasW, H = this.cfg.canvasH;
@@ -349,7 +522,10 @@ export class Gallery {
     }
     if (!removed.length) return [];
     this.wetOrder = this.wetOrder.filter((id) => !removed.includes(id));
-    removed.forEach((id) => this.strokes.delete(id));
+    removed.forEach((id) => {
+      this.strokes.delete(id);
+      this.testStrokes.delete(id);
+    });
     this.emit('strokes:remove', { ids: removed });
     return removed;
   }
@@ -433,6 +609,7 @@ export class Gallery {
       ...pub,
       participants: pub.participants.map((x) => ({ ...x, latency: summarize(this.participants.get(x.clientId)?.latency.values() || []) })),
       latency: this.latencySummary(),
+      target: { ...this.targetState(), summary: this.targetSummary(), physicalWidthM: this.cfg.physicalWidthM, diameterM: this.tt.diameterM },
       brightnessLog: this.brightnessLog.slice(-120),
       recent: [...this.recent.values()].reverse().slice(0, 50),
     };
