@@ -6,11 +6,19 @@ import { Server } from 'socket.io';
 import QRCode from 'qrcode';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Gallery } from './gallery.js';
 import { createStore } from './store.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** 비밀값 비교. 비밀값이 비어 있으면 항상 거짓. 해시끼리 비교해 길이·내용이 시간 차로 새지 않게 한다. */
+function sameSecret(given, secret) {
+  if (!secret || typeof given !== 'string') return false;
+  const h = (s) => crypto.createHash('sha256').update(s).digest();
+  return crypto.timingSafeEqual(h(given), h(secret));
+}
 
 /**
  * 서버를 만들고 cfg.port(또는 port 인자)로 연다. port 0이면 임의 포트.
@@ -173,6 +181,11 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       maxActive: cfg.maxActive,
       supabase: cfg.supabaseUrl ? { url: cfg.supabaseUrl, anonKey: cfg.supabaseAnonKey } : null,
     });
+  });
+
+  // 폰의 테스트·시연용 주소 옵션(?reset, ?hue)을 열어도 되는지 확인
+  app.get('/api/debug-check', (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ ok: sameSecret(req.query.token, cfg.debugToken) });
   });
 
   // 표시 화면이 주기적으로 올리는 캔버스 스냅샷 (타임랩스 재료)

@@ -10,6 +10,8 @@ export const config = {
   // QR 코드에 들어갈 공개 주소 (터널 주소). 비워 두면 요청 들어온 호스트를 그대로 쓴다.
   publicUrl: env.PUBLIC_URL || '',
   adminPassword: env.ADMIN_PASSWORD || 'gyeopbit',
+  // 테스트·시연용 폰 주소 옵션(?reset, ?hue)을 여는 토큰. 비워 두면 그 옵션은 아무도 못 쓴다.
+  debugToken: env.DEBUG_TOKEN || '',
   timezone: env.TZ_NAME || 'Asia/Seoul',
 
   // 캔버스 (표시 화면 내부 해상도, 16:9)

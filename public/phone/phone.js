@@ -15,15 +15,11 @@ const store = {
   set(k, v) { try { localStorage.setItem('gyeopbit.' + k, JSON.stringify(v)); } catch { /* 무시 */ } },
   del(k) { try { localStorage.removeItem('gyeopbit.' + k); } catch { /* 무시 */ } },
 };
-if (params.has('reset')) { // 시연·테스트용: 저장된 색 초기화
-  ['color', 'clientId', 'inputMode'].forEach(store.del);
-  history.replaceState(null, '', '/');
-}
 const uuid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-const clientId = store.get('clientId') || uuid();
+let clientId = store.get('clientId') || uuid(); // ?reset(디버그)일 때만 바뀐다
 store.set('clientId', clientId);
 
-let myColor = store.get('color'); // { hue, family, source }
+let myColor = store.get('color'); // { hue, family, source } — 서버가 기억하는 색이 기준
 let myHex = null; // 서버가 정해 준 실제 색 (명도 포함)
 let inputMode = params.get('input') || store.get('inputMode'); // 'aim' | 'touch'
 let current = 'intro';
@@ -31,6 +27,39 @@ let endAt = null;
 let artist = false;
 const tool = { tool: 'pen', style: 'brush', width: 'm' };
 const aim = createAim();
+
+// ── 테스트·시연용 주소 옵션 ──
+// ?reset(저장된 색·아이디 초기화)과 ?hue(색상각 직접 지정)는 ?debug=<토큰>이 서버에서 확인될 때만 쓴다.
+// 확인되지 않으면 두 옵션을 무시하고 주소에서 지운다. ?input 같은 다른 옵션은 그대로 둔다.
+// 서버 접속(hello)은 이 확인이 끝난 뒤에 한다 (?reset이면 새 clientId로 접속해야 하므로).
+let debugToken = null; // 서버가 확인해 준 디버그 토큰
+const debugReady = (async () => {
+  const token = params.get('debug');
+  const before = params.toString();
+  if (token && (params.has('reset') || params.has('hue'))) {
+    try {
+      const res = await fetch('/api/debug-check?token=' + encodeURIComponent(token), { cache: 'no-store' });
+      if ((await res.json()).ok === true) debugToken = token;
+    } catch { /* 확인 실패 = 디버그 아님 */ }
+  }
+  if (!debugToken) {
+    params.delete('reset');
+    params.delete('hue');
+  } else if (params.has('reset')) {
+    ['color', 'clientId', 'inputMode'].forEach(store.del);
+    clientId = uuid();
+    store.set('clientId', clientId);
+    myColor = null;
+    inputMode = params.get('input');
+    params.delete('reset'); // 새로고침해도 다시 초기화되지 않게
+    document.documentElement.style.removeProperty('--me');
+    renderIntro();
+  }
+  if (params.toString() !== before) {
+    const qs = params.toString();
+    history.replaceState(null, '', location.pathname + (qs ? `?${qs}` : '') + location.hash);
+  }
+})();
 
 // ── 화면 전환 ──
 function show(name) {
@@ -101,8 +130,8 @@ if (/KAKAOTALK|Instagram|FBAN|FBAV|Line\/|NAVER\(inapp|everytimeApp|DaumApps/i.t
 })();
 
 $('btn-start').onclick = () => {
-  // 테스트·시연용: ?hue=200 처럼 주면 얼굴 인식을 건너뛰고 그 색상각을 쓴다
-  if (params.has('hue')) return setColor({ hue: Number(params.get('hue')), family: 'warm', source: 'test' });
+  // 테스트·시연용: ?debug=<토큰>&hue=200 처럼 주면 얼굴 인식을 건너뛰고 그 색상각을 쓴다
+  if (debugToken && params.has('hue')) return setColor({ hue: Number(params.get('hue')), family: 'warm', source: 'test' });
   startFace();
 };
 $('btn-join-saved').onclick = () => join();
@@ -178,7 +207,17 @@ async function join() {
   try {
     await decideInputMode(); // iOS 권한 요청은 버튼 탭 안에서 해야 한다
     requestWakeLock();
-    const status = await new Promise((r) => socket.emit('join', myColor, r));
+    // 색상 직접 지정(?hue)은 서버가 디버그 토큰을 확인한다
+    const msg = myColor?.source === 'test' ? { ...myColor, debugToken } : myColor;
+    const status = await new Promise((r) => socket.emit('join', msg, r));
+    if (status?.error) {
+      // 서버가 이 색을 받지 않음 (토큰 없는 색 직접 지정 등) → 저장된 색을 버리고 처음부터
+      myColor = null;
+      store.del('color');
+      renderIntro();
+      show('intro');
+      return;
+    }
     route(status);
   } finally {
     for (const b of [$('btn-join'), $('btn-join-saved'), $('btn-again')]) b.disabled = false;
@@ -193,8 +232,17 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && (current === 'draw' || current === 'queue')) requestWakeLock();
 });
 
+// 한 사람에게 한 색: 서버가 기억하는 색이 기준이다. 다르면 서버 값으로 맞추고 기기에도 저장한다.
+function syncColor(status) {
+  if (status.hue == null || status.hue === myColor?.hue) return;
+  myColor = { ...myColor, hue: status.hue, family: status.family ?? myColor?.family };
+  store.set('color', myColor);
+  if (current === 'intro') renderIntro();
+}
+
 function route(status) {
   if (!status) return;
+  syncColor(status);
   if (status.state === 'active') {
     myHex = status.color;
     setMe(myHex);
@@ -363,7 +411,8 @@ function showDone(reason) {
 $('btn-again').onclick = () => join();
 
 // ── 서버 연결 ──
-const socket = io('/phone', { transports: ['websocket', 'polling'] });
+const socket = io('/phone', { transports: ['websocket', 'polling'], autoConnect: false });
+debugReady.then(() => socket.connect());
 socket.on('connect', () => {
   $('offline').hidden = true;
   socket.emit('hello', { clientId, lang: getLang() }, ({ status }) => {
@@ -375,4 +424,4 @@ socket.on('disconnect', () => ($('offline').hidden = false));
 socket.on('status', route);
 socket.on('ended', ({ reason }) => showDone(reason));
 
-window.gyeopbit = { aim, socket, clientId, get state() { return { current, inputMode, myHex, myColor }; } };
+window.gyeopbit = { aim, socket, get clientId() { return clientId; }, get state() { return { current, inputMode, myHex, myColor }; } };

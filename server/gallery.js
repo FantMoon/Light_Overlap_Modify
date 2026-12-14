@@ -3,12 +3,14 @@
 //  - 참여자/대기열 관리 (최대 maxActive명, 1인 sessionMs)
 //  - 선 기록: wet(아직 지울 수 있음) → dry(캔버스에 고정)
 //  - 밝기 모드 판단 (회복/기본, 히스테리시스)
+//  - 한 사람에게 한 색: clientId별로 처음 정해진 색상(hue)을 끝까지 쓴다
 //
 // 바깥으로 나가는 알림은 모두 emit(type, payload, clientId?) 하나로 보낸다.
 import { lchToHex } from '../public/shared/color.js';
 
 const round4 = (v) => Math.round(v * 10000) / 10000;
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+const normHue = (h) => ((Number(h) % 360) + 360) % 360;
 
 export class Gallery {
   constructor(cfg, { now = Date.now, emit = () => {}, random = Math.random } = {}) {
@@ -20,6 +22,9 @@ export class Gallery {
     this.participants = new Map(); // clientId → participant
     this.queue = []; // [{ clientId, hue, family, source, connected, disconnectedAt }]
     this.recent = new Map(); // clientId → { clientId, color, strokeCount, lastSeen } (운영자 화면용)
+    // clientId → { hue, family, source, firstAt }. 처음 참여할 때 정해지고 바뀌지 않는다.
+    // 캔버스와 별개이므로 운영자 '캔버스 초기화'에도 지우지 않는다.
+    this.colors = new Map();
 
     this.mode = 'basic';
     this.brightness = null;
@@ -47,10 +52,11 @@ export class Gallery {
     // 재시작 시 젖은 선은 모두 고정된 선으로 복구한다.
     const ids = [...this.dryOrder, ...this.wetOrder];
     return {
-      version: 1,
+      version: 2, // 2: colors 추가
       savedAt: new Date(this.now()).toISOString(),
       mode: this.mode,
       strokes: ids.map((id) => ({ ...this.strokes.get(id), dry: true })),
+      colors: [...this.colors],
     };
   }
 
@@ -62,6 +68,13 @@ export class Gallery {
       this.touchRecent(s.clientId, s.color, 1);
     }
     if (data?.mode === 'recovery' || data?.mode === 'basic') this.mode = data.mode;
+    // version 1 파일에는 colors가 없다 → 지금 목록을 그대로 둔다.
+    if (Array.isArray(data?.colors)) {
+      for (const entry of data.colors) {
+        const [clientId, c] = Array.isArray(entry) ? entry : [];
+        if (typeof clientId === 'string' && c && Number.isFinite(c.hue)) this.colors.set(clientId, c);
+      }
+    }
   }
 
   // ───────────────────────── 참여 ─────────────────────────
@@ -73,19 +86,43 @@ export class Gallery {
         state: 'active',
         color: p.color,
         hue: p.hue,
+        family: p.family,
         L: p.L,
         artist: p.artist,
         remainingMs: p.endsAt ? Math.max(0, p.endsAt - this.now()) : null,
       };
     }
+    // 대기·idle이어도 이미 정해진 색이 있으면 알려 준다 (폰은 서버 값을 기준으로 맞춘다).
+    const c = this.colors.get(clientId);
+    const color = c ? { hue: c.hue, family: c.family } : {};
     const qi = this.queue.findIndex((q) => q.clientId === clientId);
-    if (qi >= 0) return { state: 'queued', position: qi + 1, queueLength: this.queue.length };
-    return { state: 'idle' };
+    if (qi >= 0) return { state: 'queued', position: qi + 1, queueLength: this.queue.length, ...color };
+    return { state: 'idle', ...color };
   }
 
-  join(clientId, { hue, family, source } = {}) {
+  /** 이 사람의 색. 처음이면 msg로 정해 저장하고, 이미 있으면 msg를 무시한다. 거절하면 { error }. */
+  colorFor(clientId, { hue, family, source, debugToken } = {}) {
+    const saved = this.colors.get(clientId);
+    if (saved) return saved;
+    // 색상 직접 지정(테스트·시연용)은 운영자가 정한 디버그 토큰이 있을 때만
+    if (source === 'test' && !(this.cfg.debugToken && debugToken === this.cfg.debugToken)) return { error: 'debug-only' };
+    // 한 번 저장하면 바뀌지 않으므로 잘못된 값은 저장하지 않는다.
+    if (hue == null || hue === '' || !Number.isFinite(Number(hue))) return { error: 'bad-hue' };
+    const color = {
+      hue: normHue(hue),
+      family: family === 'warm' || family === 'cool' ? family : null,
+      source: typeof source === 'string' ? source.slice(0, 16) : null,
+      firstAt: this.now(),
+    };
+    this.colors.set(clientId, color);
+    return color;
+  }
+
+  join(clientId, msg = {}) {
     if (!clientId) return { state: 'idle' };
-    hue = ((Number(hue) % 360) + 360) % 360;
+    const color = this.colorFor(clientId, msg || {});
+    if (color.error) return { state: 'idle', error: color.error };
+    const { hue, family, source } = color;
     if (this.participants.has(clientId)) return this.statusOf(clientId);
     const existing = this.queue.find((q) => q.clientId === clientId);
     if (existing) {
