@@ -26,7 +26,19 @@ let current = 'intro';
 let endAt = null;
 let artist = false;
 const tool = { tool: 'pen', style: 'brush', width: 'm' };
-const aim = createAim();
+// 서버 설정 (그림 영역 비율 등). 한 번만 받아 여러 곳에서 쓴다.
+const configReady = fetch('/api/config').then((r) => r.json()).catch(() => null);
+// 겨누기: 세로 시야각은 그림 영역 비율로 정한다. 설정이 오기 전에는 같은 기본 비율(1920×800)을 쓴다.
+const DEFAULT_PAINT_ASPECT = 1920 / 800;
+const aim = createAim({ aspect: DEFAULT_PAINT_ASPECT });
+configReady.then((cfg) => {
+  const p = cfg?.paint;
+  if (!(p?.w > 0 && p?.h > 0)) return;
+  aim.setAspect(p.w / p.h);
+  // 터치 패드 = 그림 영역과 같은 비율 (phone.css의 .pad)
+  document.documentElement.style.setProperty('--paint-aspect', `${p.w} / ${p.h}`);
+  if (current === 'draw' && inputMode === 'touch') sizePad();
+});
 
 // ── 테스트·시연용 주소 옵션 ──
 // ?reset(저장된 색·아이디 초기화)과 ?hue(색상각 직접 지정)는 ?debug=<토큰>이 서버에서 확인될 때만 쓴다.
@@ -113,7 +125,7 @@ if (/KAKAOTALK|Instagram|FBAN|FBAV|Line\/|NAVER\(inapp|everytimeApp|DaumApps/i.t
 // ── 선택: 계정에 색 저장 ──
 (async () => {
   try {
-    const cfg = await (await fetch('/api/config')).json();
+    const cfg = await configReady;
     if (!(await account.initAccount(cfg))) return;
     const user = await account.currentUser();
     if (user) {

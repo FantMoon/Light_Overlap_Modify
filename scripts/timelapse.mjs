@@ -11,7 +11,9 @@ const arg = process.argv[2] || new Intl.DateTimeFormat('sv-SE', { timeZone: conf
 const fps = Number(process.argv[3] || 24);
 const snapRoot = path.join(config.dataDir, 'snapshots');
 const outDir = path.join(config.dataDir, 'timelapse');
-const encode = ['-vf', 'scale=1920:1080,format=yuv420p', '-c:v', 'libx264', '-crf', '20', '-movflags', '+faststart'];
+// 스냅샷은 그림 영역만 담는다 (예전 1920×1080, 지금 1920×800). 비율을 지킨 채 1920×1080 영상 가운데에 놓고 위아래는 검은 여백.
+const fit = 'scale=1920:-2:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2';
+const encode = ['-vf', `${fit},format=yuv420p`, '-c:v', 'libx264', '-crf', '20', '-movflags', '+faststart'];
 
 function runFfmpeg(args) {
   const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], { stdio: 'inherit' });

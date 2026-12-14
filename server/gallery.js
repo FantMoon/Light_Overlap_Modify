@@ -7,6 +7,7 @@
 //
 // 바깥으로 나가는 알림은 모두 emit(type, payload, clientId?) 하나로 보낸다.
 import { lchToHex } from '../public/shared/color.js';
+import { LAYOUT_VERSION } from './layout.js';
 
 const round4 = (v) => Math.round(v * 10000) / 10000;
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
@@ -53,6 +54,7 @@ export class Gallery {
     const ids = [...this.dryOrder, ...this.wetOrder];
     return {
       version: 2, // 2: colors 추가
+      layoutVersion: LAYOUT_VERSION, // 선 좌표의 기준 (2 = 그림 영역 1920×800)
       savedAt: new Date(this.now()).toISOString(),
       mode: this.mode,
       strokes: ids.map((id) => ({ ...this.strokes.get(id), dry: true })),

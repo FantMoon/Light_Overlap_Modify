@@ -33,7 +33,7 @@ class OneEuro {
 }
 
 export function createAim({ fovX = 40, aspect = 16 / 9 } = {}) {
-  const fovY = fovX / aspect;
+  let fovY = fovX / aspect; // 세로 시야각 = 가로 시야각 / 그림 영역 비율
   let ref = null;
   let last = null;
   const fx = new OneEuro(), fy = new OneEuro();
@@ -82,6 +82,9 @@ export function createAim({ fovX = 40, aspect = 16 / 9 } = {}) {
       return true;
     },
     get calibrated() { return !!ref; },
+    /** 그림 영역 비율(가로/세로)을 서버 설정에서 늦게 받았을 때 세로 시야각을 다시 맞춘다 */
+    setAspect(a) { if (a > 0 && Number.isFinite(a)) fovY = fovX / a; },
+    get aspect() { return fovX / fovY; },
     /** 현재 커서 (0~1, 범위 밖이면 가장자리에 붙음) */
     read(now = performance.now()) {
       if (!ref || !last) return null;

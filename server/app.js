@@ -95,7 +95,13 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   // 캔버스는 날짜와 상관없이 끝까지 쌓는다 → 마지막으로 저장한 캔버스를 복구
   const saved = store.load();
   if (saved) {
-    gallery.load(saved);
+    // 화면 구조가 바뀌기 전(1920×1080 좌표) 데이터는 원본을 보관하고 한 번만 지금 구조로 바꾼다.
+    const { data, archived } = store.migrateLayout(saved);
+    if (archived) {
+      console.log(`[store] 화면 구조 변경 (그림 영역 ${cfg.paint.w}×${cfg.paint.h}): 이전 캔버스(선 ${data.upgradedFrom.strokes}개)를 보관하고 빈 캔버스로 시작합니다`);
+      console.log(`[store]   보관: ${archived}`);
+    }
+    gallery.load(data);
     console.log(`[store] 캔버스 복구: 선 ${gallery.dryOrder.length}개, 색 ${gallery.colors.size}명`);
   }
   const save = () => {
@@ -128,6 +134,15 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
   timers.push(setInterval(() => gallery.tick(), 1000));
   timers.push(setInterval(save, cfg.autosaveMs));
+
+  // 화면 구조 (표시 화면 config 이벤트와 /api/config에 함께 실림)
+  const layoutConfig = () => ({
+    stage: cfg.stage,
+    paint: cfg.paint,
+    band: cfg.band,
+    markers: cfg.markers,
+    physicalWidthM: cfg.physicalWidthM,
+  });
 
   // ─── 소켓: 관객 폰 ───
   phones.on('connection', (socket) => {
@@ -169,6 +184,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       h: cfg.canvasH,
       brightnessIntervalMs: cfg.brightnessIntervalMs,
       snapshotMs: cfg.snapshotMs,
+      ...layoutConfig(),
     });
     socket.emit('canvas:full', gallery.canvasState());
     socket.emit('state', gallery.publicState());
@@ -232,6 +248,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       sessionMs: cfg.sessionMs,
       maxActive: cfg.maxActive,
       supabase: cfg.supabaseUrl ? { url: cfg.supabaseUrl, anonKey: cfg.supabaseAnonKey } : null,
+      ...layoutConfig(),
     });
   });
 

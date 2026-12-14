@@ -5,6 +5,40 @@ import { fileURLToPath } from 'node:url';
 const env = process.env;
 const num = (key, fallback) => (env[key] !== undefined && env[key] !== '' ? Number(env[key]) : fallback);
 
+// ── 화면 구조 (P0-3) ──
+// 무대 = 프로젝터에 나가는 전체 화면 (일반적인 1080p 16:9 기준)
+const stage = { w: 1920, h: 1080 };
+// 그림 영역 = 관객이 그리는 곳 (무대 좌표, px). 위아래 140px는 띠
+const paint = { x: 0, y: 140, w: 1920, h: 800 };
+// 아래 띠의 왼쪽 안내 영역과 오른쪽 QR 영역 가로 길이 (px). 표식은 이 자리를 피한다.
+const band = { guideW: 480, qrW: 360 };
+const MARKER = { size: 120, margin: 10, minGap: 20, top: 8, bottom: 6 };
+
+/**
+ * 카메라 표식 자리: [id, x, y] (무대 좌표, 표식 왼쪽 위).
+ * 위 띠는 가로 전체를 top칸으로, 아래 띠는 안내·QR 영역을 뺀 나머지를 bottom칸으로 나눠 각 칸 가운데에 둔다.
+ */
+export function markerLayout({ stage: st, paint: pa, band: bd, size, margin, minGap, top, bottom }) {
+  const row = (x0, x1, n, y, id0) => {
+    const cell = (x1 - x0) / n;
+    if (cell - size < minGap) throw new Error(`표식 사이 여백이 ${minGap}px보다 좁습니다 (${x0}~${x1}, ${n}개)`);
+    return Array.from({ length: n }, (_, i) => [id0 + i, Math.round(x0 + cell * i + (cell - size) / 2), y]);
+  };
+  const layout = [
+    ...row(0, st.w, top, margin, 0),
+    ...row(bd.guideW, st.w - bd.qrW, bottom, st.h - margin - size, top),
+  ];
+  // 띠 안에 들어가는지 확인 (그림 영역을 침범하면 안 됨)
+  for (const [id, , y] of layout) {
+    const inTop = y + size <= pa.y, inBottom = y >= pa.y + pa.h && y + size <= st.h;
+    if (!inTop && !inBottom) throw new Error(`표식 ${id}이 띠 밖으로 나갑니다`);
+  }
+  return layout;
+}
+// 결과 (기본값 기준):
+//   위 띠  [0,60,10] [1,300,10] [2,540,10] [3,780,10] [4,1020,10] [5,1260,10] [6,1500,10] [7,1740,10]   (칸 240px, 표식 사이 120px)
+//   아래 띠 [8,510,950] [9,690,950] [10,870,950] [11,1050,950] [12,1230,950] [13,1410,950]          (480~1560px, 칸 180px, 표식 사이 60px)
+
 export const config = {
   port: num('PORT', 3000),
   // QR 코드에 들어갈 공개 주소 (터널 주소). 비워 두면 요청 들어온 호스트를 그대로 쓴다.
@@ -19,9 +53,22 @@ export const config = {
   displayToken: env.DISPLAY_TOKEN || '',
   timezone: env.TZ_NAME || 'Asia/Seoul',
 
-  // 캔버스 (표시 화면 내부 해상도, 16:9)
-  canvasW: 1920,
-  canvasH: 1080,
+  // 화면 구조: 무대 1920×1080 = 위 띠 + 그림 영역 1920×800 + 아래 띠
+  stage,
+  paint,
+  band,
+  // 카메라 표식 자리 (P2에서 실제 표식을 그림). 위 띠 8개(id 0~7), 아래 띠 6개(id 8~13)
+  markers: {
+    dict: 'ARUCO_MIP_36h12',
+    size: MARKER.size,
+    layout: markerLayout({ stage, paint, band, ...MARKER }),
+  },
+  // 투사면 실제 가로 길이(m). 과녁 크기(지름 20cm) 계산에 씀
+  physicalWidthM: num('PHYSICAL_WIDTH_M', 3.0),
+
+  // 캔버스 = 그림 영역 크기 (선 좌표 0~1의 기준). 서버 규칙(점 간격, 지우개 반지름)이 이 값을 쓴다.
+  canvasW: paint.w,
+  canvasH: paint.h,
 
   // 참여 규칙
   maxActive: num('MAX_ACTIVE', 10), // 동시에 그리는 최대 인원

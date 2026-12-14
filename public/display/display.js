@@ -1,23 +1,66 @@
 // 표시 화면: 서버가 보내는 선을 물감처럼 섞어 그리고, 캔버스 명도를 재서 서버에 알려 준다.
-import { PaintRenderer } from './renderer.js';
+// 무대(stage) = 위 띠 + 그림 영역(paint) + 아래 띠. 크기는 서버 config 이벤트로 받는다.
+// 렌더러는 그림 영역 크기로 만들므로 명도 측정·스냅샷에는 띠가 섞이지 않는다.
+import { PaintRenderer, PAPER } from './renderer.js';
 import { createWarp } from './warp.js';
 import { hexToRgb, srgbToLinear, yToL } from '/shared/color.js';
 import { logoSvg } from '/shared/logo.js';
 
 const $ = (id) => document.getElementById(id);
-$('logo').innerHTML = logoSvg(36);
+$('logo').innerHTML = logoSvg(34);
+// 띠 배경 = 렌더러의 빈 종이색과 같은 색
+document.documentElement.style.setProperty('--paper', `rgb(${PAPER.map((v) => Math.round(v * 255)).join(' ')})`);
+const q = new URLSearchParams(location.search); // 튜닝: ?mixT=0.5&glaze=0.22, 표식 자리 보기: ?slots=1
 
-const W = 1920, H = 1080;
-let renderer;
-try {
-  const q = new URLSearchParams(location.search); // 튜닝용: /display?mixT=0.5&glaze=0.22
-  renderer = new PaintRenderer($('paint'), { w: W, h: H, mixT: Number(q.get('mixT') ?? 0.5), glaze: Number(q.get('glaze') ?? 0.22) });
-} catch (e) {
-  $('error').textContent = `렌더러 초기화 실패: ${e.message}`;
+const showError = (msg) => {
+  $('error').textContent = msg;
   $('error').classList.remove('hidden');
-  throw e;
+};
+
+// ── 무대 배치와 렌더러 (config를 받은 뒤에 만든다) ──
+let renderer = null;
+let warp = null;
+let W = 0, H = 0; // 그림 영역 크기 (px)
+const snapCanvas = document.createElement('canvas');
+
+function setupStage(c) {
+  const css = document.documentElement.style;
+  const px = (v) => `${v}px`;
+  css.setProperty('--stage-w', px(c.stage.w));
+  css.setProperty('--stage-h', px(c.stage.h));
+  css.setProperty('--paint-x', px(c.paint.x));
+  css.setProperty('--paint-y', px(c.paint.y));
+  css.setProperty('--paint-w', px(c.paint.w));
+  css.setProperty('--paint-h', px(c.paint.h));
+  if (c.band) {
+    css.setProperty('--guide-w', px(c.band.guideW));
+    css.setProperty('--qr-w', px(c.band.qrW));
+  }
+  W = c.paint.w;
+  H = c.paint.h;
+  try {
+    renderer = new PaintRenderer($('paint'), { w: W, h: H, mixT: Number(q.get('mixT') ?? 0.5), glaze: Number(q.get('glaze') ?? 0.22) });
+  } catch (e) {
+    showError(`렌더러 초기화 실패: ${e.message}`);
+    throw e;
+  }
+  snapCanvas.width = W;
+  snapCanvas.height = H;
+  warp = createWarp($('stage'), c.stage.w, c.stage.h); // 투사 보정은 무대 전체(띠 포함)에 건다
+  if (q.get('slots') === '1') drawMarkerSlots(c.markers);
+  requestAnimationFrame(frame);
 }
-const warp = createWarp($('stage'), W, H);
+
+/** 카메라 표식 자리를 점선 사각형과 ID로 보여 준다 (P2 전 배치 확인용) */
+function drawMarkerSlots(markers) {
+  for (const [id, x, y] of markers?.layout || []) {
+    const el = document.createElement('div');
+    el.className = 'slot-mark';
+    Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${markers.size}px`, height: `${markers.size}px` });
+    el.textContent = id;
+    $('stage').appendChild(el);
+  }
+}
 
 // ── 선 모델 (서버 상태의 사본) ──
 const strokes = new Map();
@@ -62,11 +105,14 @@ displayToken = displayToken || '';
 const socket = io('/display', { auth: { token: displayToken } });
 socket.on('connect_error', (e) => {
   if (e.message !== 'unauthorized') return;
-  $('error').textContent = '표시 화면 토큰이 필요합니다. 서버 콘솔에 출력된 주소로 여세요.';
-  $('error').classList.remove('hidden');
+  showError('표시 화면 토큰이 필요합니다. 서버 콘솔에 출력된 주소로 여세요.');
 });
 
-socket.on('canvas:full', (st) => {
+// 렌더러가 생기기 전(config 전)에 온 캔버스 이벤트는 모아 두었다가 순서대로 적용한다.
+const early = [];
+const onCanvas = (event, fn) => socket.on(event, (msg) => (renderer ? fn(msg) : early.push([fn, msg])));
+
+onCanvas('canvas:full', (st) => {
   strokes.clear();
   dryOrder = st.dry.map((s) => addStroke(s).id);
   wetOrder = st.wet.map((s) => addStroke(s).id);
@@ -75,14 +121,14 @@ socket.on('canvas:full', (st) => {
   commitQueue.length = 0;
 });
 
-socket.on('stroke:start', (s) => {
+onCanvas('stroke:start', (s) => {
   const st = addStroke(s);
   wetOrder.push(st.id);
   const p = st.px[0];
   dabQueue.push([st, p, p, null]);
 });
 
-socket.on('stroke:point', ({ id, p }) => {
+onCanvas('stroke:point', ({ id, p }) => {
   const st = strokes.get(id);
   if (!st) return;
   st.points.push(p);
@@ -92,13 +138,13 @@ socket.on('stroke:point', ({ id, p }) => {
   dabQueue.push([st, st.px[n - 2], px, st.px[n - 3] || st.px[n - 2]]);
 });
 
-socket.on('strokes:remove', ({ ids }) => {
+onCanvas('strokes:remove', ({ ids }) => {
   ids.forEach((id) => strokes.delete(id));
   wetOrder = wetOrder.filter((id) => strokes.has(id));
   needRebuildWet = true;
 });
 
-socket.on('strokes:commit', ({ ids }) => {
+onCanvas('strokes:commit', ({ ids }) => {
   const set = new Set(ids);
   wetOrder = wetOrder.filter((id) => !set.has(id));
   dryOrder.push(...ids);
@@ -107,6 +153,7 @@ socket.on('strokes:commit', ({ ids }) => {
 
 // ── 프레임 루프 ──
 function frame() {
+  requestAnimationFrame(frame);
   const t0 = performance.now();
   const pick = (ids) => ids.map((id) => strokes.get(id)).filter(Boolean);
   if (needRebuildBase) {
@@ -138,11 +185,9 @@ function frame() {
     const ms = performance.now() - t0;
     if (ms > 50) console.debug(`[frame] ${ms.toFixed(0)}ms`);
   }
-  requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
 
-// ── 캔버스 명도 측정 & 스냅샷 ──
+// ── 캔버스 명도 측정 & 스냅샷 (그림 영역 픽셀만) ──
 const lumLut = new Float32Array(256).map((_, i) => srgbToLinear(i / 255));
 function measure(pixels) {
   const hist = new Uint32Array(101);
@@ -164,10 +209,9 @@ function measure(pixels) {
 
 let config = { brightnessIntervalMs: 5000, snapshotMs: 10000 };
 let lastSnapshot = 0;
-const snapCanvas = document.createElement('canvas');
-snapCanvas.width = W; snapCanvas.height = H;
 
 async function sample() {
+  if (!renderer) return;
   const px = renderer.readPixels();
   const stats = measure(px);
   socket.emit('brightness', stats);
@@ -188,13 +232,21 @@ async function sample() {
 }
 let sampleTimer = null;
 socket.on('config', (c) => {
+  if (renderer && (c.paint.w !== W || c.paint.h !== H)) {
+    location.reload(); // 그림 영역 크기가 바뀌면 처음부터 다시 만든다
+    return;
+  }
   config = c;
+  if (!renderer) {
+    setupStage(c);
+    for (const [fn, msg] of early.splice(0)) fn(msg);
+  }
   clearInterval(sampleTimer);
   sampleTimer = setInterval(sample, c.brightnessIntervalMs);
   setTimeout(sample, 1000);
 });
 
-// ── 커서 ──
+// ── 커서 (그림 영역 좌표) ──
 const cursorEls = new Map();
 socket.on('cursors', (list) => {
   const seen = new Set();
@@ -243,20 +295,17 @@ socket.on('connect', () => {
   for (const el of cursorEls.values()) el.remove();
   cursorEls.clear();
 });
-socket.on('disconnect', () => {
-  $('error').textContent = '서버 연결이 끊겼습니다. 다시 연결하는 중…';
-  $('error').classList.remove('hidden');
-});
+socket.on('disconnect', () => showError('서버 연결이 끊겼습니다. 다시 연결하는 중…'));
 
 // ── 단축키 ──
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'h') $('hud').classList.toggle('hidden');
-  else if (k === 'q') $('qr').classList.toggle('hidden');
-  else if (k === 'c') warp.toggle();
-  else if (k === 'r' && document.body.classList.contains('warp-editing')) warp.reset();
+  else if (k === 'q') { $('qr').classList.toggle('hidden'); $('guide').classList.toggle('hidden'); }
+  else if (k === 'c') warp?.toggle();
+  else if (k === 'r' && document.body.classList.contains('warp-editing')) warp?.reset();
   else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 });
 
 // 테스트·디버그용
-window.gyeopbit = { renderer, strokes, measure: () => measure(renderer.readPixels()) };
+window.gyeopbit = { get renderer() { return renderer; }, strokes, measure: () => measure(renderer.readPixels()) };

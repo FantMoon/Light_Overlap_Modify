@@ -5,6 +5,7 @@
 //   data/snapshots/YYYY-MM-DD/*.jpg       타임랩스용 스냅샷
 import fs from 'node:fs';
 import path from 'node:path';
+import { needsLayoutUpgrade, upgradeLayout } from './layout.js';
 
 const DATE_FILE = /^\d{4}-\d{2}-\d{2}\.json$/; // 이전 형식 YYYY-MM-DD.json (_archived_ 파일은 걸리지 않음)
 const stampNow = () => new Date().toISOString().replace(/[:.]/g, '-'); // 파일 이름에 쓸 수 있는 ISO 시각
@@ -91,11 +92,23 @@ export function createStore(cfg) {
       writeAtomic(path.join(dailyDir, `${dateKey()}.json`), json);
       return currentFile;
     },
-    /** 운영자 '캔버스 초기화' 직전 상태 보관 */
-    archive(data) {
-      const file = path.join(archiveDir, `${stampNow()}.json`);
+    /** 운영자 '캔버스 비우기' 직전 상태 보관. tag가 있으면 파일 이름 뒤에 붙인다. */
+    archive(data, tag = '') {
+      const file = path.join(archiveDir, `${stampNow()}${tag ? `_${tag}` : ''}.json`);
       writeAtomic(file, JSON.stringify(data));
       return file;
+    },
+    /**
+     * 화면 구조가 예전(layoutVersion 없음 = 1920×1080 좌표)인 데이터를 한 번만 지금 구조로 바꾼다.
+     * 원본은 먼저 archive/에 보관하고, 바꾼 결과를 바로 저장해 다음 실행부터는 다시 처리하지 않는다.
+     * @returns {{ data, archived: string|null }}
+     */
+    migrateLayout(data) {
+      if (!needsLayoutUpgrade(data)) return { data, archived: null };
+      const archived = this.archive(data, `layout-v${Number(data.layoutVersion) || 1}`);
+      const upgraded = upgradeLayout(data);
+      this.save(upgraded);
+      return { data: upgraded, archived };
     },
     saveSnapshot(buf) {
       const dir = path.join(snapDir, dateKey());
