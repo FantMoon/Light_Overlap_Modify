@@ -50,14 +50,34 @@ $('btn-target-reset').onclick = () => {
   socket.emit('targetReset');
 };
 $('btn-target-csv').onclick = () => socket.emit('targetResults', null, (rows) => {
-  const head = ['t', 'id', 'src', 'success', 'distance_px', 'distance_cm', 'points', 'duration_ms', 'target_x', 'target_y', 'target_d_px'];
-  const lines = rows.map((r) => [r.t, r.id, r.src ?? '', r.success ? 1 : 0, r.distancePx, r.distanceCm, r.points, r.durationMs, r.target.x, r.target.y, r.target.d].join(','));
+  // P1: distance_m(측정 거리), engine(그 사람의 입력 엔진)을 뒤에 붙임
+  const head = ['t', 'id', 'src', 'success', 'distance_px', 'distance_cm', 'points', 'duration_ms', 'target_x', 'target_y', 'target_d_px', 'distance_m', 'engine'];
+  const lines = rows.map((r) => [r.t, r.id, r.src ?? '', r.success ? 1 : 0, r.distancePx, r.distanceCm, r.points, r.durationMs, r.target.x, r.target.y, r.target.d, r.distanceM ?? '', r.engine ?? ''].join(','));
   const blob = new Blob([[head.join(','), ...lines].join('\n') + '\n'], { type: 'text/csv' });
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `targettest-${new Date().toISOString().slice(0, 19).replace(/:/g, '')}.csv` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 
+// 측정 거리(m): 이후 시작하는 시험 획에 기록된다 (P1)
+$('target-distance').onchange = () => {
+  const m = Number($('target-distance').value);
+  socket.emit('targetDistance', { m }, (r) => { if (!r?.ok) alert('측정 거리는 0.1~100m 사이로 넣어 주세요'); });
+};
+
+// ── 입력 엔진 (P1): 서버 기본값. 새로 시작하는 참여부터 ──
+$('engine-seg').onclick = (e) => {
+  const b = e.target.closest('button[data-engine]');
+  if (!b || b.classList.contains('on')) return;
+  if (!confirm(`기본 입력 엔진을 ${b.dataset.engine}(으)로 바꿀까요?\n지금 그리는 관객은 그대로이고, 새로 시작하는 참여부터 적용됩니다.`)) return;
+  socket.emit('setEngine', { engine: b.dataset.engine }, (r) => { if (!r?.ok) alert('바꾸지 못했습니다'); });
+};
+function renderEngine(engine) {
+  document.querySelectorAll('#engine-seg button').forEach((b) => b.classList.toggle('on', b.dataset.engine === engine));
+  $('engine-note').textContent = engine ? `지금 기본값: ${engine}` : '';
+}
+
+const SRC_LABEL = { aim: '겨누기 (aim)', gyro: '자이로 (gyro)', touch: '터치 (touch)' };
 function renderTarget(tg) {
   if (!tg) return;
   targetOn = tg.on;
@@ -66,10 +86,15 @@ function renderTarget(tg) {
   $('target-note').textContent = tg.on
     ? `진행 중 · 과녁 지름 ${tg.d}px (투사면 가로 ${tg.physicalWidthM}m 기준 ${Math.round(tg.diameterM * 100)}cm) · 0.3초 이상 누른 획 = 시도 1회`
     : `꺼짐 · 투사면 가로 ${tg.physicalWidthM}m (PHYSICAL_WIDTH_M)`;
-  const row = (label, g) => `<tr><td>${label}</td><td class="num">${g.attempts}</td><td class="num">${g.successes}</td>
-    <td class="num">${g.rate == null ? '–' : `${Math.round(g.rate * 100)}%`}</td><td class="num">${g.avgCm ?? '–'}</td></tr>`;
+  const cells = (g) => `<td class="num">${g.attempts}</td><td class="num">${g.successes}</td>
+    <td class="num">${g.rate == null ? '–' : `${Math.round(g.rate * 100)}%`}</td><td class="num">${g.avgCm ?? '–'}</td>`;
+  const row = (label, g) => `<tr><td>${label}</td>${cells(g)}</tr>`;
   const s = tg.summary;
-  $('target-table').innerHTML = row('겨누기 (aim)', s.aim) + row('터치 (touch)', s.touch) + row('<strong>전체</strong>', s.all);
+  $('target-table').innerHTML = row(SRC_LABEL.aim, s.aim) + row(SRC_LABEL.gyro, s.gyro) + row(SRC_LABEL.touch, s.touch) + row('<strong>전체</strong>', s.all);
+  $('target-compare').innerHTML = (s.byMethodDistance || []).map((g) => `<tr><td>${SRC_LABEL[g.src] || esc(g.src ?? '–')}</td>
+    <td class="num">${g.distanceM ?? '–'}</td>${cells(g)}</tr>`).join('') || '<tr><td colspan="6" class="muted">아직 시도가 없습니다</td></tr>';
+  // 입력 중이 아닐 때만 서버 값으로 맞춘다
+  if (tg.distanceM != null && document.activeElement !== $('target-distance')) $('target-distance').value = tg.distanceM;
 }
 
 document.addEventListener('click', (e) => {
@@ -103,6 +128,7 @@ function render(s) {
         ${p.artist ? '<span class="tag">작가</span>' : ''}${p.connected ? '' : '<span class="tag">연결 끊김</span>'}</td>
       <td class="num">${p.L} <span class="muted">(${p.modeAtJoin === 'recovery' ? '회복' : '기본'})</span></td>
       <td>${{ face: '얼굴', random: '임의', account: '계정', test: '테스트' }[p.source] || esc(p.source || '-')}</td>
+      <td>${p.engine ? esc(p.engine) : '–'} <span class="muted">${p.qMean == null ? '' : `(${p.qMean})`}</span></td>
       <td class="num">${fmtMs(p.remainingMs)}</td>
       <td class="num">${p.wetStrokes}</td>
       <td class="num">${p.latency ? `${p.latency.p50} / ${p.latency.p95}` : '–'}</td>
@@ -110,7 +136,7 @@ function render(s) {
         <button data-act="artist" data-id="${p.clientId}" data-on="${p.artist ? 0 : 1}">${p.artist ? '작가 해제' : '작가 지정'}</button>
         <button data-act="end" data-id="${p.clientId}">종료·고정</button>
         <button data-act="delete" data-id="${p.clientId}" class="danger">선 삭제</button>
-      </td></tr>`).join('') || '<tr><td colspan="7" class="muted">참여 중인 관객이 없습니다</td></tr>';
+      </td></tr>`).join('') || '<tr><td colspan="8" class="muted">참여 중인 관객이 없습니다</td></tr>';
 
   $('recent').innerHTML = s.recent.map((r) => `<tr>
       <td><span class="sw" style="background:${r.color}"></span>${short(r.clientId)}</td>
@@ -121,6 +147,7 @@ function render(s) {
 
   drawChart(s.brightnessLog, s.thresholds);
   renderTarget(s.target);
+  renderEngine(s.aimEngine);
 }
 
 function drawChart(log, th) {
