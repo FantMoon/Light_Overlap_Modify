@@ -3,6 +3,8 @@ const $ = (id) => document.getElementById(id);
 const short = (id) => id.slice(0, 8);
 const fmtMs = (ms) => (ms == null ? '∞ (작가)' : `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+// { p50, p95, n } → '23 / 61 n=480' (값이 없으면 '–')
+const fmtLat = (l) => (l ? `${l.p50} / ${l.p95}<small>n=${l.n}</small>` : '–');
 let socket = null;
 
 function connect(password) {
@@ -60,6 +62,9 @@ function render(s) {
   $('k-l').textContent = s.brightness ? s.brightness.value.toFixed(1) : '–';
   $('k-active').textContent = `${s.participants.length} / ${s.maxActive}`;
   $('k-strokes').textContent = `${s.strokeCount.dry} · ${s.strokeCount.wet}`;
+  // 지연 (P0-2): 손 → 서버는 지금 참여자 기준, 손 → 화면은 표시 화면 보고(5초마다) 기준
+  $('k-lat-server').innerHTML = fmtLat(s.latency?.server);
+  $('k-lat-display').innerHTML = fmtLat(s.latency?.display);
   $('queue-info').textContent = `대기 ${s.queue.length}명`;
   $('chart-note').textContent = `5초마다 · 회복 진입 < ${s.thresholds.enter} · 복귀 ≥ ${s.thresholds.exit}`;
 
@@ -70,11 +75,12 @@ function render(s) {
       <td>${{ face: '얼굴', random: '임의', account: '계정', test: '테스트' }[p.source] || esc(p.source || '-')}</td>
       <td class="num">${fmtMs(p.remainingMs)}</td>
       <td class="num">${p.wetStrokes}</td>
+      <td class="num">${p.latency ? `${p.latency.p50} / ${p.latency.p95}` : '–'}</td>
       <td>
         <button data-act="artist" data-id="${p.clientId}" data-on="${p.artist ? 0 : 1}">${p.artist ? '작가 해제' : '작가 지정'}</button>
         <button data-act="end" data-id="${p.clientId}">종료·고정</button>
         <button data-act="delete" data-id="${p.clientId}" class="danger">선 삭제</button>
-      </td></tr>`).join('') || '<tr><td colspan="6" class="muted">참여 중인 관객이 없습니다</td></tr>';
+      </td></tr>`).join('') || '<tr><td colspan="7" class="muted">참여 중인 관객이 없습니다</td></tr>';
 
   $('recent').innerHTML = s.recent.map((r) => `<tr>
       <td><span class="sw" style="background:${r.color}"></span>${short(r.clientId)}</td>

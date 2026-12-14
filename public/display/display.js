@@ -5,6 +5,8 @@ import { PaintRenderer, PAPER } from './renderer.js';
 import { createWarp } from './warp.js';
 import { hexToRgb, srgbToLinear, yToL } from '/shared/color.js';
 import { logoSvg } from '/shared/logo.js';
+import { createClock } from '/shared/clock.js';
+import { createRing, summarize } from '/shared/latency.js';
 
 const $ = (id) => document.getElementById(id);
 $('logo').innerHTML = logoSvg(34);
@@ -103,6 +105,25 @@ if (displayToken) {
 displayToken = displayToken || '';
 
 const socket = io('/display', { auth: { token: displayToken } });
+const clock = createClock(socket); // 접속·재접속마다 서버 시계와 맞춘다
+
+// ── 손 → 화면 지연 (P0-2) ──
+// 선 이벤트에 실린 t(폰이 보낸 시각, 서버 시계 기준)를 모아 두었다가,
+// 그 선분이 실제로 그려지는 프레임에서 serverNow() − t를 기록한다. (투사기·화면 자체 지연은 빠짐)
+const latPending = [];
+const latRing = createRing(600);
+const noteT = (t) => Number.isFinite(t) && latPending.push(t);
+function recordLatency() {
+  if (!latPending.length) return;
+  if (clock.synced) {
+    const now = clock.now();
+    for (const t of latPending) {
+      const d = now - t;
+      if (d >= 0 && d <= (config.latencyMaxMs || 5000)) latRing.push(d);
+    }
+  }
+  latPending.length = 0;
+}
 socket.on('connect_error', (e) => {
   if (e.message !== 'unauthorized') return;
   showError('표시 화면 토큰이 필요합니다. 서버 콘솔에 출력된 주소로 여세요.');
@@ -126,11 +147,13 @@ onCanvas('stroke:start', (s) => {
   wetOrder.push(st.id);
   const p = st.px[0];
   dabQueue.push([st, p, p, null]);
+  noteT(s.t);
 });
 
-onCanvas('stroke:point', ({ id, p }) => {
+onCanvas('stroke:point', ({ id, p, t }) => {
   const st = strokes.get(id);
   if (!st) return;
+  noteT(t);
   st.points.push(p);
   const px = toPx(p);
   st.px.push(px);
@@ -180,6 +203,7 @@ function frame() {
   }
   if (dirty) {
     renderer.present();
+    recordLatency();
     dirty = false;
     changedSinceSnapshot = true;
     const ms = performance.now() - t0;
@@ -231,6 +255,11 @@ async function sample() {
   }
 }
 let sampleTimer = null;
+let latencyTimer = null;
+const reportLatency = () => {
+  const s = summarize(latRing.values());
+  if (s) socket.emit('latency', s);
+};
 socket.on('config', (c) => {
   if (renderer && (c.paint.w !== W || c.paint.h !== H)) {
     location.reload(); // 그림 영역 크기가 바뀌면 처음부터 다시 만든다
@@ -244,6 +273,8 @@ socket.on('config', (c) => {
   clearInterval(sampleTimer);
   sampleTimer = setInterval(sample, c.brightnessIntervalMs);
   setTimeout(sample, 1000);
+  clearInterval(latencyTimer);
+  latencyTimer = setInterval(reportLatency, c.latencyReportMs || 5000);
 });
 
 // ── 커서 (그림 영역 좌표) ──
@@ -308,4 +339,10 @@ addEventListener('keydown', (e) => {
 });
 
 // 테스트·디버그용
-window.gyeopbit = { get renderer() { return renderer; }, strokes, measure: () => measure(renderer.readPixels()) };
+window.gyeopbit = {
+  get renderer() { return renderer; },
+  strokes,
+  clock,
+  latency: () => summarize(latRing.values()),
+  measure: () => measure(renderer.readPixels()),
+};

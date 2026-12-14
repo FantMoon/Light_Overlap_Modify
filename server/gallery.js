@@ -8,6 +8,7 @@
 // 바깥으로 나가는 알림은 모두 emit(type, payload, clientId?) 하나로 보낸다.
 import { lchToHex } from '../public/shared/color.js';
 import { LAYOUT_VERSION } from './layout.js';
+import { createRing, summarize } from '../public/shared/latency.js';
 
 const round4 = (v) => Math.round(v * 10000) / 10000;
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
@@ -31,6 +32,9 @@ export class Gallery {
     this.brightness = null;
     this.brightnessLog = []; // [{ t, value, mode }]
     this.seq = 0;
+    // 지연 측정 (P0-2)
+    this.lat = { buffer: 600, maxMs: 5000, staleMs: 15000, ...cfg.latency };
+    this.displayLatency = new Map(); // 표시 화면 소켓 id → { p50, p95, n, at }
     this.clearCanvas(false);
   }
 
@@ -163,6 +167,10 @@ export class Gallery {
       disconnectedAt: entry.disconnectedAt ?? null,
       current: null, // 지금 그리고 있는 선 id
       cursor: null,
+      // 측정용 (P0-2): 손 → 서버 지연(ms) 최근 값, 받은 좌표 수, 입력 방식별 좌표 수
+      latency: createRing(this.lat.buffer),
+      pointers: 0,
+      src: { aim: 0, touch: 0 },
     };
     this.participants.set(p.clientId, p);
     this.touchRecent(p.clientId, p.color, 0);
@@ -250,6 +258,10 @@ export class Gallery {
   pointer(clientId, msg = {}) {
     const p = this.participants.get(clientId);
     if (!p) return;
+    p.pointers++;
+    if (msg.src === 'aim' || msg.src === 'touch') p.src[msg.src]++;
+    const t = this.recordLatency(p, msg.t);
+    const tag = t == null ? {} : { t }; // 표시 화면이 손 → 화면 지연을 잴 수 있게 그대로 넘긴다
     const x = clamp01(msg.x), y = clamp01(msg.y);
     const down = !!msg.down;
     const tool = msg.tool === 'eraser' ? 'eraser' : 'pen';
@@ -272,14 +284,56 @@ export class Gallery {
       this.wetOrder.push(id);
       p.current = id;
       this.touchRecent(clientId, p.color, 1);
-      this.emit('stroke:start', stroke);
+      this.emit('stroke:start', { ...stroke, ...tag });
       return;
     }
     const last = cur.points[cur.points.length - 1];
     const dx = (pt[0] - last[0]) * this.cfg.canvasW, dy = (pt[1] - last[1]) * this.cfg.canvasH;
     if (dx * dx + dy * dy < this.cfg.minPointDistPx ** 2) return;
     cur.points.push(pt);
-    this.emit('stroke:point', { id: cur.id, p: pt });
+    this.emit('stroke:point', { id: cur.id, p: pt, ...tag });
+  }
+
+  /**
+   * 손 → 서버 지연 기록. t = 폰이 보낸 시각(서버 시계 기준, ms).
+   * t가 없거나 음수이거나, 받은 시각 − t가 음수(시계 오차)이거나 maxMs를 넘으면 무시한다.
+   * @returns 기록했으면 t, 아니면 null
+   */
+  recordLatency(p, t) {
+    if (typeof t !== 'number' || !Number.isFinite(t) || t < 0) return null;
+    const d = this.now() - t;
+    if (d < 0 || d > this.lat.maxMs) return null;
+    p.latency.push(d);
+    return t;
+  }
+
+  /** 표시 화면이 보낸 손 → 화면 지연 요약 { p50, p95, n } */
+  setDisplayLatency(displayId, { p50, p95, n } = {}) {
+    const ok = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= this.lat.maxMs;
+    if (!ok(p50) || !ok(p95) || !Number.isInteger(n) || n < 0) return false;
+    const id = String(displayId);
+    this.displayLatency.delete(id);
+    this.displayLatency.set(id, { p50: Math.round(p50), p95: Math.round(p95), n, at: this.now() });
+    if (this.displayLatency.size > 20) this.displayLatency.delete(this.displayLatency.keys().next().value);
+    this.emitState();
+    return true;
+  }
+
+  dropDisplay(displayId) {
+    this.displayLatency.delete(String(displayId));
+  }
+
+  /**
+   * 운영자 화면용 지연 요약.
+   *  server: 지금 참여 중인 사람들의 손 → 서버 지연 (각자 최근 buffer개를 합쳐서)
+   *  display: 최근 staleMs 안에 보고한 표시 화면 중 p95가 가장 나쁜 화면의 손 → 화면 지연
+   */
+  latencySummary() {
+    const now = this.now();
+    const server = summarize([...this.participants.values()].flatMap((p) => p.latency.values()));
+    const fresh = [...this.displayLatency.values()].filter((d) => now - d.at <= this.lat.staleMs);
+    const worst = fresh.reduce((a, b) => (!a || b.p95 > a.p95 ? b : a), null);
+    return { server, display: worst && { p50: worst.p50, p95: worst.p95, n: worst.n }, displays: fresh.length };
   }
 
   /** 지우개: 자기 선 중 아직 고정되지 않은 선만 지운다. */
@@ -374,8 +428,11 @@ export class Gallery {
   }
 
   adminState() {
+    const pub = this.publicState();
     return {
-      ...this.publicState(),
+      ...pub,
+      participants: pub.participants.map((x) => ({ ...x, latency: summarize(this.participants.get(x.clientId)?.latency.values() || []) })),
+      latency: this.latencySummary(),
       brightnessLog: this.brightnessLog.slice(-120),
       recent: [...this.recent.values()].reverse().slice(0, 50),
     };

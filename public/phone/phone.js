@@ -4,6 +4,7 @@ import { createAim } from './aim.js';
 import { randomColor } from './face-color.js';
 import { lchToHex } from '/shared/color.js';
 import { logoSvg } from '/shared/logo.js';
+import { createClock } from '/shared/clock.js';
 import * as account from './account.js';
 
 const $ = (id) => document.getElementById(id);
@@ -394,7 +395,9 @@ function loop(now) {
   else if (down) send = changed && now - lastSent >= 33;
   else if (inputMode === 'aim') send = changed && now - lastSent >= 200; // 겨누는 위치(커서)만 표시
   if (!send) return;
-  socket.emit('pointer', msg);
+  // 지연 측정(P0-2): t = 보낸 시각(서버 시계 기준), src = 입력 방식, q = 입력 품질(지금은 항상 1).
+  // 시계를 맞추기 전에는 t를 빼고 보낸다 (서버는 t 없는 값은 지연 기록에서 무시).
+  socket.emit('pointer', { ...msg, src: inputMode, q: 1, ...(clock.synced && { t: clock.now() }) });
   lastSent = now; lastMsg = key; wasDown = down;
 }
 requestAnimationFrame(loop);
@@ -424,6 +427,7 @@ $('btn-again').onclick = () => join();
 
 // ── 서버 연결 ──
 const socket = io('/phone', { transports: ['websocket', 'polling'], autoConnect: false });
+const clock = createClock(socket); // 접속·재접속마다 서버 시계와 맞춘다
 debugReady.then(() => socket.connect());
 socket.on('connect', () => {
   $('offline').hidden = true;
@@ -436,4 +440,4 @@ socket.on('disconnect', () => ($('offline').hidden = false));
 socket.on('status', route);
 socket.on('ended', ({ reason }) => showDone(reason));
 
-window.gyeopbit = { aim, socket, get clientId() { return clientId; }, get state() { return { current, inputMode, myHex, myColor }; } };
+window.gyeopbit = { aim, socket, clock, get clientId() { return clientId; }, get state() { return { current, inputMode, myHex, myColor }; } };

@@ -144,9 +144,14 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     physicalWidthM: cfg.physicalWidthM,
   });
 
+  // 시계 맞추기 (P0-2): 폰·표시 화면이 emit('clock', t0, ack)하면 서버 시각으로 답한다.
+  // 지연 기록(gallery.now() − t)과 같은 시계를 써야 하므로 gallery.now()로 답한다.
+  const answerClock = (socket) => socket.on('clock', (_t0, ack) => typeof ack === 'function' && ack(gallery.now()));
+
   // ─── 소켓: 관객 폰 ───
   phones.on('connection', (socket) => {
     let clientId = null;
+    answerClock(socket);
 
     socket.on('hello', (msg, ack) => {
       clientId = String(msg?.clientId || '').slice(0, 64);
@@ -184,6 +189,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       h: cfg.canvasH,
       brightnessIntervalMs: cfg.brightnessIntervalMs,
       snapshotMs: cfg.snapshotMs,
+      latencyReportMs: cfg.latency.reportMs,
+      latencyMaxMs: cfg.latency.maxMs,
       ...layoutConfig(),
     });
     socket.emit('canvas:full', gallery.canvasState());
@@ -191,7 +198,10 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     // 커서는 바뀔 때만 보내므로, 새로 붙은 화면에는 지금 목록을 바로 준다 (빈 목록이어도).
     socket.emit('cursors', gallery.cursors());
     lastCursorJson = '';
+    answerClock(socket);
     socket.on('brightness', (msg) => gallery.setBrightness(msg));
+    socket.on('latency', (msg) => gallery.setDisplayLatency(socket.id, msg || {}));
+    socket.on('disconnect', () => gallery.dropDisplay(socket.id));
   });
 
   // ─── 소켓: 운영자 ───

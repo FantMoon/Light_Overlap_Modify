@@ -90,6 +90,10 @@ export const config = {
   widths: { s: 8, m: 18, l: 34 },
   styles: ['brush', 'marker', 'crayon'],
 
+  // 지연 측정 (P0-2): 손 → 서버는 참여자별 최근 buffer개, 손 → 화면은 표시 화면이 reportMs마다 보고.
+  // maxMs를 넘거나 음수인 값(시계 오차·멈춘 탭)은 버린다. 화면 보고가 staleMs 넘게 없으면 운영자 화면에 '–'.
+  latency: { buffer: 600, maxMs: 5000, reportMs: 5000, staleMs: 15000 },
+
   // 저장
   autosaveMs: num('AUTOSAVE_MS', 60 * 1000),
   snapshotMs: num('SNAPSHOT_MS', 10 * 1000),

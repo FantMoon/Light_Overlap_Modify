@@ -21,7 +21,10 @@
   section h2 { font-size: 15px; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: baseline; }
   section h2 small { color: var(--muted); font-weight: 500; }
   .wide { grid-column: 1 / -1; }
-  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  @media (max-width: 1000px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
+  .kpi .v small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+  .kpi[title] .l { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
   .kpi { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
   .kpi .v { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
   .kpi .l { font-size: 12px; color: var(--muted); }
@@ -69,6 +72,8 @@
         <div class="kpi"><div class="v" id="k-l">–</div><div class="l">캔버스 명도 (L*)</div></div>
         <div class="kpi"><div class="v" id="k-active">–</div><div class="l">그리는 중 / 최대</div></div>
         <div class="kpi"><div class="v" id="k-strokes">–</div><div class="l">고정된 선 · 작업 중 선</div></div>
+        <div class="kpi" title="센서 처리 시간 제외"><div class="v" id="k-lat-server">–</div><div class="l">손 → 서버 p50/p95 (ms)</div></div>
+        <div class="kpi" title="센서 처리 시간 제외"><div class="v" id="k-lat-display">–</div><div class="l">손 → 화면 p50/p95 (ms)</div></div>
       </div>
     </section>
 
@@ -85,7 +90,7 @@
     <section class="wide">
       <h2>참여 중 <small id="queue-info"></small></h2>
       <div class="scroll"><table>
-        <thead><tr><th>관객</th><th>명도</th><th>색 출처</th><th>남은 시간</th><th>작업 중 선</th><th></th></tr></thead>
+        <thead><tr><th>관객</th><th>명도</th><th>색 출처</th><th>남은 시간</th><th>작업 중 선</th><th title="센서 처리 시간 제외">손 → 서버 p50/p95</th><th></th></tr></thead>
         <tbody id="active"></tbody>
       </table></div>
     </section>
