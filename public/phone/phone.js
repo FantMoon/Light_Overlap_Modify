@@ -208,7 +208,11 @@ function route(status) {
     show('queue');
   } else if (status.state === 'idle' && ['queue', 'draw', 'calib'].includes(current)) {
     if (current === 'queue') { renderIntro(); show('intro'); }
+    // 그리는 중인데 서버는 참여가 끝났다고 함 (서버 재시작, 끊긴 동안 유예 시간 초과 등)
+    // → 계속 그려도 좌표가 버려지므로 완료 화면으로 보낸다.
+    else showDone('lost');
   }
+  // intro·face·color·done 화면에서 idle을 받으면 아무것도 하지 않는다.
 }
 
 $('btn-leave').onclick = () => { socket.emit('leaveQueue'); renderIntro(); show('intro'); };
@@ -351,7 +355,7 @@ $('btn-finish').onclick = () => {
 // ── 완료 ──
 function showDone(reason) {
   $('done-swatch').style.background = myHex || previewHex(myColor);
-  $('done-title').textContent = t({ timeout: 'doneTimeout', admin: 'doneAdmin', disconnect: 'doneDisconnect' }[reason] || 'doneTitle');
+  $('done-title').textContent = t({ timeout: 'doneTimeout', admin: 'doneAdmin', disconnect: 'doneDisconnect', lost: 'doneLost' }[reason] || 'doneTitle');
   setHold(false); touching = false; trail = [];
   wakeLock?.release?.().catch(() => {});
   show('done');
@@ -363,8 +367,8 @@ const socket = io('/phone', { transports: ['websocket', 'polling'] });
 socket.on('connect', () => {
   $('offline').hidden = true;
   socket.emit('hello', { clientId, lang: getLang() }, ({ status }) => {
-    // 새로고침·재접속: 진행 중이던 상태로 복귀
-    if (status.state !== 'idle') route(status);
+    // 새로고침·재접속: 진행 중이던 상태로 복귀. idle도 넘겨야 그리던 화면이 멈추지 않는다.
+    route(status);
   });
 });
 socket.on('disconnect', () => ($('offline').hidden = false));
