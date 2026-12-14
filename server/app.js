@@ -82,6 +82,10 @@ export function startServer(cfg, { port = cfg.port } = {}) {
         case 'state':
           stateDirty = true;
           break;
+        case 'engine': // 운영자 토글 (P1): 폰은 새로 시작하는 참여부터 이 엔진을 쓴다
+          console.log(`[engine] 기본 입력 엔진 → ${payload.engine}`);
+          phones.emit('engine', payload);
+          break;
         case 'mode':
           console.log(`[mode] ${payload.from} → ${payload.mode} (L*=${payload.value.toFixed(1)})`);
           stateDirty = true;
@@ -93,7 +97,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
         case 'targettest':
           appendLog('targettest', () => store.appendTargetTest(payload));
           break;
-        default: // stroke:start, stroke:point, strokes:remove, strokes:commit, canvas:full, target
+        default: // stroke:start, stroke:point, strokes:remove, strokes:commit, canvas:full, target, calib, pulse
           displays.emit(type, payload);
       }
     },
@@ -137,7 +141,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     admins.emit('state', gallery.adminState());
   }, 250));
 
-  // 커서는 30fps로 묶어서 보낸다 (유실돼도 괜찮음).
+  // 커서는 cfg.cursorMs(33ms = 30fps)마다 묶어서 보낸다 (유실돼도 괜찮음). 폰이 30Hz로 보내므로 이보다 느리면 안 된다.
   let lastCursorJson = '';
   timers.push(setInterval(() => {
     const cursors = gallery.cursors();
@@ -145,7 +149,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     if (json === lastCursorJson) return;
     lastCursorJson = json;
     displays.volatile.emit('cursors', cursors);
-  }, 33));
+  }, cfg.cursorMs ?? 33));
 
   timers.push(setInterval(() => gallery.tick(), 1000));
   timers.push(setInterval(() => gallery.sweep(), cfg.targetTest.sweepMs)); // 과녁 테스트 시험 획 지우기
@@ -158,16 +162,34 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     band: cfg.band,
     markers: cfg.markers,
     physicalWidthM: cfg.physicalWidthM,
+    clock: cfg.clock,
   });
 
   // 시계 맞추기 (P0-2): 폰·표시 화면이 emit('clock', t0, ack)하면 서버 시각으로 답한다.
   // 지연 기록(gallery.now() − t)과 같은 시계를 써야 하므로 gallery.now()로 답한다.
   const answerClock = (socket) => socket.on('clock', (_t0, ack) => typeof ack === 'function' && ack(gallery.now()));
 
+  // 폰 한 대(소켓)당 pointer 상한: 토큰 버킷 (초당 perSec개, 한 번에 perSec개까지). 넘치는 것(플러딩)은 조용히 버린다.
+  // 정상 폰은 최대 30Hz + 누름/뗌이라 걸리지 않는다.
+  const pointerGate = () => {
+    const perSec = cfg.pointerLimit?.perSec ?? 45;
+    let tokens = perSec;
+    let last = Date.now();
+    return () => {
+      const now = Date.now();
+      tokens = Math.min(perSec, tokens + ((now - last) * perSec) / 1000);
+      last = now;
+      if (tokens < 1) return false;
+      tokens -= 1;
+      return true;
+    };
+  };
+
   // ─── 소켓: 관객 폰 ───
   phones.on('connection', (socket) => {
     let clientId = null;
     answerClock(socket);
+    const allowPointer = pointerGate();
 
     socket.on('hello', (msg, ack) => {
       clientId = String(msg?.clientId || '').slice(0, 64);
@@ -175,7 +197,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       socket.join(`c:${clientId}`);
       gallery.setClientInfo(clientId, { ua: msg.ua, lang: msg.lang });
       gallery.setConnected(clientId, true);
-      ack?.({ status: gallery.statusOf(clientId), sessionMs: cfg.sessionMs });
+      // engine = 지금 운영자가 정한 기본 입력 엔진 (폰은 새로 참여할 때 쓴다)
+      ack?.({ status: gallery.statusOf(clientId), sessionMs: cfg.sessionMs, engine: gallery.aimEngine });
     });
 
     socket.on('join', (msg, ack) => {
@@ -183,9 +206,16 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       ack?.(gallery.join(clientId, msg || {}));
     });
 
-    socket.on('pointer', (msg) => clientId && gallery.pointer(clientId, msg));
+    socket.on('pointer', (msg) => {
+      if (!allowPointer()) return;
+      if (clientId) gallery.pointer(clientId, msg);
+    });
     socket.on('finish', () => clientId && gallery.finish(clientId, 'finished'));
     socket.on('leaveQueue', () => clientId && gallery.leaveQueue(clientId));
+    // P1: 보정 단계 {step: 0|1|2|null}, 내 커서 찾기, 입력 정보(inputlog용)
+    socket.on('calib', (msg) => clientId && gallery.setCalib(clientId, msg?.step ?? null));
+    socket.on('pulse', () => clientId && gallery.pulse(clientId));
+    socket.on('inputinfo', (msg) => clientId && gallery.setInputInfo(clientId, msg));
 
     socket.on('disconnect', () => {
       if (!clientId) return;
@@ -208,6 +238,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       snapshotMs: cfg.snapshotMs,
       latencyReportMs: cfg.latency.reportMs,
       latencyMaxMs: cfg.latency.maxMs,
+      latencyWindowMs: cfg.latency.displayWindowMs, // 최근 이 시간 안에 그린 값만 보고 (P1)
+      cursorInterp: cfg.cursorInterp, // 커서 보간 (P1)
+      pulseMs: cfg.pulse?.durationMs, // 내 커서 찾기 확산 링 시간
       ...layoutConfig(),
     });
     socket.emit('canvas:full', gallery.canvasState());
@@ -216,6 +249,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     socket.emit('cursors', gallery.cursors());
     lastCursorJson = '';
     socket.emit('target', gallery.targetState());
+    for (const c of gallery.calibState()) socket.emit('calib', c); // 지금 보정 중인 사람의 링
     answerClock(socket);
     socket.on('brightness', (msg) => gallery.setBrightness(msg));
     socket.on('latency', (msg) => gallery.setDisplayLatency(socket.id, msg || {}));
@@ -257,6 +291,17 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       ack?.({ ok: true });
     });
     socket.on('targetResults', (_, ack) => ack?.(gallery.targetResults));
+    // P1: 측정 거리(m), 기본 입력 엔진 (새로 시작하는 참여부터)
+    socket.on('targetDistance', (msg, ack) => {
+      const ok = gallery.setTargetDistance(msg?.m);
+      if (ok) log(`과녁 측정 거리 ${gallery.targetDistanceM}m`);
+      ack?.({ ok, distanceM: gallery.targetDistanceM });
+    });
+    socket.on('setEngine', (msg, ack) => {
+      const ok = gallery.setAimEngine(msg?.engine);
+      if (ok) log(`기본 입력 엔진 ${gallery.aimEngine}`);
+      ack?.({ ok, engine: gallery.aimEngine });
+    });
   });
 
   // ─── HTTP ───
@@ -288,6 +333,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       sessionMs: cfg.sessionMs,
       maxActive: cfg.maxActive,
       supabase: cfg.supabaseUrl ? { url: cfg.supabaseUrl, anonKey: cfg.supabaseAnonKey } : null,
+      // 겨누기 입력 (P1): 지금 기본 엔진, 자이로 엔진 수치
+      aimEngine: gallery.aimEngine,
+      gyro: cfg.gyro,
       ...layoutConfig(),
     });
   });

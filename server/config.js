@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const env = process.env;
 const num = (key, fallback) => (env[key] !== undefined && env[key] !== '' ? Number(env[key]) : fallback);
+/** 폰 입력 엔진 이름 (pointer.src와 같은 이름) */
+export const ENGINES = ['aim', 'gyro', 'touch'];
 
 // ── 화면 구조 (P0-3) ──
 // 무대 = 프로젝터에 나가는 전체 화면 (일반적인 1080p 16:9 기준)
@@ -92,11 +94,66 @@ export const config = {
 
   // 지연 측정 (P0-2): 손 → 서버는 참여자별 최근 buffer개, 손 → 화면은 표시 화면이 reportMs마다 보고.
   // maxMs를 넘거나 음수인 값(시계 오차·멈춘 탭)은 버린다. 화면 보고가 staleMs 넘게 없으면 운영자 화면에 '–'.
-  latency: { buffer: 600, maxMs: 5000, reportMs: 5000, staleMs: 15000 },
+  // 표시 화면은 최근 displayWindowMs 안에 그린 값만 모아 보고한다 (없으면 n: 0 → 운영자 화면 '–').
+  latency: { buffer: 600, maxMs: 5000, reportMs: 5000, staleMs: 15000, displayWindowMs: 10000 },
+  // 시계 맞추기 (폰·표시 화면): 접속할 때 rounds번, 페이지가 보이는 동안 resyncMs마다 resyncRounds번 (최단 왕복).
+  // 새 offset이 이전과 jumpLogMs 넘게 다르면 브라우저 콘솔에 한 줄 남긴다.
+  clock: { rounds: 5, resyncMs: 60 * 1000, resyncRounds: 3, jumpLogMs: 100 },
 
   // 과녁 테스트 (운영자 화면에서 켬): 지름 diameterM(m) 원 = diameterM × paint.w / physicalWidthM px.
   // minStrokeMs 이상 누른 획만 시도로 센다. 시험 획은 놓은 뒤 removeAfterMs에 지운다 (고정하지 않음).
-  targetTest: { diameterM: 0.2, minStrokeMs: 300, removeAfterMs: 500, sweepMs: 100, keep: 10000 },
+  // distanceM = 운영자 화면 '측정 거리(m)' 기본값 (시도마다 함께 기록)
+  targetTest: { diameterM: 0.2, minStrokeMs: 300, removeAfterMs: 500, sweepMs: 100, keep: 10000, distanceM: 3 },
+
+  // ── 겨누기 입력 (P1) ──
+  // 입력 엔진: 'aim'(기존 방향 센서) | 'gyro'(자이로 적분) | 'touch'.
+  // 폰 주소 ?engine= → 이 값(AIM_ENGINE, 운영자 토글) 순서로 정한다. 운영자 토글은 새로 시작하는 참여부터 적용.
+  // 개선 전(aim) 과녁 기준 측정이 끝날 때까지 기본은 'aim' (P1 결정 Q0 = 나). 끝나면 AIM_ENGINE=gyro로 바꾼다.
+  aimEngine: ENGINES.includes(env.AIM_ENGINE) ? env.AIM_ENGINE : 'aim',
+  // 자이로 엔진 (public/phone/gyro-core.js). /api/config로 폰에 전달된다. 값의 뜻은 gyro-core.js GYRO_DEFAULTS 참고.
+  gyro: {
+    // 전송: 조준 중(버튼 안 누름)·그리는 중 최대 Hz. 조준 중엔 무대 좌표로 minMovePx 이상 움직였을 때만, 가만히 있으면 heartbeatMs마다 1번.
+    sendHzAim: 30,
+    sendHzDraw: 30,
+    minMovePx: 0.5,
+    heartbeatMs: 500,
+    // 출력 좌표(그림 영역 px)에 거는 One Euro 필터. 폰 주소 ?oe=minCutoff,beta로 덮어쓸 수 있다.
+    oneEuro: { minCutoff: 1.2, beta: 0.03, dCutoff: 1.0 },
+    kp: 1.0, // 중력 보정 이득 (1/s, Mahony식 상보 필터)
+    gravity: 9.81,
+    dynamicTolerance: 1.5, // 가속도 크기가 gravity ± 이 값을 벗어나면 그 샘플은 중력 보정을 하지 않는다 (m/s²)
+    maxDtMs: 100, // 샘플 간격이 이보다 길거나 0 이하면 적분하지 않는다 (끊김)
+    gapRecalibMs: 1000, // 보정 뒤 이보다 긴 끊김(화면 꺼짐 등)이 있으면 '다시 맞추기'를 띄운다
+    // 바이어스 추정: windowMs 동안 ω가 평균에서 maxDevDegS 넘게 벗어나지 않고, 평균이 maxBiasDegS 이하이며,
+    // 가속도 크기의 표준편차가 maxAccStd 이하이면 정지로 보고 그 평균을 바이어스로 (tauMs로 천천히) 갱신한다. 그리는 중엔 갱신하지 않음.
+    still: { windowMs: 700, maxDevDegS: 0.6, maxBiasDegS: 3, maxAccStd: 0.15, tauMs: 500 },
+    // 센서 점검 (참여 직후, 화면엔 '준비 중…'). noise는 durationMs 안에서 가장 조용한 noiseWindowMs 구간의 ω 표준편차
+    check: { durationMs: 1500, minHz: 30, gravityMin: 8.5, gravityMax: 11, maxNoiseDegS: 3, noiseWindowMs: 300 },
+    // 보정: 빨리 시작(중앙 1점)은 가로 시야각 defaultFovXDeg로 감도를 정한다. 2점 보정 감도가 기본값의 kRange 배를 벗어나거나
+    // 두 점 사이 각도가 minAngleDeg 미만이면 다시 받는다. tapAvgMs = 탭 순간 조준 방향을 평균 내는 시간
+    calib: { defaultFovXDeg: 40, kRange: [0.3, 3], minAngleDeg: 5, tapAvgMs: 100 },
+    behindDot: 0.05, // 조준 방향과 기준 방향의 내적이 이 값 이하면(뒤쪽) 위치를 갱신하지 않고 outside
+    // 어긋남 감지: 버튼을 안 누른 채 커서가 range 밖에 holdMs 이상 머물면 알림 칩. 마지막 보정 후 quietAfterMs가 지나면 칩을 띄우지 않는다.
+    lost: { range: [-0.25, 1.25], holdMs: 1500, quietAfterMs: 5 * 60 * 1000 },
+    // pointer.q: 2점 보정 + 센서 점검 통과 / 빨리 시작 보정 / 어긋남(커서가 lost.range 밖)
+    quality: { full: 1.0, quick: 0.5, lost: 0.3 },
+    // 자동 판별 (gyro-core.js 참고)
+    //  중력 부호: signWindowMs 동안 가만히 있을 때(원시 |ω| < signMaxRawOmega) 가속도와 deviceorientation beta·gamma의 '위'를 비교.
+    //    signMinVotes개를 못 모으면 signMaxWaitMs에 있는 값으로(없으면 쥐는 자세로) 정한다.
+    //  rotationRate 단위: 중력 방향이 unitMinAngleDeg 이상 바뀐 구간(보정 두 탭 사이는 unitTapMinAngleDeg)에서
+    //    적분 각도 ÷ 중력 방향 변화 ≈ 1이면 deg/s, ≈ 0.0175면 rad/s. 움직임 구간은 unitVotes번 같은 결과가 나와야 정한다.
+    detect: { signWindowMs: 1000, signMinVotes: 10, signMaxWaitMs: 3000, signMaxRawOmega: 30, unitMinAngleDeg: 12, unitTapMinAngleDeg: 5, unitVotes: 3 },
+  },
+  // 폰 한 대(소켓)당 pointer 상한 (토큰 버킷, 초당 perSec개). 넘치는 것(플러딩)은 버린다.
+  pointerLimit: { perSec: 45 },
+  // 서버 → 표시 화면 커서 묶음 전송 주기 (ms). 33ms = 30fps
+  cursorMs: 33,
+  // '내 커서 찾기' 확산 링: 사람당 minIntervalMs에 1번, 표시 화면에서 durationMs 동안
+  pulse: { minIntervalMs: 2000, durationMs: 1200 },
+  // 표시 화면 커서 보간 (public/shared/interp.js): serverNow() − delay 시각의 위치를 그린다.
+  // delay = 기본 delayMs, 평균 도착 간격 × gapFactor가 더 크면 그만큼 (minDelayMs~maxDelayMs).
+  // 최신 샘플 뒤로는 maxExtrapMs까지만 외삽, 샘플 간격이 jumpGapMs를 넘으면 보간 없이 바로 이동.
+  cursorInterp: { keep: 4, delayMs: 70, minDelayMs: 40, maxDelayMs: 120, gapFactor: 1.5, maxExtrapMs: 50, jumpGapMs: 300 },
 
   // 저장
   autosaveMs: num('AUTOSAVE_MS', 60 * 1000),

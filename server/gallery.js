@@ -5,6 +5,7 @@
 //  - 밝기 모드 판단 (회복/기본, 히스테리시스)
 //  - 한 사람에게 한 색: clientId별로 처음 정해진 색상(hue)을 끝까지 쓴다
 //  - 측정 (P0-2): 손 → 서버 지연, 참여 1회 입력 기록(inputlog), 과녁 테스트
+//  - 겨누기 입력 (P1): 입력 엔진(aim·gyro·touch) 선택, 보정 중 표시(calib), 내 커서 찾기(pulse), 입력 정보(inputinfo)
 //
 // 바깥으로 나가는 알림은 모두 emit(type, payload, clientId?) 하나로 보낸다.
 import { lchToHex } from '../public/shared/color.js';
@@ -15,12 +16,20 @@ const round4 = (v) => Math.round(v * 10000) / 10000;
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
 const normHue = (h) => ((Number(h) % 360) + 360) % 360;
 const round1 = (v) => Math.round(v * 10) / 10;
+const round2 = (v) => Math.round(v * 100) / 100;
 const median = (arr) => {
   const s = [...arr].sort((a, b) => a - b);
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
-const SRC = new Set(['aim', 'touch']);
+/** 입력 방식 이름 = pointer.src = 엔진 이름 */
+const SRC_LIST = ['aim', 'gyro', 'touch'];
+const SRC = new Set(SRC_LIST);
+const srcCounts = () => ({ aim: 0, touch: 0, gyro: 0 });
+/** 범위 안의 유한한 수면 그 값, 아니면 null */
+const numIn = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : null);
+const intIn = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
+const strMax = (v, n) => (typeof v === 'string' ? v.slice(0, n) : null);
 
 export class Gallery {
   constructor(cfg, { now = Date.now, emit = () => {}, random = Math.random } = {}) {
@@ -49,6 +58,10 @@ export class Gallery {
     this.target = null; // { id, x, y, d } 그림 영역 px. null = 꺼짐
     this.targetSeq = 0;
     this.targetResults = []; // 운영자가 '결과 초기화'하기 전까지의 시도 (파일에는 모두 남음)
+    this.targetDistanceM = numIn(this.tt.distanceM, 0.1, 100) ?? 3; // 운영자 화면 '측정 거리(m)'. 시도마다 기록
+    // 입력 엔진 (P1): 폰이 새로 참여할 때 쓰는 기본 엔진. 운영자 토글로 바뀐다 (그리는 중인 사람에겐 적용하지 않음).
+    this.aimEngine = SRC.has(cfg.aimEngine) ? cfg.aimEngine : 'aim';
+    this.pulseCfg = { minIntervalMs: 2000, ...cfg.pulse };
     this.clearCanvas(false);
   }
 
@@ -186,7 +199,13 @@ export class Gallery {
       // 측정용 (P0-2): 손 → 서버 지연(ms) 최근 값, 받은 좌표 수, 입력 방식별 좌표 수
       latency: createRing(this.lat.buffer),
       pointers: 0,
-      src: { aim: 0, touch: 0 },
+      src: srcCounts(),
+      qSum: 0, // pointer.q 합과 개수 (inputlog qMean)
+      qN: 0,
+      // P1: 보정 단계(0 왼쪽 위, 1 오른쪽 아래, 2 가운데, null = 보정 중 아님), 마지막 pulse 시각, 폰이 알려 준 입력 정보
+      calibStep: null,
+      lastPulseAt: -Infinity,
+      input: null,
     };
     this.participants.set(p.clientId, p);
     this.touchRecent(p.clientId, p.color, 0);
@@ -209,6 +228,7 @@ export class Gallery {
     const p = this.participants.get(clientId);
     if (!p) return [];
     this.endStroke(p); // 누르고 있던 시험 획도 놓은 것으로 판정
+    if (p.calibStep != null) this.setCalib(clientId, null); // 표시 화면의 보정 링을 지운다
     const mine = this.wetOrder.filter((id) => this.strokes.get(id)?.clientId === clientId);
     // 과녁 테스트 시험 획은 고정하지 않고 바로 지운다
     const ids = mine.filter((id) => !this.strokes.get(id).test);
@@ -248,6 +268,7 @@ export class Gallery {
     if (p && !connected) {
       this.endStroke(p);
       p.current = null;
+      if (p.calibStep != null) this.setCalib(clientId, null); // 다시 붙으면 폰이 보정 단계를 다시 알린다
     }
     const q = this.queue.find((e) => e.clientId === clientId);
     if (q) Object.assign(q, { connected, disconnectedAt: t });
@@ -283,7 +304,9 @@ export class Gallery {
     const p = this.participants.get(clientId);
     if (!p) return;
     p.pointers++;
-    if (msg.src === 'aim' || msg.src === 'touch') p.src[msg.src]++;
+    if (SRC.has(msg.src)) p.src[msg.src]++;
+    const q = numIn(msg.q, 0, 1);
+    if (q != null) { p.qSum += q; p.qN++; }
     const t = this.recordLatency(p, msg.t);
     const tag = t == null ? {} : { t }; // 표시 화면이 손 → 화면 지연을 잴 수 있게 그대로 넘긴다
     const x = clamp01(msg.x), y = clamp01(msg.y);
@@ -291,7 +314,8 @@ export class Gallery {
     const tool = msg.tool === 'eraser' ? 'eraser' : 'pen';
     const style = this.cfg.styles.includes(msg.style) ? msg.style : this.cfg.styles[0];
     const width = this.cfg.widths[msg.width] || this.cfg.widths.m;
-    p.cursor = { x: round4(x), y: round4(y), down, tool, width };
+    // t = 보낸 쪽 시각 (P1): 표시 화면이 커서를 이 시각 기준으로 보간한다. 받아들인 t만 싣는다.
+    p.cursor = { x: round4(x), y: round4(y), down, tool, width, ...tag };
 
     if (tool === 'eraser' || !down) {
       this.endStroke(p);
@@ -307,8 +331,17 @@ export class Gallery {
       const stroke = { id, clientId, color: p.color, style, width, points: [pt], dry: false };
       if (this.target) {
         // 과녁 테스트 중: 시험 획. 판정은 시작할 때의 과녁 기준 (그 사이 다른 사람 시도로 과녁이 옮겨 가도)
+        // 측정 거리·엔진도 시작할 때 값으로 기록한다.
         stroke.test = true;
-        this.testStrokes.set(id, { clientId, src: SRC.has(msg.src) ? msg.src : null, startedAt: this.now(), endedAt: null, target: { ...this.target } });
+        this.testStrokes.set(id, {
+          clientId,
+          src: SRC.has(msg.src) ? msg.src : null,
+          engine: p.input?.engine ?? null,
+          distanceM: this.targetDistanceM,
+          startedAt: this.now(),
+          endedAt: null,
+          target: { ...this.target },
+        });
       }
       this.strokes.set(id, stroke);
       this.wetOrder.push(id);
@@ -337,13 +370,17 @@ export class Gallery {
     return t;
   }
 
-  /** 표시 화면이 보낸 손 → 화면 지연 요약 { p50, p95, n } */
+  /**
+   * 표시 화면이 보낸 손 → 화면 지연 요약 { p50, p95, n }.
+   * 화면은 최근 10초 안에 그린 값만 보고하므로, 그 안에 값이 없으면 { n: 0 }이 온다 → 이전 값을 지우고 '없음'으로 둔다.
+   */
   setDisplayLatency(displayId, { p50, p95, n } = {}) {
     const ok = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= this.lat.maxMs;
-    if (!ok(p50) || !ok(p95) || !Number.isInteger(n) || n < 0) return false;
+    const empty = n === 0;
+    if (!empty && (!ok(p50) || !ok(p95) || !Number.isInteger(n) || n < 0)) return false;
     const id = String(displayId);
     this.displayLatency.delete(id);
-    this.displayLatency.set(id, { p50: Math.round(p50), p95: Math.round(p95), n, at: this.now() });
+    this.displayLatency.set(id, empty ? { p50: null, p95: null, n: 0, at: this.now() } : { p50: Math.round(p50), p95: Math.round(p95), n, at: this.now() });
     if (this.displayLatency.size > 20) this.displayLatency.delete(this.displayLatency.keys().next().value);
     this.emitState();
     return true;
@@ -362,7 +399,8 @@ export class Gallery {
     const now = this.now();
     const server = summarize([...this.participants.values()].flatMap((p) => p.latency.values()));
     const fresh = [...this.displayLatency.values()].filter((d) => now - d.at <= this.lat.staleMs);
-    const worst = fresh.reduce((a, b) => (!a || b.p95 > a.p95 ? b : a), null);
+    // 최근 10초 안에 그린 값이 없는 화면(n: 0)은 빼고 고른다. 모두 없으면 null → 운영자 화면 '–'
+    const worst = fresh.filter((d) => d.n > 0).reduce((a, b) => (!a || b.p95 > a.p95 ? b : a), null);
     return { server, display: worst && { p50: worst.p50, p95: worst.p95, n: worst.n }, displays: fresh.length };
   }
 
@@ -429,6 +467,8 @@ export class Gallery {
       points: s.points.length,
       durationMs,
       target: { x: T.x, y: T.y, d: T.d },
+      distanceM: info.distanceM ?? null, // 시험자가 선 거리 (운영자 화면 입력, P1)
+      engine: info.engine ?? null, // 그 사람의 입력 엔진 (폰이 알려 준 값). src는 그 획의 실제 입력 방식
     };
     this.targetResults.push(rec);
     if (this.targetResults.length > this.tt.keep) this.targetResults.shift();
@@ -443,7 +483,10 @@ export class Gallery {
     this.emitState();
   }
 
-  /** 입력 방식별 요약: 시도 수, 성공 수, 성공률(0~1), 평균 거리(cm) */
+  /**
+   * 입력 방식별 요약: 시도 수, 성공 수, 성공률(0~1), 평균 거리(cm).
+   * byMethodDistance: 입력 방식(aim·gyro·touch) × 측정 거리(m)별 같은 요약 (개선 전후 비교표, P1)
+   */
   targetSummary() {
     const group = (list) => {
       const ok = list.filter((r) => r.success).length;
@@ -451,7 +494,112 @@ export class Gallery {
       return { attempts: list.length, successes: ok, rate: list.length ? ok / list.length : null, avgCm: avg == null ? null : round1(avg) };
     };
     const all = this.targetResults;
-    return { aim: group(all.filter((r) => r.src === 'aim')), touch: group(all.filter((r) => r.src === 'touch')), all: group(all) };
+    const cells = new Map(); // 'src|거리' → 시도 목록
+    for (const r of all) {
+      if (!SRC.has(r.src)) continue;
+      const key = `${r.src}|${r.distanceM ?? ''}`;
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(r);
+    }
+    const byMethodDistance = [...cells.values()]
+      .map((list) => ({ src: list[0].src, distanceM: list[0].distanceM ?? null, ...group(list) }))
+      .sort((a, b) => SRC_LIST.indexOf(a.src) - SRC_LIST.indexOf(b.src) || (a.distanceM ?? Infinity) - (b.distanceM ?? Infinity));
+    return {
+      aim: group(all.filter((r) => r.src === 'aim')),
+      gyro: group(all.filter((r) => r.src === 'gyro')),
+      touch: group(all.filter((r) => r.src === 'touch')),
+      all: group(all),
+      byMethodDistance,
+    };
+  }
+
+  /** 운영자 화면 '측정 거리(m)': 이후 시작하는 시험 획에 기록된다 */
+  setTargetDistance(m) {
+    const v = numIn(Number(m), 0.1, 100);
+    if (v == null) return false;
+    this.targetDistanceM = round2(v);
+    this.emitState();
+    return true;
+  }
+
+  // ───────────────────────── 겨누기 입력 (P1) ─────────────────────────
+
+  /** 운영자 토글: 새로 시작하는 참여부터 이 엔진을 쓴다. 폰에는 'engine' 알림으로 알린다. */
+  setAimEngine(engine) {
+    if (!SRC.has(engine)) return false;
+    if (engine !== this.aimEngine) {
+      this.aimEngine = engine;
+      this.emit('engine', { engine });
+      this.emitState();
+    }
+    return true;
+  }
+
+  /**
+   * 폰의 보정 단계: 0 = 왼쪽 위, 1 = 오른쪽 아래, 2 = 가운데(빨리 시작), null = 끝.
+   * 표시 화면은 그림 영역의 해당 자리에 그 사람 색의 링을 띄운다. 보정 중에는 커서를 숨긴다.
+   */
+  setCalib(clientId, step) {
+    const p = this.participants.get(clientId);
+    if (!p) return false;
+    const s = step === 0 || step === 1 || step === 2 ? step : null;
+    if (s === p.calibStep) return true;
+    p.calibStep = s;
+    this.emit('calib', { id: p.clientId.slice(0, 8), color: p.color, step: s });
+    return true;
+  }
+
+  /** 표시 화면이 새로 붙었을 때 보여 줄 보정 링 목록 */
+  calibState() {
+    return [...this.participants.values()]
+      .filter((p) => p.calibStep != null)
+      .map((p) => ({ id: p.clientId.slice(0, 8), color: p.color, step: p.calibStep }));
+  }
+
+  /** 내 커서 찾기: 표시 화면에 그 사람 색의 확산 링. 사람당 minIntervalMs에 1번 */
+  pulse(clientId) {
+    const p = this.participants.get(clientId);
+    if (!p) return false;
+    const now = this.now();
+    if (now - p.lastPulseAt < this.pulseCfg.minIntervalMs) return false;
+    p.lastPulseAt = now;
+    this.emit('pulse', { id: p.clientId.slice(0, 8), color: p.color, ...(p.cursor && { x: p.cursor.x, y: p.cursor.y }) });
+    return true;
+  }
+
+  /**
+   * 폰이 알려 주는 입력 정보 (inputlog용, 사진·영상·얼굴 정보 없음). 참여 중일 때만 받는다. 받을 때마다 통째로 바꾼다.
+   * { engine, fallbackFrom, sensorQ: {hz, noiseDegS, gravity, unit, ok, failReason}, calib: {kx, ky, count, mode, at}, recenter, lost }
+   */
+  setInputInfo(clientId, info = {}) {
+    const p = this.participants.get(clientId);
+    if (!p || !info || typeof info !== 'object') return false;
+    const eng = (v) => (SRC.has(v) ? v : null);
+    const sq = info.sensorQ && typeof info.sensorQ === 'object' ? info.sensorQ : null;
+    const cal = info.calib && typeof info.calib === 'object' ? info.calib : null;
+    p.input = {
+      engine: eng(info.engine),
+      fallbackFrom: eng(info.fallbackFrom),
+      sensorQ: sq && {
+        hz: numIn(sq.hz, 0, 10000),
+        noiseDegS: numIn(sq.noiseDegS, 0, 1e6),
+        gravity: numIn(sq.gravity, 0, 1000),
+        unit: ['deg', 'rad', 'unknown'].includes(sq.unit) ? sq.unit : null,
+        ok: !!sq.ok,
+        failReason: strMax(sq.failReason, 32),
+      },
+      calib: cal && {
+        kx: numIn(cal.kx, 0, 1e7) == null ? null : round1(cal.kx),
+        ky: numIn(cal.ky, 0, 1e7) == null ? null : round1(cal.ky),
+        count: intIn(cal.count, 0, 1e6) ?? 0,
+        mode: cal.mode === '2pt' || cal.mode === 'quick' ? cal.mode : null,
+        at: numIn(cal.at, 0, 1e15), // 마지막 보정 시각 (서버 시계 ms)
+      },
+      recenter: intIn(info.recenter, 0, 1e6) ?? 0,
+      lost: intIn(info.lost, 0, 1e6) ?? 0,
+    };
+    this.emitState();
+    return true;
   }
 
   /** 놓은 지 removeAfterMs가 지난 시험 획을 지운다. app.js가 짧은 주기로 부른다. */
@@ -490,11 +638,17 @@ export class Gallery {
     if (this.clients.size > 500) this.clients.delete(this.clients.keys().next().value);
   }
 
-  /** 참여 1회 요약 (data/inputlog/YYYY-MM-DD.jsonl 한 줄). 사진·영상·얼굴 정보는 넣지 않는다. */
+  /**
+   * 참여 1회 요약 (data/inputlog/YYYY-MM-DD.jsonl 한 줄). 사진·영상·얼굴 정보는 넣지 않는다.
+   * P1 추가: engine, sensorQ, calib {kx, ky, count, lastAgeS, mode}, recenter, lost, fallbackFrom, qMean
+   */
   inputLogRecord(p, reason, strokes) {
     const now = this.now();
     const info = this.clients.get(p.clientId) || {};
     const lat = summarize(p.latency.values());
+    const input = p.input || {};
+    const cal = input.calib;
+    const age = cal?.at != null ? (now - cal.at) / 1000 : null;
     return {
       t: new Date(now).toISOString(),
       id: p.clientId.slice(0, 8),
@@ -506,6 +660,13 @@ export class Gallery {
       latency: { p50: lat?.p50 ?? null, p95: lat?.p95 ?? null },
       ua: info.ua ?? null,
       lang: info.lang ?? null,
+      engine: input.engine ?? null,
+      sensorQ: input.sensorQ ?? null,
+      calib: cal ? { kx: cal.kx, ky: cal.ky, count: cal.count, lastAgeS: age != null && age >= 0 && age < 86400 ? Math.round(age) : null, mode: cal.mode } : null,
+      recenter: input.recenter ?? 0,
+      lost: input.lost ?? 0,
+      fallbackFrom: input.fallbackFrom ?? null,
+      qMean: p.qN ? round2(p.qSum / p.qN) : null,
     };
   }
 
@@ -546,9 +707,10 @@ export class Gallery {
     return ids.length;
   }
 
+  /** 표시 화면 커서 목록. 보정 중인 사람은 커서 대신 보정 링을 보이므로 뺀다. t = 보낸 쪽 시각 (있을 때만) */
   cursors() {
     return [...this.participants.values()]
-      .filter((p) => p.cursor && p.connected)
+      .filter((p) => p.cursor && p.connected && p.calibStep == null)
       .map((p) => ({ id: p.clientId.slice(0, 8), color: p.color, ...p.cursor }));
   }
 
@@ -607,9 +769,19 @@ export class Gallery {
     const pub = this.publicState();
     return {
       ...pub,
-      participants: pub.participants.map((x) => ({ ...x, latency: summarize(this.participants.get(x.clientId)?.latency.values() || []) })),
+      participants: pub.participants.map((x) => {
+        const p = this.participants.get(x.clientId);
+        return { ...x, latency: summarize(p?.latency.values() || []), engine: p?.input?.engine ?? null, qMean: p?.qN ? round2(p.qSum / p.qN) : null };
+      }),
       latency: this.latencySummary(),
-      target: { ...this.targetState(), summary: this.targetSummary(), physicalWidthM: this.cfg.physicalWidthM, diameterM: this.tt.diameterM },
+      aimEngine: this.aimEngine,
+      target: {
+        ...this.targetState(),
+        summary: this.targetSummary(),
+        physicalWidthM: this.cfg.physicalWidthM,
+        diameterM: this.tt.diameterM,
+        distanceM: this.targetDistanceM,
+      },
       brightnessLog: this.brightnessLog.slice(-120),
       recent: [...this.recent.values()].reverse().slice(0, 50),
     };
