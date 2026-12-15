@@ -322,8 +322,27 @@ export const config = {
     aimstateMs: 1000, // 폰 → 서버 조준 상태 요약 간격 (aimstate)
   },
 
+  // 전시 규모 가정 (P5 AU-1): 하루 참여 인원 × 1인 평균 획 × 획당 평균 점 × 날 수
+  //   기본 300 × 40 × 150 × 5 = 60,000획 · 9,000,000점. scripts/scale-test.mjs의 합성 규모, 현장 점검의 '5일 예상 디스크 사용량'에 쓴다.
+  //   운영자 '고급 설정'(scale.*)이나 환경변수(SCALE_PEOPLE_PER_DAY 등)로 바꾼다
+  scale: {
+    peoplePerDay: num('SCALE_PEOPLE_PER_DAY', 300),
+    strokesPerPerson: num('SCALE_STROKES_PER_PERSON', 40),
+    pointsPerStroke: num('SCALE_POINTS_PER_STROKE', 150),
+    days: num('SCALE_DAYS', 5),
+  },
+
   // 저장
+  //  autosaveMs: 상태(current.json: 번호·구운 층·색) 저장 간격. 마른 획은 마르는 순간 기록 파일에 덧붙인다 (P5 AU-3, Q3 가)
   autosaveMs: num('AUTOSAVE_MS', 60 * 1000),
+  // 구운 층 (P5 AU-3, Q2 가)
+  //  every: 마지막 구운 층 뒤로 이만큼 마른 획이 쌓이면 표시 화면에 지금 그림을 올려 달라고 한다 (새로고침 = 구운 층 + 이만큼 이하)
+  //  retryMs: 요청에 답이 없으면 다시 묻는 간격 · fullMaxDry: canvas:full에 획을 직접 싣는 최대 수 (나머지는 기록 범위 주소)
+  //  memMax: 서버 메모리에 두는 마른 획 최대 수. 넘으면 (이미 기록 파일에 쓴 것만) fullMaxDry개만 남기고 뺀다.
+  //          표시 화면이 오래 굽지 못해도(꺼짐 등) 서버 메모리가 늘지 않게. 시작할 때도 fullMaxDry개만 올린다
+  //  wetSaveMs: 그리는 중인 획 저장 간격 (강제 종료 때 이만큼만 잃음) · maxBytes: 구운 층 PNG 최대 크기
+  //  loadBudgetMs·repairBudgetMs: 표시 화면이 한 프레임에 다시 그리는 데 쓰는 최대 시간 (처음 열기 / 삭제 뒤 고치기: 화면이 보이는 동안이라 짧게)
+  bake: { every: 2000, retryMs: 30 * 1000, fullMaxDry: 2000, memMax: 6000, wetSaveMs: 10 * 1000, maxBytes: 40e6, loadBudgetMs: 40, repairBudgetMs: 10 },
   snapshotMs: num('SNAPSHOT_MS', 10 * 1000),
   // URL.pathname은 Windows에서 '/C:/...'가 되고 공백·한글이 %인코딩되므로 fileURLToPath로 바꾼다.
   dataDir: path.resolve(env.DATA_DIR || fileURLToPath(new URL('../data/', import.meta.url))),

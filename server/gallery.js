@@ -136,6 +136,10 @@ export class Gallery {
     this.pulseCfg = { minIntervalMs: 2000, ...cfg.pulse };
     // 조준 상태 요약 (P3 AI-2): 폰 한 대당 aimstateMs(1초)에 1번만 받는다
     this.aimStateMinMs = cfg.fusion?.aimstateMs ?? 1000;
+    // P5 AU-3: 마른 획 번호 n (마른 순서, 1부터, 줄지 않음). 메모리에는 마지막 구운 층 뒤의 마른 획만 둔다 (server/canvas.js)
+    this.head = 0; // 마지막으로 매긴 번호
+    this.dryTotal = 0; // 지금 캔버스의 마른 획 수 (메모리 밖·지운 것 포함 계산은 canvas.js가 알려 줌)
+    this.wetVersion = 0; // 젖은 획이 바뀔 때마다 +1 (wet.json을 바뀌었을 때만 쓰려고)
     this.clearCanvas(false);
   }
 
@@ -148,7 +152,54 @@ export class Gallery {
     this.testStrokes = new Map(); // 선 id → { clientId, src, startedAt, endedAt, target } (과녁 테스트 시험 획)
     this.pendingRemove = []; // [{ id, at }] 놓은 뒤 지울 시험 획
     for (const p of this.participants.values()) p.current = null;
+    this.dryTotal = 0;
+    this.wetVersion++;
     if (notify) this.emit('canvas:full', this.canvasState());
+  }
+
+  /**
+   * P5 AU-3: 서버를 켤 때 canvas.js가 읽은 것 (마지막 구운 층 뒤 마른 획만). 마른 획 수·마지막 번호는 기록 전체 기준.
+   * @param {{ tail: object[], colors?: any[], mode?: string, head: number, dryTotal: number }} d
+   */
+  loadTail({ tail = [], colors = [], mode, head = 0, dryTotal = null } = {}) {
+    this.clearCanvas(false);
+    for (const s of tail) {
+      this.strokes.set(s.id, { ...s, dry: true });
+      this.dryOrder.push(s.id);
+      this.touchRecent(s.clientId, s.color, 1);
+    }
+    this.head = Math.max(head, tail.at(-1)?.n ?? 0);
+    this.dryTotal = dryTotal ?? tail.length;
+    if (mode === 'recovery' || mode === 'basic') this.mode = mode;
+    for (const entry of colors) {
+      const [clientId, c] = Array.isArray(entry) ? entry : [];
+      if (typeof clientId === 'string' && c && Number.isFinite(c.hue)) this.colors.set(clientId, c);
+    }
+  }
+
+  /** 메모리의 마른 획 중 번호 from..to (번호 순) */
+  dryRange(from, to) {
+    const out = [];
+    for (const id of this.dryOrder) {
+      const s = this.strokes.get(id);
+      if (!s || s.n == null) continue;
+      if (s.n > to) break;
+      if (s.n >= from) out.push(s);
+    }
+    return out;
+  }
+
+  /** 구운 층이 생겼다: 번호 n까지의 마른 획은 메모리에서 뺀다 (기록 파일·구운 층에 있음) */
+  dropDryUpTo(n) {
+    let k = 0;
+    while (k < this.dryOrder.length && (this.strokes.get(this.dryOrder[k])?.n ?? Infinity) <= n) this.strokes.delete(this.dryOrder[k++]);
+    if (k) this.dryOrder = this.dryOrder.slice(k);
+    return k;
+  }
+
+  /** 그리는 중인(젖은) 획, 시험 획 뺌 (wet.json) */
+  wetStrokes() {
+    return this.wetOrder.map((id) => this.strokes.get(id)).filter((s) => s && !s.test);
   }
 
   canvasState() {
@@ -172,10 +223,11 @@ export class Gallery {
   load(data) {
     this.clearCanvas(false);
     for (const s of data?.strokes || []) {
-      this.strokes.set(s.id, { ...s, dry: true });
+      this.strokes.set(s.id, { ...s, dry: true, n: ++this.head });
       this.dryOrder.push(s.id);
       this.touchRecent(s.clientId, s.color, 1);
     }
+    this.dryTotal = this.dryOrder.length;
     if (data?.mode === 'recovery' || data?.mode === 'basic') this.mode = data.mode;
     // version 1 파일에는 colors가 없다 → 지금 목록을 그대로 둔다.
     if (Array.isArray(data?.colors)) {
@@ -311,11 +363,20 @@ export class Gallery {
     this.removeStrokes(mine.filter((id) => this.strokes.get(id).test));
     if (ids.length) {
       this.wetOrder = this.wetOrder.filter((id) => !ids.includes(id));
+      const t = this.now();
+      const ns = [];
       for (const id of ids) {
-        this.strokes.get(id).dry = true;
+        const st = this.strokes.get(id);
+        st.dry = true;
+        st.n = ++this.head; // P5 AU-3: 마른 순서 번호 → 기록 파일 한 줄 (server/canvas.js)
+        st.t = t;
+        ns.push(st.n);
         this.dryOrder.push(id);
       }
-      this.emit('strokes:commit', { ids });
+      this.dryTotal += ids.length;
+      this.wetVersion++;
+      // ns·strokes는 P5 추가 (표시 화면은 ids·ns만 받는다. strokes는 서버가 기록 파일에 덧붙일 때 씀)
+      this.emit('strokes:commit', { ids, ns, strokes: ids.map((id) => this.strokes.get(id)) });
     }
     this.emit('inputlog', this.inputLogRecord(p, reason, ids.length), clientId);
     this.participants.delete(clientId);
@@ -426,6 +487,7 @@ export class Gallery {
       }
       this.strokes.set(id, stroke);
       this.wetOrder.push(id);
+      this.wetVersion++;
       p.current = id;
       this.touchRecent(clientId, p.color, stroke.test ? 0 : 1); // 시험 획은 곧 지워지므로 선 수에 넣지 않는다
       this.emit('stroke:start', { ...stroke, ...tag });
@@ -435,6 +497,7 @@ export class Gallery {
     const dx = (pt[0] - last[0]) * this.cfg.canvasW, dy = (pt[1] - last[1]) * this.cfg.canvasH;
     if (dx * dx + dy * dy < this.cfg.minPointDistPx ** 2) return;
     cur.points.push(pt);
+    this.wetVersion++;
     this.emit('stroke:point', { id: cur.id, p: pt, ...tag });
   }
 
@@ -805,6 +868,7 @@ export class Gallery {
     if (!set.size) return [];
     this.wetOrder = this.wetOrder.filter((id) => !set.has(id));
     for (const id of set) this.strokes.delete(id);
+    this.wetVersion++;
     for (const p of this.participants.values()) if (set.has(p.current)) p.current = null;
     this.emit('strokes:remove', { ids: [...set] });
     this.emitState();
@@ -892,6 +956,7 @@ export class Gallery {
       if (distToPolyline(px, py, s.points, W, H) <= r) removed.push(id);
     }
     if (!removed.length) return [];
+    this.wetVersion++;
     this.wetOrder = this.wetOrder.filter((id) => !removed.includes(id));
     removed.forEach((id) => {
       this.strokes.delete(id);
@@ -901,20 +966,30 @@ export class Gallery {
     return removed;
   }
 
-  /** 운영자: 특정 사용자의 선을 고정 여부와 상관없이 모두 지운다. */
+  /**
+   * 운영자: 특정 사용자의 선을 고정 여부와 상관없이 모두 지운다 (메모리에 있는 것).
+   * P5 AU-3: 젖은 획은 strokes:remove로 바로 지우고, 마른 획은 'user:deleted'로 서버(app.js)에 넘긴다 →
+   * canvas.js가 메모리 밖(기록 파일·구운 층) 획까지 지우고 표시 화면에 그 자리만 다시 그리게 한다 (canvas:repair).
+   * @returns 메모리에서 지운 수 (메모리 밖은 서버가 더함)
+   */
   deleteUser(clientId) {
-    const ids = [...this.strokes.values()].filter((s) => s.clientId === clientId).map((s) => s.id);
-    if (!ids.length) return 0;
-    ids.forEach((id) => this.strokes.delete(id));
+    const mine = [...this.strokes.values()].filter((s) => s.clientId === clientId);
+    const wetIds = mine.filter((s) => !s.dry).map((s) => s.id);
+    const memDry = mine.filter((s) => s.dry);
+    const testIds = new Set(wetIds.filter((id) => this.strokes.get(id)?.test));
+    mine.forEach((s) => { this.strokes.delete(s.id); this.testStrokes.delete(s.id); });
     this.dryOrder = this.dryOrder.filter((id) => this.strokes.has(id));
     this.wetOrder = this.wetOrder.filter((id) => this.strokes.has(id));
+    this.dryTotal = Math.max(0, this.dryTotal - memDry.length);
+    this.wetVersion++;
     const p = this.participants.get(clientId);
     if (p) p.current = null;
     const r = this.recent.get(clientId);
     if (r) r.strokeCount = 0;
-    this.emit('canvas:full', this.canvasState());
+    if (wetIds.length) this.emit('strokes:remove', { ids: wetIds });
+    this.emit('user:deleted', { clientId, memDry, wetIds: wetIds.filter((id) => !testIds.has(id)) });
     this.emitState();
-    return ids.length;
+    return mine.length;
   }
 
   /** 표시 화면 커서 목록. 보정 중인 사람은 커서 대신 보정 링을 보이므로 뺀다. t = 보낸 쪽 시각 (있을 때만) */
@@ -971,7 +1046,7 @@ export class Gallery {
         wetStrokes: this.wetOrder.filter((id) => this.strokes.get(id)?.clientId === p.clientId).length,
       })),
       queue: this.queue.map((q) => ({ clientId: q.clientId, connected: q.connected })),
-      strokeCount: { dry: this.dryOrder.length, wet: this.wetOrder.length },
+      strokeCount: { dry: Math.max(this.dryTotal, this.dryOrder.length), wet: this.wetOrder.length }, // dry = 지금 캔버스 전체 (P5: 메모리 밖 포함)
     };
   }
 

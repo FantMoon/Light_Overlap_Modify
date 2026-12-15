@@ -10,6 +10,8 @@ import { createRing, summarize } from '/shared/latency.js';
 import { createTrack } from '/shared/interp.js';
 import { createMarkerBand, createCalibDots } from './markers.js';
 import { qrWarning } from '/shared/publicurl.js';
+import { createCanvasLoader } from './canvasload.js';
+import { encodePng } from './png.js';
 
 const $ = (id) => document.getElementById(id);
 $('logo').innerHTML = logoSvg(34);
@@ -66,6 +68,17 @@ function setupStage(c) {
   }
   snapCanvas.width = W;
   snapCanvas.height = H;
+  loader = createCanvasLoader({
+    renderer,
+    token: () => displayToken,
+    prep: prepStroke,
+    onFinish: onLoaded,
+    onError: (e, kind) => {
+      console.warn(`[canvas] 다시 그리기 실패 (${kind}): ${e.message} → 3초 뒤 처음부터`);
+      setTimeout(() => socket.emit('canvas:sync'), 3000);
+    },
+    onBakePoint: (target, n, ep) => queueBake(renderer.readTarget(target), n, ep),
+  });
   warp = createWarp($('stage'), c.stage.w, c.stage.h); // 투사 보정은 무대 전체(띠 포함)에 건다
   markerBand = createMarkerBand({ markers: c.markers, paint: c.paint, bandTop: $('band-top'), bandBottom: $('band-bottom') });
   calibDots = createCalibDots($('calib-dots'), c.calibDots, c.paint);
@@ -85,13 +98,20 @@ function drawMarkerSlots(markers) {
 }
 
 // ── 선 모델 (서버 상태의 사본) ──
+// P5 AU-3: 메모리에는 젖은 획만 둔다. 마른 획은 base 텍스처에 그린 뒤 버린다 (다시 그릴 때는 서버의 구운 층·기록 범위에서 받음)
 const strokes = new Map();
 const liveStroke = new Map(); // 커서 id(clientId 앞 8자) → 지금 그리는 획 id (stroke:start에서). 누르는 동안 커서 링을 이 획 끝에 붙인다 (V-3)
-let dryOrder = [];
 let wetOrder = [];
 
-let needRebuildBase = false;
 let needRebuildWet = false;
+// P5 AU-3: 마른 획 캔버스(base) 상태
+let loader = null; // canvasload.js (처음 열기·새로고침·삭제 고치기를 나눠 그림)
+let baseN = 0; // base에 그린 마지막 마른 획 번호
+let epoch = 0; // 서버 캔버스 epoch (운영자 삭제·초기화마다 바뀜). 구운 층 올릴 때 같이 보냄
+let serverBakeN = 0; // 서버에 있는 마지막 구운 층 번호
+let bakeWanted = null; // 서버가 구운 층을 달라고 함 { n, epoch }
+let inconsistent = false; // 모르는 획이 마름 (있으면 안 됨) → 처음부터 다시 받고, 그 전에는 굽지 않음
+const bakeStats = { uploaded: 0, failed: 0, lastN: null, lastMs: null, lastBytes: null, lastError: null };
 const commitQueue = [];
 const dabQueue = [];
 let dirty = true;
@@ -104,10 +124,50 @@ const seedOf = (id) => {
 };
 const toPx = (p) => [p[0] * W, p[1] * H];
 
+const prepStroke = (s) => ({ ...s, seed: seedOf(s.id), rgb: hexToRgb(s.color).map((v) => v / 255), px: s.points.map(toPx) });
 function addStroke(s) {
-  const stroke = { ...s, seed: seedOf(s.id), rgb: hexToRgb(s.color).map((v) => v / 255), px: s.points.map(toPx) };
+  const stroke = prepStroke(s);
   strokes.set(s.id, stroke);
   return stroke;
+}
+
+// ── 구운 층 올리기 (P5 AU-3): base(또는 다시 그리는 중인 텍스처) 픽셀을 그대로 무손실 PNG로 ──
+// 한 번에 둘까지만 줄 세운다 (픽셀 한 장 6MB). 서버는 번호·epoch·크기를 확인하고 data/canvas/bake/에 둔다.
+const bakeJobs = [];
+let bakeBusy = false;
+function queueBake(px, n, ep) {
+  if (bakeJobs.length >= 2) return;
+  bakeJobs.push({ px, n, ep });
+  if (!bakeBusy) runBakes();
+}
+async function runBakes() {
+  bakeBusy = true;
+  while (bakeJobs.length) {
+    const { px, n, ep } = bakeJobs.shift();
+    const t0 = performance.now();
+    try {
+      const png = await encodePng(px, W, H);
+      const r = await fetch(`/api/canvas/bake?n=${n}&epoch=${ep}`, { method: 'POST', headers: { 'Content-Type': 'image/png', 'X-Display-Token': displayToken }, body: png });
+      const j = await r.json().catch(() => ({}));
+      if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      serverBakeN = Math.max(serverBakeN, n);
+      if (j.url) loader.rememberBake(j.url, px);
+      Object.assign(bakeStats, { uploaded: bakeStats.uploaded + 1, lastN: n, lastMs: Math.round(performance.now() - t0), lastBytes: png.length, lastError: null });
+    } catch (e) {
+      bakeStats.failed++;
+      bakeStats.lastError = e.message;
+      console.warn(`[canvas] 구운 층 ${n} 올리기 실패: ${e.message}`);
+    }
+  }
+  bakeBusy = false;
+}
+
+/** 다시 그리기가 끝남: 젖은 획을 새 base 위에 다시 */
+function onLoaded({ kind, n, ms, count }) {
+  if (kind === 'full') baseN = Math.max(baseN, n);
+  needRebuildWet = true;
+  dirty = true;
+  console.info(`[canvas] ${kind === 'full' ? '다시 그리기' : '삭제 자리 고치기'} 끝: 획 ${count}개 · ${ms}ms`);
 }
 
 // ── 표시 화면 토큰 ──
@@ -155,14 +215,28 @@ socket.on('connect_error', (e) => {
 const early = [];
 const onCanvas = (event, fn) => socket.on(event, (msg) => (renderer ? fn(msg) : early.push([fn, msg])));
 
+// canvas:full (P5 AU-3) = 구운 층(bake) + 기록 범위(fetch, HTTP로 받음) + dry(그 뒤 획) + wet. 나눠 그리고 다 되면 바꿔 끼운다
 onCanvas('canvas:full', (st) => {
   strokes.clear();
-  dryOrder = st.dry.map((s) => addStroke(s).id);
   wetOrder = st.wet.map((s) => addStroke(s).id);
-  needRebuildBase = true;
   dabQueue.length = 0;
   commitQueue.length = 0;
+  epoch = st.epoch ?? 0;
+  serverBakeN = st.bake?.n ?? 0;
+  bakeWanted = null;
+  inconsistent = false;
+  baseN = 0;
+  loader.startFull(st);
+  needRebuildWet = true;
 });
+// 운영자 삭제 (P5 AU-3): 지운 획이 덮던 상자만 다시 그린다. 그동안 화면은 지금 그림 그대로
+onCanvas('canvas:repair', (msg) => {
+  epoch = msg.epoch ?? epoch;
+  serverBakeN = msg.bake?.n ?? 0;
+  if (loader.kind === 'full') { socket.emit('canvas:sync'); return; } // 처음부터 그리는 중이면 새로 받는다
+  loader.startRepair(msg);
+});
+onCanvas('canvas:bake', (msg) => { bakeWanted = msg; });
 
 onCanvas('stroke:start', (s) => {
   const st = addStroke(s);
@@ -190,11 +264,15 @@ onCanvas('strokes:remove', ({ ids }) => {
   needRebuildWet = true;
 });
 
-onCanvas('strokes:commit', ({ ids }) => {
+onCanvas('strokes:commit', ({ ids, ns }) => {
   const set = new Set(ids);
   wetOrder = wetOrder.filter((id) => !set.has(id));
-  dryOrder.push(...ids);
-  commitQueue.push(...ids);
+  ids.forEach((id, i) => {
+    const s = strokes.get(id);
+    if (!s) { inconsistent = true; return; } // 모르는 획 (있으면 안 됨): 처음부터 다시 받는다
+    if (ns) s.n = ns[i];
+    commitQueue.push(id);
+  });
 });
 
 // ── 프레임 루프 ──
@@ -202,14 +280,14 @@ function frame() {
   requestAnimationFrame(frame);
   const t0 = performance.now();
   const pick = (ids) => ids.map((id) => strokes.get(id)).filter(Boolean);
-  if (needRebuildBase) {
-    renderer.rebuildBase(pick(dryOrder));
-    renderer.rebuildWet(pick(wetOrder));
-    needRebuildBase = needRebuildWet = false;
-    commitQueue.length = dabQueue.length = 0;
-    dirty = true;
-  } else if (commitQueue.length) {
-    renderer.commit(pick(commitQueue));
+  // P5 AU-3: 다시 그리는 중이면 이 프레임에 정한 시간만큼 (처음 열기는 길게, 화면이 보이는 동안 고치기는 짧게)
+  if (loader?.busy) loader.step(loader.kind === 'full' ? (config.bake?.loadBudgetMs ?? 40) : (config.bake?.repairBudgetMs ?? 10));
+  if (commitQueue.length) {
+    const list = pick(commitQueue);
+    renderer.commit(list); // 보이는 base에 바로
+    for (const s of list) if (s.n > baseN) baseN = s.n;
+    loader.noteCommit(list); // 다시 그리는 중이면 끝에 새 텍스처에도
+    for (const s of list) strokes.delete(s.id); // 마른 획은 메모리에 두지 않는다
     renderer.rebuildWet(pick(wetOrder));
     needRebuildWet = false;
     commitQueue.length = dabQueue.length = 0;
@@ -224,6 +302,12 @@ function frame() {
     dabQueue.length = 0;
     dirty = true;
   }
+  // 구운 층: 서버가 달라고 했고, 다시 그리는 중이 아니고, 모든 마른 획을 그렸으면 지금 base를 올린다
+  if (bakeWanted && !loader.busy && !commitQueue.length) {
+    if (!inconsistent && bakeWanted.epoch === epoch && baseN >= bakeWanted.n && baseN > serverBakeN) queueBake(renderer.readTarget(renderer.base), baseN, epoch);
+    bakeWanted = null;
+  }
+  if (inconsistent && !loader.busy) { inconsistent = false; socket.emit('canvas:sync'); }
   updateCursors();
   if (dirty) {
     renderer.present();
@@ -260,6 +344,7 @@ let lastSnapshot = 0;
 
 async function sample() {
   if (!renderer) return;
+  if (loader?.kind === 'full') return; // 처음부터 그리는 중에는 명도·스냅샷이 틀리므로 재지 않는다 (P5)
   const px = renderer.readPixels();
   const stats = measure(px);
   socket.emit('brightness', stats);
@@ -519,6 +604,20 @@ addEventListener('keydown', (e) => {
 window.gyeopbit = {
   get renderer() { return renderer; },
   strokes,
+  // P5 AU-3: 마른 획 캔버스 상태 (시험·scale-test)
+  canvas: () => ({ baseN, epoch, serverBakeN, busy: !!loader?.busy, kind: loader?.kind ?? null, progress: loader?.progress ?? null, ...loader?.stats, bake: { ...bakeStats, pending: bakeJobs.length + (bakeBusy ? 1 : 0) }, wet: wetOrder.length, inconsistent }),
+  /** 시험용: 지금 base와 '처음부터 1..baseN을 한 번에 다시 그린 것'의 픽셀 차이 (구운 층 + 나머지 = 전체 확인, P5 AU-3 ④) */
+  async fullReplayDiff() {
+    const r = await fetch(`/api/canvas/strokes?from=1&to=${baseN}`, { headers: { 'X-Display-Token': displayToken } });
+    const list = (await r.text()).split('\n').filter(Boolean).map((l) => prepStroke(JSON.parse(l)));
+    const t = renderer.makeTarget();
+    for (const s of list) renderer.replayStroke(t, s);
+    const a = renderer.readTarget(t), b = renderer.readTarget(renderer.base);
+    renderer.freeTarget(t);
+    let diff = 0, max = 0;
+    for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); if (d) { diff++; if (d > max) max = d; } }
+    return { strokes: list.length, bytes: a.length, diffBytes: diff, maxDiff: max };
+  },
   clock,
   latency: () => summarize(recentLatency()),
   cursors: () => [...cursorEls].map(([id, c]) => ({ id, samples: c.track.samples.length, delay: c.track.delay() })),

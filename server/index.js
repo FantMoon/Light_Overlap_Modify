@@ -21,11 +21,11 @@ if (envFile != null) {
 
 const { config } = await import('./config.js');
 const { bootServer } = await import('./boot.js');
-const { gallery, store } = bootServer(config);
+const srv = bootServer(config);
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    store.save(gallery.serialize());
+    srv.saveNow(); // P5: 마른 획은 이미 기록 파일에 있고, 상태·그리는 중인 획만 쓴다
     console.log('\n[store] 저장 후 종료');
     process.exit(0);
   });

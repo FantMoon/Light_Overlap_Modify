@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Gallery } from './gallery.js';
 import { createStore } from './store.js';
+import { createCanvasLog } from './canvas.js';
 import { createSettings } from './settings.js';
 import { sanitizeDeviceTest } from '../public/shared/devicetest.js';
 import { createMeasure, MEASURE_LABEL, measureText } from './measure.js';
@@ -99,6 +100,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   const scheme = tls ? 'https' : 'http';
   const io = new Server(http, { maxHttpBufferSize: 1e6 });
   const store = createStore(cfg);
+  // P5 AU-3: 캔버스 = 마른 획 추가 기록 + 구운 층 (server/canvas.js). 갤러리는 마지막 구운 층 뒤 획만 메모리에 둔다
+  const canvas = createCanvasLog(cfg, { store });
+  let userDeleted = null; // gallery.deleteUser가 낸 'user:deleted' 처리 결과 (같은 호출 안에서 운영자 답에 씀)
   // P5 AT-1: clientId → 기종 이름 (data/devices.json). 기기 시험을 보낼 때 기억하고, 그 폰이 다시 붙으면 hello 답에 실어 준다
   const devices = store.readDevices();
   const deviceNameOf = (clientId) => devices.clients[clientId]?.name ?? null;
@@ -175,6 +179,20 @@ export function startServer(cfg, { port = cfg.port } = {}) {
           console.log(`[mode] ${payload.from} → ${payload.mode} (L*=${payload.value.toFixed(1)})`);
           stateDirty = true;
           break;
+        // P5 AU-3: 마른 획은 바로 기록 파일에 덧붙이고 (Q3 가), 표시 화면에는 ids·ns만 (strokes는 서버 안에서만)
+        case 'strokes:commit':
+          canvas.append(payload.strokes);
+          writeWet(true);
+          displays.emit('strokes:commit', { ids: payload.ids, ns: payload.ns });
+          maybeRequestBake();
+          trimMemory();
+          break;
+        case 'canvas:full': // 운영자 '캔버스 초기화' 등: 구운 층·기록 범위 정보를 붙여 보낸다
+          displays.emit('canvas:full', fullState());
+          break;
+        case 'user:deleted':
+          userDeleted = onUserDeleted(payload);
+          break;
         // 측정 기록은 파일에만 남긴다 (표시 화면으로 보내지 않음). 쓰기에 실패해도 경고만.
         case 'inputlog':
           appendLog('inputlog', () => store.appendInputLog(payload));
@@ -196,18 +214,69 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     }
   }
 
-  // 캔버스는 날짜와 상관없이 끝까지 쌓는다 → 마지막으로 저장한 캔버스를 복구
-  const saved = store.load();
-  if (saved) {
-    // 화면 구조가 바뀌기 전(1920×1080 좌표) 데이터는 원본을 보관하고 한 번만 지금 구조로 바꾼다.
-    const { data, archived } = store.migrateLayout(saved);
-    if (archived) {
-      console.log(`[store] 화면 구조 변경 (그림 영역 ${cfg.paint.w}×${cfg.paint.h}): 이전 캔버스(선 ${data.upgradedFrom.strokes}개)를 보관하고 빈 캔버스로 시작합니다`);
-      console.log(`[store]   보관: ${archived}`);
+  // 캔버스는 날짜와 상관없이 끝까지 쌓는다 → 기록 파일에서 복구 (마지막 구운 층 뒤 줄만 읽음, P5 AU-3)
+  // 이전 형식(current.json에 모든 획)이면 한 번만 옮기고 원본은 archive/에 (화면 구조 이전도 그 안에서)
+  let canvasOpened = null; // 시작할 때 읽은 것 (scale-test·현장 점검)
+  {
+    const t0 = Date.now();
+    const opened = canvas.open();
+    gallery.loadTail(opened);
+    canvasOpened = { ms: Date.now() - t0, migrated: opened.migrated, restoredWet: opened.restoredWet, bake: opened.bake, readBytes: opened.readBytes, tail: opened.tail.length, head: opened.head, dryTotal: opened.dryTotal };
+    if (opened.head || opened.colors.length) {
+      console.log(`[store] 캔버스 복구: 선 ${opened.dryTotal}개 (메모리 ${opened.tail.length}개, 구운 층 ${opened.bake ?? '없음'}, 읽은 기록 ${(opened.readBytes / 1e6).toFixed(1)}MB), 색 ${gallery.colors.size}명 · ${Date.now() - t0}ms`
+        + `${opened.restoredWet ? ` · 그리던 획 ${opened.restoredWet}개 되살림` : ''}`);
     }
-    gallery.load(data);
-    console.log(`[store] 캔버스 복구: 선 ${gallery.dryOrder.length}개, 색 ${gallery.colors.size}명`);
   }
+  /** canvas:full = 갤러리 상태(dry = 메모리의 마지막 획들, wet) + 구운 층·기록 범위 (P5 AU-3) */
+  const fullState = () => {
+    const st = gallery.canvasState();
+    const { dry, extra } = canvas.fullInfo(st.dry);
+    return { ...st, dry, ...extra };
+  };
+  /** 운영자 삭제 뒤: 메모리 밖까지 지우고, 마른 획이 있었으면 표시 화면에 그 자리만 다시 그리게 한다 */
+  function onUserDeleted({ clientId, memDry, wetIds }) {
+    let r;
+    try {
+      r = canvas.deleteUser(clientId, { memDry, wetIds });
+    } catch (e) {
+      console.error(`[canvas] ⚠ 삭제 기록 실패 (${e.message}) — 표시 화면은 지금 메모리 기준으로 다시 그림`);
+      displays.emit('canvas:full', fullState());
+      return { count: memDry.length + wetIds.length, error: e.message };
+    }
+    if (r.disk) gallery.dryTotal = canvas.dryTotal;
+    if (r.dry) {
+      const B = canvas.bakeRef();
+      // 표시 화면: B(없으면 빈 종이)에서 시작해 상자와 겹치는 획만 다시 그려 그 상자만 바꿔 끼운다
+      displays.emit('canvas:repair', { boxes: r.boxes, bake: B, from: (B?.n ?? 0) + 1, to: canvas.head, epoch: canvas.epoch, deleted: r.dry, invalidated: r.invalidated });
+      maybeRequestBake(true);
+    }
+    return r;
+  }
+  /** 서버 메모리의 마른 획이 memMax를 넘으면 (기록 파일에 쓴 것만) 마지막 fullMaxDry개만 남긴다 */
+  function trimMemory() {
+    const ids = gallery.dryOrder;
+    if (ids.length <= (cfg.bake?.memMax ?? 6000)) return;
+    const s = gallery.strokes.get(ids[ids.length - (cfg.bake?.fullMaxDry ?? 2000) - 1]);
+    if (s?.n != null && canvas.trimTo(s.n)) gallery.dropDryUpTo(s.n);
+  }
+  // P5 AU-3·Q3: 그리는 중인 획은 wetSaveMs(10초)마다, 바뀌었을 때만 wet.json에 (강제 종료 때 그만큼만 잃음)
+  let wetSavedVersion = -1;
+  function writeWet(force = false) {
+    if (!force && gallery.wetVersion === wetSavedVersion) return;
+    wetSavedVersion = gallery.wetVersion;
+    canvas.writeWet(gallery.wetStrokes());
+  }
+  timers.push(setInterval(writeWet, cfg.bake?.wetSaveMs ?? 10000));
+  // 구운 층 요청: 마지막 층 뒤로 bake.every획이 쌓이면 표시 화면에 지금 그림을 올려 달라고 한다 (retryMs마다 다시)
+  let bakeAskedAt = 0;
+  function maybeRequestBake(force = false) {
+    const n = canvas.wantBake();
+    if (n == null || !displays.sockets.size) return;
+    if (!force && Date.now() - bakeAskedAt < (cfg.bake?.retryMs ?? 30000)) return;
+    bakeAskedAt = Date.now();
+    displays.emit('canvas:bake', { n, epoch: canvas.epoch });
+  }
+  timers.push(setInterval(maybeRequestBake, 5000));
   // 과녁 표(메모리)를 오늘 기록 파일에서 다시 채운다. 운영자가 '결과 초기화'한 시각 뒤의 시도만 (P2 V-1)
   try {
     const n = gallery.restoreTargetResults(store.readTargetTests(), settings.targetResetAt);
@@ -218,9 +287,11 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   const srcNote = (k) => ({ file: 'settings.json', env: '환경변수', default: '기본값' })[settings.source(k)];
   console.log(`[settings] 엔진 ${gallery.aimEngine}(${srcNote('aimEngine')}) · 측정 거리 ${gallery.targetDistanceM}m(${srcNote('targetDistanceM')}) · 카메라 ${gallery.camMode}(${srcNote('camMode')})`);
   if (gallery.engineDemoted) console.log(`[settings] ⚠ 기본 엔진이 ${gallery.engineDemoted}인데 카메라 모드가 off라서 ${gallery.aimEngine}(으)로 시작합니다 (운영자 화면에서 카메라를 auto로 켜면 ${gallery.engineDemoted}을(를) 다시 고를 수 있음)`);
+  // 저장 (P5 AU-3): 마른 획은 이미 기록 파일에 있다. 여기서는 작은 상태(번호·구운 층·색)와 그리는 중인 획만
   const save = () => {
     try {
-      return store.save(gallery.serialize());
+      writeWet(true);
+      return canvas.saveState({ colors: [...gallery.colors], mode: gallery.mode });
     } catch (e) {
       // 저장 실패로 서버가 죽지 않게 (다음 주기에 다시 시도)
       console.error('[store] 저장 실패', e.message);
@@ -447,6 +518,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       markersShown: tuned.markers, // P4 AQ: 고급 설정 '표식 표시'. 바뀌면 'markers' 이벤트
       publicUrl: pub.url, // P4 AL: QR이 가리키는 주소. 바뀌면 config를 다시 보낸다 (표시 화면이 QR을 새로 받고 경고를 정함)
       publicUrlSource: pub.source,
+      bake: { loadBudgetMs: cfg.bake?.loadBudgetMs, repairBudgetMs: cfg.bake?.repairBudgetMs }, // P5 AU-3: 다시 그리기 프레임당 시간
       ...layoutConfig(),
     };
   };
@@ -455,7 +527,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   }
   displays.on('connection', (socket) => {
     socket.emit('config', displayConfig(socket));
-    socket.emit('canvas:full', gallery.canvasState());
+    socket.emit('canvas:full', fullState());
+    // P5: 표시 화면이 다시 처음부터 그리고 싶을 때 (WebGL 컨텍스트 복구, 다시 그리기 실패)
+    socket.on('canvas:sync', () => socket.emit('canvas:full', fullState()));
     socket.emit('state', gallery.publicState());
     // 커서는 바뀔 때만 보내므로, 새로 붙은 화면에는 지금 목록을 바로 준다 (빈 목록이어도).
     socket.emit('cursors', gallery.cursors());
@@ -476,16 +550,22 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   admins.on('connection', (socket) => {
     socket.emit('state', adminState());
     const log = (what) => console.log(`[admin] ${what}`);
-    socket.on('deleteUser', ({ clientId }, ack) => {
-      const n = gallery.deleteUser(clientId);
-      log(`선 삭제 ${clientId.slice(0, 8)} (${n}개)`);
-      ack?.({ deleted: n });
+    socket.on('deleteUser', ({ clientId } = {}, ack) => {
+      if (typeof clientId !== 'string' || !clientId) return ack?.({ deleted: 0 });
+      userDeleted = null;
+      const n = gallery.deleteUser(clientId); // → 'user:deleted' → onUserDeleted (메모리 밖·구운 층까지)
+      const r = userDeleted;
+      const total = r?.count ?? n;
+      log(`선 삭제 ${clientId.slice(0, 8)} (${total}개${r?.disk ? `, 메모리 밖 ${r.disk}` : ''}${r?.invalidated?.length ? `, 구운 층 ${r.invalidated.length}개 다시 굽기` : ''})`);
+      ack?.({ deleted: total, ...(r?.invalidated?.length && { rebake: r.invalidated.length }) });
     });
     socket.on('endSession', ({ clientId }) => gallery.finish(clientId, 'admin'));
     socket.on('setArtist', ({ clientId, on }) => gallery.setArtist(clientId, on));
     socket.on('resetCanvas', (_, ack) => {
-      const file = store.archive(gallery.serialize());
-      gallery.clearCanvas(); // 사람의 색(gallery.colors)은 지우지 않는다
+      save();
+      let file = null;
+      try { file = canvas.reset(); } catch (e) { console.error(`[canvas] ⚠ 초기화 보관 실패 (${e.message})`); return ack?.({ archived: null, error: e.message }); }
+      gallery.clearCanvas(); // 사람의 색(gallery.colors)은 지우지 않는다. 표시 화면에 canvas:full
       save();
       log(`캔버스 초기화 (보관: ${file})`);
       ack?.({ archived: file });
@@ -731,6 +811,52 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
   // 표시 화면이 주기적으로 올리는 캔버스 스냅샷 (타임랩스 재료). 본문을 읽기 전에 토큰부터 확인한다.
   const displayOnly = (req, res, next) => (sameSecret(req.get('x-display-token'), cfg.displayToken) ? next() : res.status(401).end());
+
+  // ── P5 AU-3: 구운 층·기록 범위 (표시 화면만) ──
+  // 구운 층 올리기: 표시 화면이 그림 영역 픽셀(base 텍스처 그대로, RGBA 무손실 PNG)을 n번 획까지 그린 상태로 올린다
+  app.post('/api/canvas/bake', displayOnly, express.raw({ type: 'image/png', limit: cfg.bake?.maxBytes ?? 40e6 }), (req, res) => {
+    const r = canvas.acceptBake(req.query.n, req.query.epoch, req.body);
+    if (r.dropUpTo) {
+      const k = gallery.dropDryUpTo(r.dropUpTo);
+      console.log(`[canvas] 구운 층 ${r.dropUpTo} (${(req.body.length / 1e6).toFixed(1)}MB) · 메모리에서 뺀 획 ${k}`);
+    } else if (r.ok && !r.dup) console.log(`[canvas] 구운 층 ${req.query.n} (${(req.body.length / 1e6).toFixed(1)}MB)`);
+    res.status(r.ok ? 200 : 409).json(r);
+  });
+  app.get('/api/canvas/bake/:n', displayOnly, (req, res) => {
+    const f = canvas.bakePath(req.params.n);
+    if (!f || !fs.existsSync(f)) return res.status(404).end();
+    res.set('Cache-Control', 'no-store').type('image/png').sendFile(f);
+  });
+  // 기록 범위: from..to 번호의 마른 획 한 줄씩 (지운 것 뺌). boxes=[[x0,y0,x1,y1],…]면 그 상자와 겹치는 획만
+  app.get('/api/canvas/strokes', displayOnly, async (req, res) => {
+    const from = Number(req.query.from), to = Number(req.query.to);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return res.status(400).end();
+    let boxes = null;
+    if (req.query.boxes) {
+      try { boxes = JSON.parse(req.query.boxes); } catch { return res.status(400).end(); }
+      if (!Array.isArray(boxes) || !boxes.every((b) => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite))) return res.status(400).end();
+    }
+    res.set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
+    let closed = false;
+    res.on('close', () => { closed = true; });
+    const write = async (chunk) => {
+      if (closed) throw new Error('closed');
+      // 받는 쪽이 느리면 기다린다. 그 사이 끊기면 'drain'이 오지 않으므로 'close'도 같이 (기다린 뒤 둘 다 뗀다)
+      if (!res.write(chunk)) {
+        await new Promise((resolve) => {
+          const done = () => { res.off('drain', done); res.off('close', done); resolve(); };
+          res.on('drain', done);
+          res.on('close', done);
+        });
+      }
+    };
+    try {
+      await canvas.streamRange({ from, to, boxes }, write, (a, b) => gallery.dryRange(a, b));
+      res.end();
+    } catch (e) {
+      if (!closed) { console.warn(`[canvas] 기록 범위 보내기 실패 (${e.message})`); res.destroy(); }
+    }
+  });
   app.post('/api/snapshot', displayOnly, express.raw({ type: 'image/jpeg', limit: '20mb' }), (req, res) => {
     if (!req.body?.length) return res.status(400).end();
     res.json({ file: store.saveSnapshot(req.body) });
@@ -791,6 +917,11 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     publicUrlState,
     /** 지금 캔버스를 저장 (터널 스크립트가 Ctrl+C 때 부름). 실패하면 null */
     saveNow: save,
+    /** P5 AU-3: 캔버스 기록 (시험·scale-test·현장 점검) */
+    canvas,
+    canvasOpened,
+    /** canvas:full로 보내는 것 (scale-test가 크기를 잼) */
+    fullState,
     /** P4 AO: 측정 시험 관리 (시험용) */
     measure,
     /** 주기 작업을 멈추고 소켓·HTTP 서버를 닫는다. 저장은 하지 않는다 (필요하면 호출하는 쪽에서). */

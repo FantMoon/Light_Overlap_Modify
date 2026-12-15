@@ -378,6 +378,45 @@ export class PaintRenderer {
     this.drawQuad([0, 0, this.W, this.H]);
   }
 
+  // ── P5 AU-3: 구운 층·나눠 다시 그리기 (셰이더·혼색 계산은 그대로. 텍스처를 만들고 읽고 쓰고 바꿔 끼우기만) ──
+  /** 빈 종이로 채운 새 캔버스 텍스처 */
+  makeTarget() {
+    const t = this.target();
+    this.clear(t);
+    return t;
+  }
+  freeTarget(t) {
+    if (!t || t === this.base || t === this.wet) return;
+    this.gl.deleteTexture(t.tex);
+    this.gl.deleteFramebuffer(t.fb);
+  }
+  /** 텍스처 픽셀 그대로 (RGBA8, 아래 행부터) */
+  readTarget(t) {
+    const gl = this.gl;
+    const buf = new Uint8Array(this.W * this.H * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+    gl.readPixels(0, 0, this.W, this.H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    return buf;
+  }
+  /** 픽셀(RGBA8, 아래 행부터)을 텍스처에 그대로 (미리 곱하기·색 공간 바꾸기 없음) */
+  writeTarget(t, px) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.W, this.H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  }
+  /** 마른 획 캔버스를 t로 바꿔 끼운다. 예전 것을 돌려준다 */
+  swapBase(t) {
+    const old = this.base;
+    this.base = t;
+    return old;
+  }
+  /** src의 상자(px, 위가 0) 안만 dst로 */
+  copyBox(src, dst, box) { this.blit(src, dst, box); }
+
   /** 현재 보이는 캔버스 픽셀 (RGBA, 아래 행부터) */
   readPixels() {
     const gl = this.gl;
