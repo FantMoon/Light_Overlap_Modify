@@ -2,7 +2,12 @@
 //   D  기기 시험 (폰 ?test=device): 대기열에 안 들어감, 기종 이름 기억, 탭 한 번에 권한·카메라, 센서·카메라 10초·등급·시계
 //      → 결과 카드 → 서버로 보내기 → data/devicetests.jsonl → 운영자 '기기 시험' 탭 표 + 기기시험.md 형식 복사
 //      → device-test.png (폰 결과 카드 + 운영자 표)
-//   (AO·AP·AQ 장면은 각 작업에서 덧붙인다)
+//   M  측정 시험 (AO): fused로 그리는 폰을 운영자 '측정 시험' 탭에서 골라 정지 떨림 10초 → 폰 30Hz 고정 전송 → data/measure
+//   B  결정 보드 (AP): M의 실제 기록 + 합성 자료(과녁·10분·가림·지연, 기종 이름 'E2E 크로미움')로 판정·P4-3 권장·마크다운
+//      → decision-board.png (합성 자료가 섞인 화면 예시)
+//   T  고급 설정 (AQ): 융합 카메라 처리 상한 12 → 8. 그리는 중인 폰은 그대로, 새로 연 폰은 8, 그리던 폰도 다음 참여부터 8, 이력
+//   R  P3 후속 (AR): 카메라 auto + 카메라 못 씀 + 자이로 점검 실패 → aim → 그리기 화면에 '폰 윗부분' 한 줄.
+//      운영자 '현재 캔버스'는 스냅샷이 없으면 '표시 화면이 연결되면 나타나요'
 //
 // npm test에는 들어가지 않는다 (playwright는 프로젝트 의존성이 아니다). P1~P3 E2E와 같은 방법으로 돌린다:
 //   node <프로젝트>/test/e2e/p4-field.e2e.mjs --playwright <임시폴더>/node_modules/playwright/index.mjs
@@ -56,7 +61,7 @@ fs.writeFileSync(FIXED_FILE, Buffer.concat(y4mParts(markerFrames, VW, VH, 30)));
 // ── 폰 센서 흉내 (P3 E2E와 같음, 사진 자세, iOS처럼 requestPermission) ──
 const SIM = (opts) => {
   if (!/^https?:$/.test(location.protocol)) return;
-  const o = Object.assign({ hz: 60, ios: true }, opts);
+  const o = Object.assign({ hz: 60, ios: true, motion: true, noCam: false }, opts); // motion false: 회전 속도 없음(자이로 점검 실패), noCam: 카메라 권한 거절
   const D = Math.PI / 180;
   const qmul = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2], a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
   const qconj = (q) => [q[0], -q[1], -q[2], -q[3]];
@@ -78,7 +83,7 @@ const SIM = (opts) => {
   const md = navigator.mediaDevices;
   if (md?.getUserMedia) {
     const orig = md.getUserMedia.bind(md);
-    md.getUserMedia = (c) => { sim.calls.push({ what: 'getUserMedia', inClick }); return orig(c); };
+    md.getUserMedia = (c) => { sim.calls.push({ what: 'getUserMedia', inClick }); return o.noCam ? Promise.reject(new DOMException('E2E: 카메라 거절', 'NotAllowedError')) : orig(c); };
   }
   let prev = null;
   function tick() {
@@ -96,7 +101,7 @@ const SIM = (opts) => {
       rr = { alpha: w[2] / D, beta: w[0] / D, gamma: w[1] / D };
     }
     const g = 9.81;
-    dispatchEvent(new DeviceMotionEvent('devicemotion', {
+    if (o.motion) dispatchEvent(new DeviceMotionEvent('devicemotion', {
       acceleration: { x: 0, y: 0, z: 0 },
       accelerationIncludingGravity: { x: up[0] * g, y: up[1] * g, z: up[2] * g },
       rotationRate: rr, interval: 1000 / o.hz,
@@ -120,9 +125,13 @@ const browsers = [];
 const launch = async (args = []) => { const b = await chromium.launch({ executablePath: CHROME, headless: true, args }); browsers.push(b); return b; };
 const pageErrors = [];
 
-async function openPhone(browser, name, { query = '', camera = true, sim = {}, viewport = { width: 390, height: 844 } } = {}) {
+async function openPhone(browser, name, { query = '', camera = true, sim = {}, viewport = { width: 390, height: 844 }, hue = null, deviceName = null } = {}) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, ...(camera && { permissions: ['camera'] }) });
-  await ctx.addInitScript(() => localStorage.setItem('gyeopbit.lang', 'ko'));
+  await ctx.addInitScript(({ hue, deviceName }) => {
+    localStorage.setItem('gyeopbit.lang', 'ko');
+    if (hue != null) localStorage.setItem('gyeopbit.color', JSON.stringify({ hue, family: 'warm', source: 'random' })); // 저장된 색으로 바로 참여
+    if (deviceName) localStorage.setItem('gyeopbit.deviceName', JSON.stringify(deviceName));
+  }, { hue, deviceName });
   if (sim) await ctx.addInitScript(SIM, sim);
   const page = await ctx.newPage();
   page.on('dialog', (d) => d.accept());
@@ -200,6 +209,123 @@ try {
     <img src="${b64(adminShot)}" style="width:860px;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.15)"></body>`);
   await comb.screenshot({ path: path.join(SHOTS, 'device-test.png'), fullPage: true });
   check('D 캡처 docs/screenshots/device-test.png', fs.existsSync(path.join(SHOTS, 'device-test.png')));
+
+  // ── R(AR-2): 표시 화면이 한 번도 안 붙어 스냅샷이 없음 → 깨진 그림 대신 안내 ──
+  await admin.click('#tabs button[data-tab="ops"]');
+  check('R 운영자 현재 캔버스: 스냅샷 없으면 "표시 화면이 연결되면 나타나요"', await until(() => admin.evaluate(() => document.getElementById('preview').hidden && !document.getElementById('preview-empty').hidden && document.getElementById('preview-empty').textContent === '표시 화면이 연결되면 나타나요'), 5000));
+
+  // ── M: 측정 시험 (정지 떨림 10초, fused) ──
+  out('\n── M 측정 시험 ──');
+  const DEV = 'E2E 크로미움 (가짜 카메라)';
+  // 정지 떨림 기준은 4m (P1-7): 운영자가 측정 거리를 4m로 바꾸고 잰다
+  await admin.fill('#target-distance', '4');
+  await admin.evaluate(() => document.getElementById('target-distance').dispatchEvent(new Event('change')));
+  await until(() => srv.gallery.targetDistanceM === 4, 2000);
+  const P = await openPhone(B1, 'measure', { query: '?engine=fused', hue: 40, deviceName: DEV });
+  const cidP = await P.evaluate(() => window.gyeopbit.clientId);
+  await P.click('#btn-join-saved');
+  check('M 폰 fused 참여 → 그리기 화면', await until(() => P.evaluate(() => window.gyeopbit.state.current === 'draw'), 15000, 50));
+  const ptsP = () => srv.gallery.participants.get(cidP)?.pointers ?? 0;
+  await sleep(1500);
+  let p0 = ptsP(); await sleep(2000);
+  const rateNormal = (ptsP() - p0) / 2;
+  await admin.click('#tabs button[data-tab="measure"]');
+  await admin.waitForFunction((id) => [...document.querySelectorAll('#ms-who option')].some((o) => o.value === id), cidP);
+  await admin.selectOption('#ms-who', cidP);
+  check('M 대상 목록에 기종 이름', (await admin.textContent('#ms-who')).includes(DEV));
+  await admin.click('#ms-kind button[data-kind="still"]');
+  await admin.click('#ms-start');
+  const tm = await until(() => P.evaluate(() => window.gyeopbit.testMode), 4000);
+  check('M 폰이 testmode를 받음 (30Hz 고정)', tm?.hz === 30 && tm.kind === 'still', JSON.stringify(tm));
+  p0 = ptsP(); await sleep(3000);
+  const rateTest = (ptsP() - p0) / 3;
+  check('M 시험 중 전송 30Hz 고정 (가만히 있어도), 보통은 0.5px 생략·하트비트', rateTest >= 25 && rateTest <= 33 && rateNormal < rateTest / 2, `보통 ${rateNormal.toFixed(1)}/초 → 시험 ${rateTest.toFixed(1)}/초`);
+  check('M 운영자 진행 표시', /정지 떨림 .* 표본 \d+/.test(await admin.textContent('#ms-live')));
+  await admin.waitForFunction(() => /RMS/.test(document.querySelector('#ms-table')?.textContent || ''), null, { timeout: 15000 });
+  const mFile = fs.readdirSync(path.join(dataDir, 'measure'));
+  const mRec = JSON.parse(fs.readFileSync(path.join(dataDir, 'measure', mFile[0]), 'utf8').trim().split('\n').at(-1));
+  check('M 기록 data/measure/날짜.jsonl (엔진·등급·자세·거리·기종)', mRec.kind === 'still' && mRec.engine === 'fused' && mRec.tier === 'T1' && mRec.posture === 'back' && mRec.distanceM === 4 && mRec.deviceName === DEV && mRec.complete && mRec.enough,
+    `${mRec.engine} ${mRec.tier} ${mRec.posture} ${mRec.distanceM}m "${mRec.deviceName}"`);
+  check('M 결과: 표본 30Hz·RMS (기준 4px 이하)', mRec.result.hz >= 25 && mRec.result.rmsPx != null && mRec.result.rmsPx <= 4, `${mRec.result.n}개 ${mRec.result.hz}Hz, RMS ${mRec.result.rmsPx}px (${mRec.result.rmsCm}cm)`);
+  check('M 기록에 좌표 표본·영상 없음', !/samples|data:image|base64/.test(JSON.stringify(mRec)) && JSON.stringify(mRec).length < 1500);
+  check('M 끝나면 폰은 보통 전송으로', await until(() => P.evaluate(() => window.gyeopbit.testMode === null), 3000));
+
+  // ── B: 결정 보드 (M의 실제 기록 + 합성 자료) ──
+  out('\n── B 결정 보드 ──');
+  let clk = Date.UTC(2026, 11, 14, 5, 0);
+  const at = () => new Date((clk += 1000)).toISOString();
+  const att = (src, d, n, ok, x = {}) => Array.from({ length: n }, (_, i) => ({ t: at(), id: 'e2e', src, success: i < ok, distanceM: d, moved: false, deviceName: DEV, ...x }));
+  const mr = (kind, engine, result, x = {}) => ({ v: 1, t: (clk += 1000), date: '2026-12-14 14:00', id: `e2e-${kind}-${engine}`, kind, engine, complete: true, enough: true, distanceM: 3, deviceName: DEV, durationMs: 1, result, ...x });
+  const seed = (dir, rows) => { fs.mkdirSync(path.join(dataDir, dir), { recursive: true }); fs.writeFileSync(path.join(dataDir, dir, '2026-12-14.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n'); };
+  seed('targettest', [...att('fused', 3, 20, 19), ...att('fused', 5, 20, 18), ...att('fused', 3, 20, 17, { moved: true }), ...att('gyro', 3, 20, 18), ...att('gyro', 5, 20, 16), ...att('gyro', 3, 20, 9, { moved: true }), ...att('aim', 3, 20, 18), ...att('aim', 5, 12, 8)]);
+  seed('measure', [mr('still', 'cam', { rmsPx: Math.round(mRec.result.rmsPx * 210) / 100, rmsCm: 0.1 }, { distanceM: 4 }), mr('still', 'gyro', { rmsPx: 2.4, rmsCm: 0.38 }, { distanceM: 4 }), mr('drift', 'gyro', { driftPx: 44, driftPct: 2.29 }), mr('drift', 'fused', { driftPx: 5, driftPct: 0.26 }),
+    mr('long', 'fused', { recalib: 0, lockRatio: 0.93, relocks: 1 }), mr('occlusion', 'fused', { lockRatio: 0.74, states: { locked: 0.61, coast: 0.13, hold: 0.2, fallback: 0.06, search: 0 } })]);
+  seed('inputlog', [{ t: at(), id: 'e2e', engine: 'fused', latency: { p50: 41, p95: 92 }, deviceName: DEV }, { t: at(), id: 'e2e', engine: 'gyro', latency: { p50: 35, p95: 71 }, deviceName: DEV }]);
+  await admin.click('#tabs button[data-tab="board"]');
+  await admin.waitForFunction(() => document.querySelectorAll('#bd-table tr').length === 8, null, { timeout: 5000 });
+  await admin.selectOption('#bd-projector', 'pass');
+  const bd = await admin.evaluate(() => {
+    const rows = [...document.querySelectorAll('#bd-table tr')].map((tr) => [...tr.children].map((td) => td.textContent.replace(/\s+/g, ' ').trim()));
+    return { rows, p43: document.getElementById('bd-p43').textContent.replace(/\s+/g, ' '), still: document.getElementById('bd-still').textContent, head: document.getElementById('bd-head').textContent };
+  });
+  const cell = (i, eng) => bd.rows[i][3 + ['aim', 'gyro', 'cam', 'fused'].indexOf(eng)];
+  check('B 표: 8항목 × aim·gyro·cam·fused', bd.rows.length === 8 && bd.rows.every((r) => r.length === 7) && /aimgyrocamfused/.test(bd.head.replace(/\s/g, '')));
+  check('B 정지 떨림 fused = M에서 잰 실제 값으로 통과', cell(0, 'fused').startsWith('통과') && cell(0, 'fused').includes(`${mRec.result.rmsPx}px`), cell(0, 'fused'));
+  check('B 과녁 aim 3m 통과 + 5m 12회 → 데이터 부족, fused 3m·5m 20회씩 판정', cell(2, 'aim').startsWith('데이터 부족') && cell(4, 'fused').startsWith('통과'), `${cell(2, 'aim')} / ${cell(4, 'fused')}`);
+  check('B 가림 fused 74% → 미달', cell(7, 'fused').startsWith('미달'), cell(7, 'fused'));
+  check('B fused ÷ cam 정지 떨림 (AR-3)', /fused ÷ cam: .*= \d+%/.test(bd.still), bd.still);
+  check('B P4-3 권장 (참고용) = auto + 현장 대기 (가림 미달)', bd.p43.includes('참고용 — 최종 결정은 팀이') && bd.p43.includes('camMode: auto + 현장 대기') && bd.p43.includes('가림 미달'), bd.p43.slice(0, 120));
+  await admin.click('#bd-copy');
+  const bmd = await admin.inputValue('#bd-out');
+  check('B 결과 마크다운으로 복사', bmd.includes('| 계획 | 항목 | 통과 기준 | aim | gyro | cam | fused |') && bmd.includes('참고용 — 최종 결정은 팀이') && bmd.includes('프로젝터 확인 (P4-2): 통과'), bmd.split('\n')[0]);
+  await admin.setViewportSize({ width: 1280, height: 1150 });
+  await admin.evaluate(() => { document.getElementById('bd-out').hidden = true; document.getElementById('bd-copied').textContent = ''; window.scrollTo(0, 0); });
+  await admin.screenshot({ path: path.join(SHOTS, 'decision-board.png'), fullPage: true });
+  check('B 캡처 docs/screenshots/decision-board.png', fs.existsSync(path.join(SHOTS, 'decision-board.png')));
+  await admin.setViewportSize({ width: 1280, height: 900 });
+
+  // ── T: 고급 설정 → 새 참여부터 ──
+  out('\n── T 고급 설정 ──');
+  await admin.click('#tabs button[data-tab="ops"]');
+  await admin.click('#tu-summary');
+  const camHzSel = '[id="tu-fusion.camHz"]';
+  await admin.waitForSelector(camHzSel);
+  await admin.fill(camHzSel, '40');
+  await admin.press(camHzSel, 'Enter');
+  check('T 범위 밖(40) 거절, 그대로', await until(() => admin.evaluate(() => /범위 밖 \(2~30\)/.test(document.querySelector('.tu-err')?.textContent || '')), 3000) && srv.gallery && (await (await fetch(`${base}/api/config`)).json()).fusion.camHz === 12);
+  await admin.fill(camHzSel, '8');
+  await admin.press(camHzSel, 'Enter');
+  check('T 운영자: 바꾼 값 1개', await until(() => admin.evaluate(() => /바꾼 값 1개/.test(document.getElementById('tu-summary').textContent)), 3000));
+  const tP = await until(() => P.evaluate(() => window.gyeopbit.tuning.pending != null && window.gyeopbit.tuning), 3000);
+  check('T 그리는 중인 폰: 알림은 받아 두고 지금은 그대로 (12)', tP && tP.fusion.camHz === 12 && tP.pending === 1, JSON.stringify(tP && { v: tP.version, pending: tP.pending, camHz: tP.fusion.camHz }));
+  const Q = await openPhone(B1, 'tuning-new', { query: '?engine=fused', hue: 200 });
+  const tQ = await until(() => Q.evaluate(() => window.gyeopbit.tuning.version === 1 && window.gyeopbit.tuning), 3000);
+  check('T 새로 연 폰: /api/config로 8', tQ && tQ.fusion.camHz === 8, JSON.stringify(tQ && { v: tQ.version, camHz: tQ.fusion.camHz }));
+  srv.gallery.finish(cidP, 'admin');
+  await P.waitForSelector('#btn-again', { state: 'visible', timeout: 5000 });
+  await P.click('#btn-again');
+  const tP2 = await until(() => P.evaluate(() => window.gyeopbit.tuning.version === 1 && window.gyeopbit.tuning), 5000);
+  check('T 그리던 폰: 다음 참여 탭에서 8', tP2 && tP2.fusion.camHz === 8 && tP2.pending == null, JSON.stringify(tP2 && { v: tP2.version, pending: tP2.pending, camHz: tP2.fusion.camHz }));
+  check('T 다음 참여도 융합으로 그리기 화면', await until(() => P.evaluate(() => window.gyeopbit.state.current === 'draw'), 15000, 50));
+  const hist = fs.readFileSync(path.join(dataDir, 'settings-history.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  check('T 변경 이력 data/settings-history.jsonl', hist.some((h) => h.key === 'tuning.fusion.camHz' && h.old === 12 && h.new === 8 && h.by === 'admin'), JSON.stringify(hist.at(-1)));
+
+  // ── R(AR-1): 카메라 auto + 카메라 못 씀 + 자이로 점검 실패 → aim, 그리기 화면에 '폰 윗부분' ──
+  out('\n── R P3 후속 ──');
+  const Rp = await openPhone(B1, 'aim-top', { query: '?engine=auto', hue: 300, sim: { motion: false, noCam: true } });
+  await Rp.click('#btn-join-saved');
+  const sR = await until(() => Rp.evaluate(() => window.gyeopbit.state.current === 'calib' && window.gyeopbit.state), 10000, 50);
+  check('R 카메라 거절 + 회전 속도 없음 → 간단 모드(aim) 보정 화면', sR && sR.inputMode === 'aim' && sR.sensorQ?.ok === false, sR && `${sR.inputMode} ${sR.sensorQ?.failReason} ${sR.tierInfo?.tier}`);
+  await Rp.click('#btn-calib');
+  await until(() => Rp.evaluate(() => window.gyeopbit.state.current === 'draw'), 5000);
+  const hint = await Rp.evaluate(() => { const e = document.getElementById('cam-hint'); return e && !e.hidden ? e.textContent : null; });
+  check('R 그리기 화면 한 줄: "이 폰은 폰 윗부분으로 벽을 가리켜 주세요."', hint === '이 폰은 폰 윗부분으로 벽을 가리켜 주세요.', hint);
+  const Rn = await openPhone(B1, 'aim-normal', { query: '?engine=aim', hue: 310, camera: false });
+  await Rn.click('#btn-join-saved');
+  await until(() => Rn.evaluate(() => window.gyeopbit.state.current === 'calib'), 8000);
+  await Rn.click('#btn-calib');
+  await until(() => Rn.evaluate(() => window.gyeopbit.state.current === 'draw'), 5000);
+  check('R 자이로 점검을 하지 않은 aim(강제)에는 그 줄 없음', await Rn.evaluate(() => document.getElementById('cam-hint').hidden));
 } catch (e) {
   check('예외 없이 끝남', false, e.stack);
 } finally {

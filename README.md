@@ -12,6 +12,36 @@ Node.js 20 이상이 필요합니다.
 npm install
 ```
 
+### 폰으로 시험하기 (먼저 이것)
+
+폰의 카메라와 움직임 센서는 **HTTPS 주소에서만** 열립니다. 그래서 폰 시험은 Cloudflare 임시 터널로 HTTPS 주소를 만들어 엽니다. 처음 한 번 `cloudflared`를 설치합니다.
+
+| OS | 설치 |
+|---|---|
+| Windows (PowerShell) | `winget install --id Cloudflare.cloudflared` → 설치가 끝나면 터미널을 닫고 새로 엶 |
+| macOS | `brew install cloudflared` |
+| Linux | [Cloudflare 내려받기 안내](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) |
+
+```bash
+npm run dev:phone
+```
+
+1. 서버와 터널이 한 번에 켜집니다. 30초 안에 터미널에 **폰 주소 QR**과 표시 화면·운영자·같은 Wi-Fi 주소가 나옵니다. `cloudflared`가 없으면 서버를 켜지 않고 설치 방법을 알려 줍니다.
+2. 폰 카메라로 **터미널의 QR**을 찍어 들어갑니다.
+3. 노트북 브라우저로 터미널의 **표시 화면 주소**(`https://….trycloudflare.com/display?token=…`)를 열고 프로젝터나 모니터에 띄웁니다 (`F` 전체화면). 표시 화면의 QR도 터미널 QR과 **같은 https 주소**입니다. 이 PC의 `http://localhost:3000/display`로 열어도 QR은 터널 주소를 가리킵니다.
+4. 운영자 화면은 터미널의 운영자 주소입니다 (기본 비밀번호 `gyeopbit`).
+5. 끝낼 때는 Ctrl+C. 캔버스를 저장하고, 터널을 닫고, 공개 주소(QR)를 원래대로 돌립니다.
+
+> **`npm start`만 켜고 `http://localhost:3000/display`를 열면, 그 화면의 QR은 폰에서 열리지 않습니다.** QR이 '이 PC 자신'을 뜻하는 localhost를 가리키기 때문입니다. 이때 표시 화면은 QR 대신 "이 QR은 폰에서 열 수 없는 주소(localhost)입니다. `npm run dev:phone`으로 실행하세요."를 띄웁니다. 같은 Wi-Fi 주소(`http://192.168…:3000`)는 폰에서 열리기는 하지만 HTTPS가 아니어서 카메라·움직임 센서가 막히고 터치로만 그립니다 (QR 옆에 'HTTPS 아님' 경고).
+
+- 임시 터널 주소는 실행할 때마다 바뀌고 가동을 보장하지 않습니다. 끊기면 5번까지 다시 열고 QR을 새 주소로 바꿉니다. 이미 들어와 있던 폰은 새 QR로 다시 들어와야 합니다.
+- 서버가 이미 켜져 있으면 터널만 붙입니다: `npm run tunnel` (서버와 같은 `ADMIN_PASSWORD`를 줌).
+- 3000번 포트를 이미 쓰고 있으면 `npm run dev:phone -- --port 3001`. cloudflared 출력까지 보려면 `-- --verbose`.
+- 현장 값을 파일 하나로 줄 때: `npm run dev:phone -- --env-file config/tokyo.env` (아래 '설정 파일').
+- 전시장에서 터널 대신 직접 HTTPS를 여는 방법은 [`docs/현장_HTTPS.md`](docs/현장_HTTPS.md)에 있습니다.
+
+### PC 한 대로만 확인하기
+
 ```bash
 npm start
 ```
@@ -24,7 +54,7 @@ npm start
 
 표시 화면은 **토큰이 있어야** 열립니다. 서버를 켜면 콘솔에 `표시 화면: http://localhost:3000/display?token=...` 주소가 나옵니다. 그 주소로 한 번 열면 토큰이 그 브라우저에 저장되고 주소창에서는 지워지므로, 다음부터는 `/display`만 열어도 됩니다. `DISPLAY_TOKEN`을 주지 않으면 처음 켤 때 토큰을 만들어 `data/.display-token`에 저장하고 다음 실행부터 다시 씁니다 (운영 모드에서는 `DISPLAY_TOKEN` 필수).
 
-노트북 한 대에서 확인만 하려면 콘솔에 나온 표시 화면 주소와 `http://localhost:3000/?input=touch`를 브라우저 창 두 개로 띄우면 됩니다. PC는 카메라·방향 센서가 없으니 `얼굴 인식 없이 참여`를 누르면 됩니다.
+노트북 한 대에서 확인만 하려면 콘솔에 나온 표시 화면 주소와 `http://localhost:3000/?input=touch`를 브라우저 창 두 개로 띄우면 됩니다. PC는 카메라·방향 센서가 없으니 `얼굴 인식 없이 참여`를 누르면 됩니다. 이때 표시 화면 QR 자리의 localhost 경고는 정상입니다 (폰을 쓰지 않으므로).
 
 ## 표시 화면 구조
 
@@ -47,29 +77,19 @@ npm start
 
 ![카메라 표식 띠와 보정 점](docs/screenshots/markers.png)
 
-## 폰으로 접속하기 (로컬 + 터널)
+## 폰으로 접속하기 (HTTPS)
 
-카메라(`getUserMedia`)와 방향 센서(iOS `DeviceMotionEvent.requestPermission`)는 **HTTPS에서만** 동작합니다 (같은 PC의 `http://localhost`는 예외라 PC 브라우저 시험은 됩니다). 폰은 `http://192.168…`로 직접 접속하면 카메라 엔진을 쓸 수 없고 자이로 → aim → 터치로 내려갑니다. 개발·시험은 지금처럼 터널로 HTTPS 주소를 만듭니다 (P2 결정 Q1. 도쿄 현장 방식은 P5에서 정함).
+카메라(`getUserMedia`)와 방향 센서(iOS `DeviceMotionEvent.requestPermission`)는 **HTTPS에서만** 동작합니다 (같은 PC의 `http://localhost`는 예외라 PC 브라우저 시험은 됩니다). 폰은 `http://192.168…`로 직접 접속하면 카메라 엔진을 쓸 수 없고 자이로 → aim → 터치로 내려갑니다.
 
-```bash
-npm start
-```
+| 방법 | 언제 | 어떻게 |
+|---|---|---|
+| 임시 터널 (P4 AL) | 개발·기기 시험 | `npm run dev:phone` (위 '빠른 시작') |
+| 직접 HTTPS (P4 AM) | 현장 Wi-Fi 안에서, 인터넷이 약할 때 | `HTTPS_CERT`·`HTTPS_KEY`(PEM)를 주면 서버가 https로 열고 Socket.io도 같은 서버를 씁니다. `HTTP_REDIRECT_PORT`를 주면 그 포트의 http를 https로 넘깁니다. 고르는 법·인증서 만들기는 [`docs/현장_HTTPS.md`](docs/현장_HTTPS.md) |
+| 터널을 손으로 | 다른 터널 프로그램을 쓸 때 | `npm start` 뒤 다른 터미널에서 `cloudflared tunnel --url http://localhost:3000`(또는 `ngrok http 3000`). 나온 https 주소를 운영자 화면 '공개 주소'에 넣거나 `PUBLIC_URL`로 줍니다 |
 
-다른 터미널에서 (cloudflared 설치 필요: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/):
+QR이 가리키는 **공개 주소**는 운영자 화면 '공개 주소' 줄에서 보고 바꿀 수 있습니다 (실행 중, 다시 켜지 않아도 표시 화면 QR이 바로 바뀜). 우선순위는 환경변수 `PUBLIC_URL` → 운영자가 넣은 값(`data/settings.json`) → 표시 화면을 연 주소입니다.
 
-```bash
-cloudflared tunnel --url http://localhost:3000
-```
-
-출력된 `https://xxxx.trycloudflare.com` 주소로 **표시 화면도 열어야** QR이 그 주소를 가리킵니다 (`https://xxxx.trycloudflare.com/display?token=<콘솔에 나온 토큰>`). 고정하려면 서버를 켤 때 `PUBLIC_URL`을 줍니다.
-
-```bash
-PUBLIC_URL=https://xxxx.trycloudflare.com ADMIN_PASSWORD=바꾸세요 DISPLAY_TOKEN=바꾸세요 npm start
-```
-
-전시 운영 때는 `NODE_ENV=production`으로 켭니다. 이때 `ADMIN_PASSWORD`가 비었거나 기본값(`gyeopbit`)이면, 또는 `DISPLAY_TOKEN`이 비었으면 서버가 이유를 출력하고 시작하지 않습니다.
-
-ngrok을 쓴다면 `ngrok http 3000`도 같습니다.
+전시 운영 때는 `NODE_ENV=production`으로 켭니다. 이때 `ADMIN_PASSWORD`가 비었거나 기본값(`gyeopbit`)이면, 또는 `DISPLAY_TOKEN`이 비었으면 서버가 이유를 출력하고 시작하지 않습니다. 표시 화면의 localhost·'HTTPS 아님' 경고는 운영 모드에서도 보입니다 (현장 실수 방지).
 
 ## 표시 화면 단축키
 
@@ -213,6 +233,24 @@ PHYSICAL_WIDTH_M=2.4 npm start
 
 aim과 gyro(그리고 cam)를 비교할 때는 같은 사람·같은 폰·같은 자리에서 `?engine=aim`, `?engine=gyro`, `?engine=cam`으로 번갈아 참여해 3m·5m에서 20회씩 합니다. cam은 카메라 모드를 `auto`로 켜 두어야 합니다.
 
+- (P4) **옆으로 1m 이동 후**: 이 칸을 켜 둔 동안 시작한 시도에는 `moved: true`가 붙습니다 (P3-6 '자리 이동'). 운영자 비교 표에 '1m 이동 후' 줄로 따로 나옵니다.
+
+## 실기기 시험 도구 (P4)
+
+폰을 여러 대 모아 시험하는 날의 순서·사람·시간·준비물은 [`docs/시험_진행표.md`](docs/시험_진행표.md)에 있습니다. 운영자 화면 위쪽 탭이 **운영 · 기기 시험 · 측정 시험 · 결정 보드**입니다.
+
+| 도구 | 어디서 | 하는 일 | 기록 |
+|---|---|---|---|
+| 기기 시험 | 폰 `/?test=device` (대기열·참여 없음), 운영자 '기기 시험' 탭 | 기종 이름을 넣고 시작 → 센서 점검, 카메라 10초(렌즈·처리 ms·해상도·표식 인식률), 기기 등급, 서버 시계 차 → '서버로 보내기'. 운영자 표에서 기종으로 거르고 `docs/기기시험.md` 표 형식으로 복사 | `data/devicetests.jsonl` |
+| 측정 시험 | 운영자 '측정 시험' 탭 (참여 중인 폰을 고름) | 정지 떨림 10초 · 흐름 60초 · 10분 연속 · 가림(끝내기를 누를 때까지). 시험 중에는 그 폰이 좌표를 30Hz 고정으로 보냄 (보통 때의 0.5px 생략·하트비트 없음). 10분 연속은 그 관객을 먼저 '작가 지정' | `data/measure/YYYY-MM-DD.jsonl` |
+| 결정 보드 | 운영자 '결정 보드' 탭 | 계획서 P1-7·P3-6 항목 × aim·gyro·cam·fused를 **통과 / 미달 / 데이터 부족**으로. 기종으로 거름, 프로젝터 확인(P4-2) 선택, fused ÷ cam 정지 떨림, P4-3 권장(**참고용 — 최종 결정은 팀이**), 마크다운 복사 | (읽기만) |
+| 고급 설정 | 운영 탭 아래 '고급 설정' (접힘) | 실기기에서 아직 확인하지 않은 융합·카메라 기본값, 투사면 가로, 시야각, 처리 해상도 자동 조절 기준, 표식 표시를 **서버를 끄지 않고** 바꿈 (아래 '운영자 설정 저장') | `data/settings.json`, `data/settings-history.jsonl` |
+
+- 통과 기준은 `server/config.js`의 `criteria` 한 곳에 있고, 계획서 P1-7·P3-6 표와 같은지 시험이 확인합니다. 과녁은 거리마다 최근 20회, 측정 시험은 끝까지 채운 가장 최근 기록, 지연은 가장 최근 참여 1회의 손 → 서버 p95로 판정합니다. 기종이 여럿이면 기종마다 판정한 뒤 하나라도 미달이면 미달입니다.
+- 정지 떨림은 측정 거리 4m, 흐름은 3m 기록만 봅니다 (P1-7). 측정 시험은 **시작할 때의 '측정 거리'**를 기록하므로, 시작 전에 과녁 테스트의 측정 거리를 맞춥니다.
+- 기종 이름은 그 폰에서 `?test=device`를 한 번 하면 폰에 기억되고, 이후 참여 기록·과녁 시도·측정 시험에 함께 남아 결정 보드에서 기종으로 거를 수 있습니다.
+- 기기 시험·측정 시험 기록에는 숫자와 짧은 글자만 들어갑니다. 사진·영상·얼굴 정보, 좌표 표본은 남기지 않습니다.
+
 ## 운영자 설정 저장 (`data/settings.json`)
 
 운영자 화면에서 바꾼 **기본 입력 엔진, 과녁 측정 거리, 카메라 모드**는 `data/settings.json`에 저장되어 서버를 다시 켜도 남습니다 (임시 파일에 쓴 뒤 이름을 바꾸는 방식). 우선순위는 **파일 → 환경변수 → 기본값**입니다 (P2 결정 Q2).
@@ -222,6 +260,11 @@ aim과 gyro(그리고 cam)를 비교할 때는 같은 사람·같은 폰·같은
 - (P3) 엔진을 아무도 정하지 않았으면(출처 '기본값') 카메라 모드를 auto로 켤 때 엔진이 '자동 (등급 판단)'이 되고, off로 끄면 원래 기본값으로 돌아갑니다. 이 자동 값은 파일에 남기지 않습니다. 운영자가 엔진을 직접 고른 뒤에는 카메라를 켜도 그 엔진이 그대로입니다.
 - 과녁 시험 표는 서버를 켤 때 오늘 `data/targettest/` 기록에서 다시 채웁니다 ('결과 초기화' 뒤의 시도만, `targetResetAt`).
 - 파일이 깨졌으면 `settings.broken-<시각>.json`으로 옮겨 두고 환경변수·기본값으로 시작합니다.
+- (P4) **고급 설정**: 값마다 범위와 단위가 있고, 범위 밖이면 거절하고 그대로 둡니다. 값마다 '기본값으로', 전체 '모두 기본값으로'가 있습니다. 기본값과 같아지면 파일에서 그 키를 지웁니다.
+  - 폰 쪽 값(융합·카메라 수치)은 **새로 시작하는 참여부터** 씁니다. 그리는 중인 폰은 알림을 받아 두었다가 다음 참여 탭에서 바꿉니다. 새로 여는 폰은 `/api/config`로 받습니다.
+  - 투사면 가로(`physicalWidthM`)는 서버가 바로 쓰고(과녁 크기·cm 환산), 표식 표시는 표시 화면에 바로 보냅니다 (표시 화면에서 `M` 키로 뒤집어 둔 것은 풀림).
+- (P4) **변경 이력**: 운영자 설정·고급 설정·공개 주소가 바뀔 때마다 `data/settings-history.jsonl`에 시각·키·이전 값·새 값·누가(admin·revert·import·tunnel)를 한 줄씩 남깁니다. '고급 설정'의 '변경 이력'에서 봅니다.
+- (P4) **현재 설정 내보내기 / 불러오기**: 엔진·측정 거리·카메라 모드·고급 설정을 JSON 파일 하나로 내려받고, 그 파일로 한꺼번에 되돌립니다 (하나라도 잘못되면 아무것도 바꾸지 않음). 공개 주소와 비밀번호·토큰은 넣지 않습니다.
 
 ## 설정 (환경변수)
 
@@ -243,13 +286,30 @@ aim과 gyro(그리고 cam)를 비교할 때는 같은 사람·같은 폰·같은
 | `AIM_ENGINE` | `aim` | 서버 기본 입력 엔진 `aim`·`gyro`·`touch`·`cam`·`fused`·`auto` (운영자 화면에서도 바꿈, `data/settings.json`이 우선). 정하지 않았고 카메라 모드가 `auto`면 `auto` |
 | `CAM_MODE` | `off` | (P2) 카메라 모드 `off`·`auto`. auto면 표시 화면에 표식, 폰이 cam·fused 엔진과 기기 등급 판단을 씀, 쥐는 자세는 사진 자세 (운영자 화면에서도 바꿈, `data/settings.json`이 우선) |
 | `CAM_PROC_SHORT` | 480 | (P2) 카메라 처리 해상도 짧은 변 px (360·480·640·720). 폰 주소 `?campx=`로 한 대만 바꿔 볼 수 있음 |
+| `HTTPS_CERT` / `HTTPS_KEY` | (없음) | (P4) 둘 다 주면 서버가 https로 엶 (PEM 파일 경로, 인증서는 중간 인증서 포함). 하나만 있거나 못 읽으면 이유를 찍고 켜지지 않음 ([`docs/현장_HTTPS.md`](docs/현장_HTTPS.md)) |
+| `HTTP_REDIRECT_PORT` | (없음) | (P4) https일 때 이 포트의 http 요청을 https로 넘김 (예: 80). 비우면 넘기지 않음 |
+| `CLOUDFLARED` | (PATH에서 찾음) | (P4) `npm run dev:phone`·`npm run tunnel`이 쓸 cloudflared 실행 파일 경로 |
 | `DATA_DIR` | `./data` | 저장 위치 |
 | `TZ_NAME` | `Asia/Seoul` | 날짜별 파일(daily, snapshots, inputlog, targettest)의 기준 시간대 |
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` | (없음) | 넣으면 소셜 로그인으로 색 저장 기능이 켜짐 |
 
+### 설정 파일 (`--env-file`, P4)
+
+현장 값을 파일 하나에 모읍니다 (계획서 P5-1). `config/tokyo.env.example`을 `config/tokyo.env`로 복사해 채웁니다 (`config/*.env`는 저장소에 올리지 않음).
+
+```bash
+npm start -- --env-file config/tokyo.env
+npm run dev:phone -- --env-file config/tokyo.env
+```
+
+- 줄마다 `이름=값` (`#` 주석, 따옴표, `export ` 앞머리 가능). 터미널에 이미 있는 환경변수가 파일보다 먼저입니다. 값은 로그에 찍지 않습니다.
+- 들어 있는 것: `PUBLIC_URL`, `ADMIN_PASSWORD`, `DISPLAY_TOKEN`, `CAM_MODE`, `AIM_ENGINE`, `PHYSICAL_WIDTH_M`, `HTTPS_CERT`/`HTTPS_KEY`, `HTTP_REDIRECT_PORT`, `NODE_ENV=production`, `PORT`. 예시 파일은 비밀값이 비어 있어서 채우지 않으면 운영 모드 검사에 걸려 켜지지 않습니다.
+- 파일이 없거나 못 읽으면 이유를 찍고 켜지지 않습니다. Node 20.6 이상이면 `node --env-file=config/tokyo.env server/index.js`도 됩니다.
+- 융합 수치 같은 고급 설정은 이 파일이 아니라 운영자 화면 '고급 설정'에서 바꾸고 '현재 설정 내보내기'로 JSON을 따로 남깁니다.
+
 ### 융합 수치 (`server/config.js`의 `fusion`, P3)
 
-환경변수가 아니라 `config.js`에서 바꿉니다. 폰은 `/api/config`로 받습니다 (`public/phone/fusion-core.js`의 `FUSION_DEFAULTS`와 같은 값인지 시험이 확인). 모두 합성 시험으로 정한 값이고 실기기에서 다시 정합니다 (P4, [입력 정확도 계획서 'P3 구현 기준'](docs/겹빛_입력정확도_개발계획.md#p3-구현-기준-20261215)).
+환경변수가 아니라 `config.js`에서 바꿉니다. 실기기에서 다시 정할 값(`measSigmaPx`·`accNoise`·`moveAcc`·`outlierFrac`·`maxCorrDrawFrac`·`states`·`camHz`·`tierMaxMs`·`lag.defaultMs`·`minQ` 등)은 (P4) 운영자 화면 '고급 설정'에서 실행 중에 바꿀 수 있고, 그 값이 `config.js`보다 먼저입니다. 폰은 `/api/config`로 받습니다 (`public/phone/fusion-core.js`의 `FUSION_DEFAULTS`와 같은 값인지 시험이 확인). 모두 합성 시험으로 정한 값이고 실기기에서 다시 정합니다 (P4, [입력 정확도 계획서 'P3 구현 기준'](docs/겹빛_입력정확도_개발계획.md#p3-구현-기준-20261215)).
 
 | 키 | 기본 | 뜻 |
 |---|---|---|
@@ -280,7 +340,10 @@ aim과 gyro(그리고 cam)를 비교할 때는 같은 사람·같은 폰·같은
 - `data/snapshots/YYYY-MM-DD/*.jpg`: 그림 영역(1920×800) 스냅샷 (바뀐 경우에만 저장).
 - `data/inputlog/YYYY-MM-DD.jsonl`: 참여 1회마다 한 줄 (끝난 이유, 참여 시간, 선·좌표 수, 입력 방식, 지연 p50/p95, 브라우저, 언어, 그리고 P1부터 엔진·센서 점검 결과·보정 감도와 횟수·다시 맞추기·어긋남 횟수·폴백·입력 품질 평균, P2부터 단위 추정·카메라 수치). 사진·영상·얼굴 정보는 넣지 않습니다.
 - `data/targettest/YYYY-MM-DD.jsonl`: 과녁 테스트 시도마다 한 줄 (성공 여부, 거리 px·cm, 점 수, 측정 거리 m, 엔진).
-- `data/settings.json`: 운영자 설정 (위 '운영자 설정 저장').
+- `data/settings.json`: 운영자 설정과 고급 설정 (위 '운영자 설정 저장'). 바뀐 내역은 `data/settings-history.jsonl`.
+- (P4) `data/devicetests.jsonl`: 폰 `?test=device` 결과 1건 = 1줄 (기종 이름, 센서 점검, 카메라 10초 수치, 등급, 시계 차).
+- (P4) `data/measure/YYYY-MM-DD.jsonl`: 측정 시험 1회 = 1줄 (종류, 기종, 엔진·등급·자세, 측정 거리, 투사면 가로, 결과 수치, 다 채웠는지). 좌표 표본은 남기지 않습니다.
+- (P4) 과녁 시도 줄에 `moved`(1m 이동 후), `tier`, `deviceName`, 참여 기록 줄에 `deviceName`이 더해졌습니다.
 - (P2) 입력 기록에는 카메라 엔진의 처리 수치도 남습니다: `fallbackReason`(cam을 못 쓴 이유), `cam`(처리 해상도, 워커, 렌즈 이름, ms 중앙값/p90, 초당 처리 수, 인식 비율, RMS·표식 px 중앙값, 촬영→결과 지연, 놓친 횟수). 영상은 없습니다. 카메라 녹화 파일은 서버가 아니라 폰에 내려받은 것을 사람이 옮깁니다.
 - 타임랩스 영상 만들기 (ffmpeg 필요). 결과는 `data/timelapse/`에 생깁니다.
   - 하루치: `npm run timelapse -- 2027-06-01` → `gyeopbit-2027-06-01.mp4`
@@ -315,6 +378,14 @@ node <프로젝트 경로>/test/e2e/p2-camera.e2e.mjs --playwright node_modules/
 ```bash
 node <프로젝트 경로>/test/e2e/p3-fusion.e2e.mjs --playwright node_modules/playwright/index.mjs
 ```
+
+P4 E2E(`test/e2e/p4-field.e2e.mjs`)도 같은 방법으로 돌립니다. 폰 `?test=device`(탭 한 번 권한, 카메라 10초, 보내기, 운영자 표·복사), 운영자 현재 캔버스 빈 안내, 측정 시험(시험 중 30Hz 고정 전송, 기록 필드, 끝나면 보통 전송), 결정 보드(심어 둔 기록으로 통과·미달·데이터 부족, P4-3 권장, 마크다운 복사), 고급 설정(범위 밖 거절, 그리는 중인 폰은 다음 참여부터, 새 폰은 바로, 변경 이력), aim 자세 안내 한 줄을 확인합니다. 끝나면 `docs/screenshots/device-test.png`, `decision-board.png`를 다시 만듭니다.
+
+```bash
+node <프로젝트 경로>/test/e2e/p4-field.e2e.mjs --playwright node_modules/playwright/index.mjs
+```
+
+P4 시험 (`npm test`에 들어 있음): `p4-tunnel`(가짜 cloudflared로 주소 찾기·재시작·설치 안내), `p4-publicurl`, `p4-https`(자체 서명 인증서로 https·wss·넘기기), `p4-devtest`, `p4-measure`, `p4-board`(계획서 표와 `criteria` 비교 포함), `p4-tuning`(폰이 받는 키 목록 고정, 설정 파일).
 
 융합 시험 (`npm test`에 들어 있음): `fusion.test.js`가 `test/helpers/synth-motion.js`(벽 3m, 자이로 60Hz + 바이어스·잡음, 카메라 결과 + 지연·놓침·튀는 값)로 수렴·흐름·끊김·튀는 값·자리 이동·재잠금·지연 추정·떨림·그리는 중 제한·상태 경계·축을 시드 고정으로 확인하고 결과 값을 출력합니다. `capability.test.js`는 등급 조합, `p3-server.test.js`는 운영자 엔진·aimstate·등급 분포·입력 기록입니다.
 
