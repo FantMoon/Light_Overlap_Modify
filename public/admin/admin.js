@@ -1,4 +1,7 @@
 // 운영자 화면: 사용자 선 삭제, 캔버스 초기화, 참여자·대기열·명도 확인
+// P4: 탭(운영 · 기기 시험 …)과 탭마다 모듈 (devtests.js …). 모듈은 ctx.onSocket으로 새 소켓에 이벤트를 붙인다
+import { mountTabs } from './util.js';
+import { mountDevtests } from './devtests.js';
 const $ = (id) => document.getElementById(id);
 const short = (id) => id.slice(0, 8);
 const fmtMs = (ms) => (ms == null ? '∞ (작가)' : `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`);
@@ -6,10 +9,13 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 // { p50, p95, n } → '23 / 61 n=480' (값이 없으면 '–')
 const fmtLat = (l) => (l ? `${l.p50} / ${l.p95}<small>n=${l.n}</small>` : '–');
 let socket = null;
+const socketHooks = [];
+const ctx = { get socket() { return socket; }, onSocket: (fn) => socketHooks.push(fn) };
 
 function connect(password) {
   socket?.close();
   socket = io('/admin', { auth: { password } });
+  for (const fn of socketHooks) fn(socket);
   socket.on('connect', () => {
     sessionStorage.setItem('gyeopbit.admin', password);
     $('login').hidden = true;
@@ -29,6 +35,9 @@ function connect(password) {
   socket.on('disconnect', () => $('conn').classList.add('off'));
   socket.on('state', render);
 }
+
+mountDevtests(ctx);
+mountTabs();
 
 $('login').onsubmit = (e) => { e.preventDefault(); connect($('pw').value); };
 const saved = sessionStorage.getItem('gyeopbit.admin');

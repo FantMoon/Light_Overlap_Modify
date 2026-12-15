@@ -5,6 +5,7 @@
 //   data/snapshots/YYYY-MM-DD/*.jpg       타임랩스용 스냅샷
 //   data/inputlog/YYYY-MM-DD.jsonl        참여 1회 = 1줄 (입력 방식·지연 요약. 사진·영상·얼굴 정보 없음)
 //   data/targettest/YYYY-MM-DD.jsonl      과녁 테스트 시도 1회 = 1줄
+//   data/devicetests.jsonl                폰 ?test=device 결과 1건 = 1줄 (P4 AN. 숫자·짧은 글자만, 사진·영상·얼굴 없음)
 import fs from 'node:fs';
 import path from 'node:path';
 import { needsLayoutUpgrade, upgradeLayout } from './layout.js';
@@ -20,6 +21,7 @@ export function createStore(cfg) {
   const snapDir = path.join(cfg.dataDir, 'snapshots');
   const inputLogDir = path.join(cfg.dataDir, 'inputlog');
   const targetTestDir = path.join(cfg.dataDir, 'targettest');
+  const deviceTestFile = path.join(cfg.dataDir, 'devicetests.jsonl');
   const currentFile = path.join(canvasDir, 'current.json');
   for (const dir of [canvasDir, dailyDir, archiveDir, snapDir]) fs.mkdirSync(dir, { recursive: true });
 
@@ -34,6 +36,17 @@ export function createStore(cfg) {
     const file = path.join(dir, `${dateKey()}.jsonl`);
     fs.appendFileSync(file, JSON.stringify(record) + '\n');
     return file;
+  };
+
+  /** jsonl 파일을 읽는다. 없으면 빈 목록, 깨진 줄(쓰다 끊김)은 건너뛴다 */
+  const readJsonl = (file) => {
+    if (!fs.existsSync(file)) return [];
+    const out = [];
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try { out.push(JSON.parse(line)); } catch { /* 쓰다 끊긴 줄 */ }
+    }
+    return out;
   };
 
   /** dir 안의 YYYY-MM-DD.json을 최신부터 읽어 처음으로 읽히는 것을 돌려준다. */
@@ -132,6 +145,18 @@ export function createStore(cfg) {
     latestSnapshotPath: () => path.join(snapDir, 'latest.jpg'),
     appendInputLog: (record) => appendLine(inputLogDir, record),
     appendTargetTest: (record) => appendLine(targetTestDir, record),
+    /** 기기 시험 (P4 AN): data/devicetests.jsonl 한 파일에 덧붙인다 */
+    appendDeviceTest(record) {
+      fs.mkdirSync(cfg.dataDir, { recursive: true });
+      fs.appendFileSync(deviceTestFile, JSON.stringify(record) + '\n');
+      return deviceTestFile;
+    },
+    /** 기기 시험 전부 (파일 순서 = 오래된 것부터) */
+    readDeviceTests: () => readJsonl(deviceTestFile),
+    /** 서버 시간대(config.timezone)의 'YYYY-MM-DD HH:mm' (기기시험.md 날짜 칸) */
+    localStamp(t = Date.now()) {
+      return new Intl.DateTimeFormat('sv-SE', { timeZone: cfg.timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(t));
+    },
     /**
      * 오늘(또는 day) 과녁 기록을 읽는다 (P2 V-1: 서버를 켤 때 운영자 표를 다시 채움).
      * 파일이 없으면 빈 목록, 깨진 줄은 건너뛴다.

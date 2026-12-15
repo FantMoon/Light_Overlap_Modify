@@ -84,6 +84,8 @@ export const config = {
   //   폰으로 열면 '주소를 찾을 수 없음'이 폰에 한동안 기억되므로, 연결된 다음에 QR을 바꾼다 (이 시간이 지나면 그냥 바꾼다)
   tunnel: { urlWaitMs: 30000, maxRestarts: 5, baseDelayMs: 2000, maxDelayMs: 30000, stableMs: 60000, registerWaitMs: 10000 },
   adminPassword: env.ADMIN_PASSWORD || 'gyeopbit',
+  // 기기 시험 (P4 AN, 폰 ?test=device): 카메라를 재는 시간, 접속 하나당 보낼 수 있는 건수, 운영자 표에 보이는 최대 건수
+  devtest: { camMeasureMs: 10000, maxPerSocket: 20, listMax: 500 },
   // 테스트·시연용 폰 주소 옵션(?reset, ?hue)을 여는 토큰. 비워 두면 그 옵션은 아무도 못 쓴다.
   debugToken: env.DEBUG_TOKEN || '',
   // 디버그 토큰 확인(/api/debug-check) 시도 제한: IP별로 windowMs 동안 max회를 넘으면 429. 카운터는 clearMs마다 비운다.

@@ -61,6 +61,12 @@
   .field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
   .field input { font: inherit; width: 72px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
   h3 { font-size: 13px; margin: 16px 0 6px; color: var(--muted); font-weight: 600; }
+  /* P4: 탭 (운영 · 기기 시험 · 측정 시험 · 결정 보드) */
+  .tabs { display: inline-flex; gap: 4px; margin-left: 8px; flex-wrap: wrap; }
+  .tabs button { border-radius: 999px; padding: 6px 12px; }
+  .tabs button.on { color: #fff; background: var(--ink); border-color: var(--ink); }
+  select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  textarea.out { width: 100%; min-height: 90px; font: 12px ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 8px; }
 </style>
 </head>
 <body>
@@ -75,11 +81,15 @@
   <header>
     <h1>겹빛 운영자</h1>
     <span class="status-dot" id="conn"></span>
+    <nav class="tabs" id="tabs">
+      <button data-tab="ops">운영</button>
+      <button data-tab="devtests">기기 시험</button>
+    </nav>
     <span class="spacer"></span>
     <button id="btn-save">지금 저장</button>
     <button id="btn-reset" class="danger">캔버스 비우기 (보관 후 새로 시작)</button>
   </header>
-  <main>
+  <main data-tab="ops">
     <section class="wide">
       <div class="kpis">
         <div class="kpi"><div class="v" id="k-mode">–</div><div class="l">밝기 모드</div></div>
@@ -180,6 +190,29 @@
         <thead><tr><th>관객</th><th>선 수</th><th>마지막 활동</th><th></th></tr></thead>
         <tbody id="recent"></tbody>
       </table></div>
+    </section>
+  </main>
+
+  <!-- P4 AN: 기기 시험 (폰 ?test=device) -->
+  <main data-tab="devtests" hidden>
+    <section class="wide">
+      <h2>기기 시험 <small>폰 주소 끝에 <code>?test=device</code> · 최신부터 · data/devicetests.jsonl · 같은 기종 이름도 날짜로 나뉜 새 줄</small></h2>
+      <div class="row">
+        <label class="field">기종 <select id="dt-filter"></select></label>
+        <span class="muted" id="dt-note"></span>
+        <span class="spacer"></span>
+        <button id="dt-refresh">새로 고침</button>
+        <button id="dt-copy" title="docs/기기시험.md '결과 표' 열 순서 그대로">기기시험.md 형식으로 복사</button>
+        <button id="dt-copy-p3" title="docs/기기시험.md 'P3 융합 결과 표' 열 순서 그대로">P3 표 형식으로 복사</button>
+        <button id="dt-csv">CSV 내려받기</button>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th><input type="checkbox" id="dt-all" title="보이는 줄 모두 고르기"></th><th>날짜</th><th>기종</th><th>OS·브라우저</th><th>등급</th>
+          <th>센서 (Hz / 잡음 °/s / 단위 / 부호)</th><th>카메라 (ms 중앙값 / 초당 / 렌즈)</th><th>ms p90</th><th>처리 해상도</th><th>표식 인식</th><th>lagSource</th><th>시계 차 / 왕복 (ms)</th></tr></thead>
+        <tbody id="dt-table"></tbody>
+      </table></div>
+      <p class="muted" id="dt-copied"></p>
+      <textarea id="dt-out" class="out" readonly hidden></textarea>
     </section>
   </main>
 </div>

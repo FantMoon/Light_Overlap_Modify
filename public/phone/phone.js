@@ -14,6 +14,8 @@ import { ENGINES, CAM_ENGINES, engineAllowed as engineAllowedIn, pickEngine as p
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+// P4 AN: ?test=device = 기기 시험 화면 (devtest.js). 대기열·그리기 흐름을 타지 않는다 (서버 접속·시계는 그대로 쓴다)
+const deviceTest = params.get('test') === 'device';
 
 // ── 로컬 저장 (실패해도 동작) ──
 const store = {
@@ -931,6 +933,7 @@ socket.on('connect', () => {
     if (isEngineChoice(engine)) serverEngine = engine; // 서버 기본 엔진 (새로 시작하는 참여에 쓴다)
     if (camModeIn === 'off' || camModeIn === 'auto') camMode = camModeIn;
     renderJoinPrivacy();
+    if (deviceTest) return; // 기기 시험: 참여 상태로 화면을 옮기지 않는다
     // 새로고침·재접속: 진행 중이던 상태로 복귀. idle도 넘겨야 그리던 화면이 멈추지 않는다.
     route(status);
     // 끊긴 동안 서버가 지운 보정 링을 다시 띄운다
@@ -1542,8 +1545,20 @@ if (camDebug) {
   }).catch((e) => console.warn('[cam] 디버그 화면을 열 수 없음', e));
 }
 
+// ?test=device: 기기 시험 화면 (P4 AN). 카메라·센서·등급 판단은 이 파일과 같은 것을 쓴다
+let devtestUi = null;
+if (deviceTest) {
+  import('./devtest.js').then(({ mountDeviceTest }) => {
+    devtestUi = mountDeviceTest({
+      gyro, aim, clock, socket, camTrackNow, getCamTrack, camSubscribe, store,
+      getConfig: () => cfgCache, getCamMode: () => camMode, getFusionCfg: () => fcfg,
+    });
+  }).catch((e) => console.warn('[devtest] 기기 시험 화면을 열 수 없음', e));
+}
+
 window.gyeopbit = {
   aim, gyro, socket, clock,
+  get devtest() { return devtestUi?.state ?? null; },
   get cam() { return camTrack; },
   get clientId() { return clientId; },
   get state() { return { current, inputMode, tier: tierOf(inputMode), tierInfo, myHex, myColor, pointEngine, serverEngine, fallbackFrom, fallbackReason, camMode, posture, aimAxis: gyro.core.aimAxis, sensorQ, calib: calibInfo, chip, lost: lostCount, recenter: recenterCount, gcalStep: gcal.step, cam: { firstOk: cam.firstOk, lost: cam.lost, lostCount: cam.lostCount, n: cam.n, ok: cam.ok, pos: cam.pos, summary: camSummary() }, fused: { on: !!fz.core, state: fz.core?.state ?? null, firstLock: fz.firstLock, recentered: fz.core?.recentered ?? false, waitTap: fz.waitTap, optOut: fz.optOut, read: fz.read && { x: fz.read.x, y: fz.read.y, q: fz.read.q, state: fz.read.state, canStart: fz.read.canStart }, summary: fusionSummary() } }; },

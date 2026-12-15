@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { Gallery } from './gallery.js';
 import { createStore } from './store.js';
 import { createSettings } from './settings.js';
+import { sanitizeDeviceTest } from '../public/shared/devicetest.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -324,6 +325,25 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     socket.on('inputinfo', (msg) => clientId && gallery.setInputInfo(clientId, msg));
     // P3 AI-2: 조준 상태 요약 { tier, state, lockRatio } (폰 한 대당 1초에 1번 이하)
     socket.on('aimstate', (msg) => clientId && gallery.setAimState(clientId, msg));
+    // P4 AN: 기기 시험 결과 (폰 ?test=device). 대기열·그리기와 상관없다. 정해진 칸만 남겨 data/devicetests.jsonl에 덧붙인다
+    let devtestCount = 0;
+    socket.on('devtest', (msg, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      if (++devtestCount > cfg.devtest.maxPerSocket) return reply({ ok: false, error: 'too-many' });
+      const rec = sanitizeDeviceTest(msg);
+      if (!rec) return reply({ ok: false, error: 'bad-format' });
+      const t = Date.now();
+      const full = { t, date: store.localStamp(t), id: crypto.randomBytes(6).toString('base64url'), ...rec };
+      try {
+        store.appendDeviceTest(full);
+      } catch (e) {
+        console.warn(`[devtest] 저장 실패 (${e.message})`);
+        return reply({ ok: false, error: 'save-failed' });
+      }
+      console.log(`[devtest] ${rec.deviceName} · ${rec.tier.tier ?? '?'} ${rec.tier.engine ?? ''} · 카메라 ${rec.camMode ?? '?'}`);
+      admins.emit('devtest', full);
+      reply({ ok: true, id: full.id, date: full.date });
+    });
 
     socket.on('disconnect', () => {
       if (!clientId) return;
@@ -452,6 +472,12 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       log(`공개 주소 ${r.ok ? r.url ?? '(요청 주소)' : `거절 (${r.error})`}`);
       ack?.(r);
     });
+    // P4 AN: 기기 시험 목록 (최신부터)
+    socket.on('devtests', (_, ack) => {
+      let list = [];
+      try { list = store.readDeviceTests(); } catch (e) { console.warn(`[devtest] 읽기 실패 (${e.message})`); }
+      ack?.({ ok: true, list: list.reverse().slice(0, cfg.devtest.listMax) });
+    });
     socket.on('setCalibDots', (msg, ack) => {
       gallery.setCalibDots(!!msg?.on);
       log(`보정 점 ${gallery.calibDotsOn ? '켬' : '끔'}`);
@@ -521,6 +547,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       camMode: gallery.camMode, // P2: 'off' | 'auto'
       cam: cfg.cam, // P2: 카메라 추적 수치
       fusion: cfg.fusion, // P3: 융합·조준 상태·기기 등급 수치 (폰 fusion-core·capability)
+      devtest: { camMeasureMs: cfg.devtest.camMeasureMs }, // P4 AN: 폰 ?test=device 카메라 측정 시간
       ...layoutConfig(),
     });
   });
