@@ -23,9 +23,16 @@ const median = (arr) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 /** 입력 방식 이름 = pointer.src = 엔진 이름 */
-const SRC_LIST = ['aim', 'gyro', 'touch', 'cam'];
+const SRC_LIST = ['aim', 'gyro', 'touch', 'cam', 'fused'];
 const SRC = new Set(SRC_LIST);
+// fused(P3)는 쓴 사람에게만 생긴다: 카메라를 안 쓰면 입력 기록이 P2와 같다
 const srcCounts = () => ({ aim: 0, touch: 0, gyro: 0, cam: 0 });
+/** 기기 등급 (P3 AH): 엔진 → 등급 (public/phone/capability.js와 같다) */
+const TIERS = ['T1', 'T2', 'T3', 'T4'];
+const TIER_OF = { fused: 'T1', cam: 'T2', gyro: 'T3', aim: 'T3', touch: 'T4' };
+/** 융합 조준 상태 (P3 AG) */
+const AIM_STATES = ['SEARCH', 'LOCKED', 'COAST', 'HOLD', 'FALLBACK'];
+const STATE_KEYS = ['locked', 'coast', 'hold', 'fallback', 'search'];
 /** 운영자가 고를 수 있는 기본 엔진 (P3): 입력 방식 + 'auto'(폰마다 기기 등급 판단). cam·fused·auto는 camMode auto일 때만 */
 const ENGINE_CHOICES = new Set(['aim', 'gyro', 'touch', 'cam', 'fused', 'auto']);
 const NEEDS_CAM = new Set(['cam', 'fused', 'auto']);
@@ -50,6 +57,37 @@ function camStats(c) {
     maxMarkerPxMedian: numIn(c.maxMarkerPxMedian, 0, 1e4),
     lagMs: numIn(c.lagMs, 0, 1e5),
     lost: intIn(c.lost, 0, 1e6) ?? 0,
+  };
+}
+
+/** 상태별 ms { locked, coast, hold, fallback, search } */
+function stateMsOf(o) {
+  if (!o || typeof o !== 'object') return null;
+  return Object.fromEntries(STATE_KEYS.map((k) => [k, numIn(o[k], 0, 1e9) == null ? 0 : Math.round(o[k])]));
+}
+const kPair = (k) => (k && typeof k === 'object' && numIn(k.kx, 0, 1e7) != null && numIn(k.ky, 0, 1e7) != null ? { kx: Math.round(k.kx), ky: Math.round(k.ky) } : null);
+/** 폰이 알려 준 융합 수치 (P3 AG·AI). 이름·범위가 맞는 값만 (영상 없음) */
+function fusionStats(f) {
+  if (!f || typeof f !== 'object') return null;
+  return {
+    stateMs: stateMsOf(f.stateMs), // 상태별 시간
+    drawMs: stateMsOf(f.drawMs), // 그리는 동안 상태별 시간
+    lockRatio: numIn(f.lockRatio, 0, 1), // 그리기 시간 중 LOCKED + COAST
+    relocks: intIn(f.relocks, 0, 1e6) ?? 0,
+    recenters: intIn(f.recenters, 0, 1e6) ?? 0,
+    results: intIn(f.results, 0, 1e8) ?? 0,
+    accepted: intIn(f.accepted, 0, 1e8) ?? 0,
+    outliers: intIn(f.outliers, 0, 1e8) ?? 0,
+    lagMs: numIn(f.lagMs, 0, 5000),
+    lagSource: f.lagSource === 'capture' || f.lagSource === 'estimated' ? f.lagSource : null,
+    lagCapture: numIn(f.lagCapture, 0, 5000),
+    lagEstimated: numIn(f.lagEstimated, 0, 5000),
+    kInit: kPair(f.kInit),
+    kFinal: kPair(f.kFinal),
+    camHzActual: numIn(f.camHzActual, 0, 1000),
+    fovDeg: numIn(f.fovDeg, 1, 179),
+    wallAnchored: typeof f.wallAnchored === 'boolean' ? f.wallAnchored : null,
+    reanchors: intIn(f.reanchors, 0, 1e6) ?? 0,
   };
 }
 
@@ -93,6 +131,8 @@ export class Gallery {
     // 보정 점 9개 (P2 X-4): 녹화 시험용. 운영자 토글 (저장하지 않음, 서버를 켜면 꺼짐)
     this.calibDotsOn = false;
     this.pulseCfg = { minIntervalMs: 2000, ...cfg.pulse };
+    // 조준 상태 요약 (P3 AI-2): 폰 한 대당 aimstateMs(1초)에 1번만 받는다
+    this.aimStateMinMs = cfg.fusion?.aimstateMs ?? 1000;
     this.clearCanvas(false);
   }
 
@@ -237,6 +277,8 @@ export class Gallery {
       calibStep: null,
       lastPulseAt: -Infinity,
       input: null,
+      inputAt: null, // 마지막 inputinfo 시각
+      aim: null, // P3: 조준 상태 요약 { tier, state, lockRatio, at } (aimstate)
     };
     this.participants.set(p.clientId, p);
     this.touchRecent(p.clientId, p.color, 0);
@@ -335,7 +377,7 @@ export class Gallery {
     const p = this.participants.get(clientId);
     if (!p) return;
     p.pointers++;
-    if (SRC.has(msg.src)) p.src[msg.src]++;
+    if (SRC.has(msg.src)) p.src[msg.src] = (p.src[msg.src] || 0) + 1;
     const q = numIn(msg.q, 0, 1);
     if (q != null) { p.qSum += q; p.qN++; }
     const t = this.recordLatency(p, msg.t);
@@ -552,6 +594,7 @@ export class Gallery {
       gyro: group(all.filter((r) => r.src === 'gyro')),
       touch: group(all.filter((r) => r.src === 'touch')),
       cam: group(all.filter((r) => r.src === 'cam')),
+      fused: group(all.filter((r) => r.src === 'fused')),
       all: group(all),
       byMethodDistance,
     };
@@ -678,9 +721,48 @@ export class Gallery {
       unitGuessed: info.unitGuessed === true,
       fallbackReason: strMax(info.fallbackReason, 40),
       cam: camStats(info.cam),
+      // P3: 기기 등급(지금 엔진의 등급)과 판단 근거, 쥐는 자세, '카메라 없이 그리기', 융합 수치
+      tier: TIERS.includes(info.tier) ? info.tier : null,
+      tierReasons: Array.isArray(info.tierReasons) ? info.tierReasons.slice(0, 16).map((r) => strMax(r, 40)).filter(Boolean).slice(0, 8) : null,
+      tierCamMs: numIn(info.tierCamMs, 0, 1e5),
+      posture: info.posture === 'top' || info.posture === 'back' ? info.posture : null,
+      userOptOut: info.userOptOut === true,
+      fusion: fusionStats(info.fusion),
+    };
+    p.inputAt = this.now();
+    this.emitState();
+    return true;
+  }
+
+  /**
+   * 조준 상태 요약 (P3 AI-2, 폰 → 'aimstate'): { tier, state, lockRatio }. 운영자 표(등급·조준 유지 비율)와 등급 분포에 쓴다.
+   * 폰은 바뀔 때 1초에 1번 이하로 보낸다. 서버도 폰 한 대당 aimStateMinMs에 1번만 받는다 (더 자주 오면 버림, 10% 여유).
+   * @returns 받아들였는가
+   */
+  setAimState(clientId, msg = {}) {
+    const p = this.participants.get(clientId);
+    if (!p || !msg || typeof msg !== 'object') return false;
+    const now = this.now();
+    if (p.aim && now - p.aim.at < this.aimStateMinMs * 0.9) return false;
+    p.aim = {
+      tier: TIERS.includes(msg.tier) ? msg.tier : null,
+      state: AIM_STATES.includes(msg.state) ? msg.state : null,
+      lockRatio: numIn(msg.lockRatio, 0, 1),
+      at: now,
     };
     this.emitState();
     return true;
+  }
+
+  /** 이 사람의 지금 등급: aimstate → inputinfo → 엔진 */
+  tierOf(p) {
+    return p?.aim?.tier ?? p?.input?.tier ?? TIER_OF[p?.input?.engine] ?? null;
+  }
+  /** 조준 유지 비율: aimstate와 inputinfo 중 나중 값 */
+  lockRatioOf(p) {
+    const a = p?.aim, f = p?.input?.fusion;
+    if (a?.lockRatio != null && (f?.lockRatio == null || a.at >= (p.inputAt ?? 0))) return a.lockRatio;
+    return f?.lockRatio ?? null;
   }
 
   /** 놓은 지 removeAfterMs가 지난 시험 획을 지운다. app.js가 짧은 주기로 부른다. */
@@ -730,6 +812,7 @@ export class Gallery {
     const lat = summarize(p.latency.values());
     const input = p.input || {};
     const cal = input.calib;
+    const fu = input.fusion;
     const age = cal?.at != null ? (now - cal.at) / 1000 : null;
     return {
       t: new Date(now).toISOString(),
@@ -755,6 +838,21 @@ export class Gallery {
       // P3 AD-2: 끝날 때 처리 해상도(짧은 변)와 자동 조절로 바꾼 횟수. 카메라를 안 썼으면 null
       procShortFinal: input.cam?.procShort ?? null,
       procChanges: input.cam ? input.cam.procChanges ?? 0 : null,
+      // P3 AI-4: 기기 등급·판단 근거·쥐는 자세·조준 상태 (융합을 안 썼으면 융합 수치는 null)
+      tier: this.tierOf(p),
+      tierReasons: input.tierReasons ?? null,
+      tierCamMs: input.tierCamMs ?? null, // 등급 판단 때 카메라 처리 ms 중앙값
+      posture: input.posture ?? null,
+      stateMs: fu?.stateMs ?? null,
+      lockRatio: this.lockRatioOf(p),
+      relocks: fu ? fu.relocks : null,
+      lagMs: fu?.lagMs ?? null,
+      lagSource: fu?.lagSource ?? null,
+      kInit: fu?.kInit ?? null,
+      kFinal: fu?.kFinal ?? null,
+      camHzActual: fu?.camHzActual ?? null,
+      userOptOut: input.userOptOut === true,
+      fusion: fu ?? null, // 나머지 융합 수치 (그리는 동안 상태별 시간, 버린 값, 지연 두 가지, 시야각 등)
     };
   }
 
@@ -859,8 +957,14 @@ export class Gallery {
       ...pub,
       participants: pub.participants.map((x) => {
         const p = this.participants.get(x.clientId);
-        return { ...x, latency: summarize(p?.latency.values() || []), engine: p?.input?.engine ?? null, qMean: p?.qN ? round2(p.qSum / p.qN) : null };
+        return {
+          ...x, latency: summarize(p?.latency.values() || []), engine: p?.input?.engine ?? null, qMean: p?.qN ? round2(p.qSum / p.qN) : null,
+          // P3 AI-2: 등급, 조준 상태, 조준 유지 비율 (그리기 시간 중 LOCKED + COAST), 쥐는 자세
+          tier: this.tierOf(p), aimState: p?.aim?.state ?? null, lockRatio: this.lockRatioOf(p), posture: p?.input?.posture ?? null,
+        };
       }),
+      // P3 AI-3: 지금 참여자 등급 분포 (아직 모르면 none)
+      tiers: this.tierCounts(),
       latency: this.latencySummary(),
       aimEngine: this.aimEngine,
       camMode: this.camMode,
@@ -875,6 +979,13 @@ export class Gallery {
       brightnessLog: this.brightnessLog.slice(-120),
       recent: [...this.recent.values()].reverse().slice(0, 50),
     };
+  }
+
+  /** 지금 참여자 등급 분포 { T1, T2, T3, T4, none } */
+  tierCounts() {
+    const out = { T1: 0, T2: 0, T3: 0, T4: 0, none: 0 };
+    for (const p of this.participants.values()) out[this.tierOf(p) ?? 'none']++;
+    return out;
   }
 
   emitState() {

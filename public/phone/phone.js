@@ -877,7 +877,9 @@ function updateTimer() {
 setInterval(() => current === 'draw' && updateTimer(), 500);
 
 $('btn-finish').onclick = () => {
-  if (confirm(t('finishConfirm'))) socket.emit('finish');
+  if (!confirm(t('finishConfirm'))) return;
+  sendInputInfo(); // P3 AI: 끝나기 직전 값(조준 상태 시간·조준 유지 비율)이 inputlog에 남도록
+  socket.emit('finish');
 };
 
 // ── 완료 ──
@@ -900,6 +902,7 @@ const clock = createClock(socket); // 접속·재접속마다 서버 시계와 �
 debugReady.then(() => socket.connect());
 socket.on('connect', () => {
   $('offline').hidden = true;
+  aimSend.key = null; // 재접속하면 서버가 모를 수 있으니 조준 상태를 다시 보낸다
   // ua는 입력 기록(inputlog)에서 기기별 정확도·지연을 나눠 보려고 보낸다 (160자까지)
   socket.emit('hello', { clientId, lang: getLang(), ua: navigator.userAgent.slice(0, 160) }, ({ status, engine, camMode: camModeIn } = {}) => {
     if (isEngineChoice(engine)) serverEngine = engine; // 서버 기본 엔진 (새로 시작하는 참여에 쓴다)
@@ -1230,6 +1233,7 @@ function onFusionEvent(ev) {
     if (ev.to === 'FALLBACK') fz.wantCenter = false;
     if (ev.to === 'LOCKED' || ev.to === 'FALLBACK') fusedFirstLock(ev.to);
     renderFusionUi();
+    sendAimState();
   } else if (ev.type === 'relock') {
     // 카메라가 보정값을 크게 바꿨다: 그리던 획을 끝낸다 (새 자리까지 선이 그어지지 않게)
     if (holding || wasDown) endStroke('fused', fz.read?.q ?? 0);
@@ -1499,6 +1503,28 @@ function fusionSummary() {
     fovDeg: s.fovDeg, wallAnchored: s.wallAnchored, reanchors: s.reanchors,
   };
 }
+
+// P3 AI: 조준 상태 알림 (aimstate {tier, state, lockRatio}) — 바뀔 때 보내되 1초에 1번까지, 마지막 값은 늦게라도 보낸다
+const aimSend = { key: null, at: -Infinity, timer: null };
+function aimStatePayload() {
+  const sum = fz.core || fz.acc ? fusionSummary() : null;
+  return { tier: tierOf(inputMode), state: inputMode === 'fused' ? fz.core?.state ?? null : null, lockRatio: sum?.lockRatio ?? null };
+}
+function sendAimState() {
+  if (!inputMode || !sessionActive || !socket.connected) return;
+  const msg = aimStatePayload();
+  const key = `${msg.tier}|${msg.state}|${msg.lockRatio == null ? '' : Math.round(msg.lockRatio * 100)}`; // 비율은 1% 단위로만 바뀜을 본다
+  if (key === aimSend.key) return;
+  const wait = (fcfg.aimstateMs ?? 1000) - (performance.now() - aimSend.at);
+  if (wait > 0) {
+    if (!aimSend.timer) aimSend.timer = setTimeout(() => { aimSend.timer = null; sendAimState(); }, wait);
+    return;
+  }
+  aimSend.key = key;
+  aimSend.at = performance.now();
+  socket.emit('aimstate', msg);
+}
+setInterval(sendAimState, 1000);
 
 // ?debug=fusion: 융합 디버그 오버레이 (AG-4). 화면에만 그린다
 if (params.get('debug') === 'fusion') {

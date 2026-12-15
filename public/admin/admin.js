@@ -130,7 +130,7 @@ $('btn-settings-revert').onclick = () => {
   socket.emit('revertSettings', null, (r) => { if (!r?.ok) alert('되돌리지 못했습니다'); });
 };
 
-const SRC_LABEL = { aim: '겨누기 (aim)', gyro: '자이로 (gyro)', touch: '터치 (touch)', cam: '카메라 (cam)' };
+const SRC_LABEL = { aim: '겨누기 (aim)', gyro: '자이로 (gyro)', touch: '터치 (touch)', cam: '카메라 (cam)', fused: '융합 (fused)' };
 function renderTarget(tg) {
   if (!tg) return;
   targetOn = tg.on;
@@ -143,9 +143,9 @@ function renderTarget(tg) {
     <td class="num">${g.rate == null ? '–' : `${Math.round(g.rate * 100)}%`}</td><td class="num">${g.avgCm ?? '–'}</td>`;
   const row = (label, g) => `<tr><td>${label}</td>${cells(g)}</tr>`;
   const s = tg.summary;
-  // cam(P2) 줄은 시도가 있을 때만 (카메라를 안 쓰면 P1과 같은 표)
+  // cam(P2)·fused(P3) 줄은 시도가 있을 때만 (카메라를 안 쓰면 P1과 같은 표)
   $('target-table').innerHTML = row(SRC_LABEL.aim, s.aim) + row(SRC_LABEL.gyro, s.gyro) + row(SRC_LABEL.touch, s.touch)
-    + (s.cam?.attempts ? row(SRC_LABEL.cam, s.cam) : '') + row('<strong>전체</strong>', s.all);
+    + (s.cam?.attempts ? row(SRC_LABEL.cam, s.cam) : '') + (s.fused?.attempts ? row(SRC_LABEL.fused, s.fused) : '') + row('<strong>전체</strong>', s.all);
   $('target-compare').innerHTML = (s.byMethodDistance || []).map((g) => `<tr><td>${SRC_LABEL[g.src] || esc(g.src ?? '–')}</td>
     <td class="num">${g.distanceM ?? '–'}</td>${cells(g)}</tr>`).join('') || '<tr><td colspan="6" class="muted">아직 시도가 없습니다</td></tr>';
   // 입력 중이 아닐 때만 서버 값으로 맞춘다
@@ -175,6 +175,9 @@ function render(s) {
   // 지연 (P0-2): 손 → 서버는 지금 참여자 기준, 손 → 화면은 표시 화면 보고(5초마다) 기준
   $('k-lat-server').innerHTML = fmtLat(s.latency?.server);
   $('k-lat-display').innerHTML = fmtLat(s.latency?.display);
+  // P3: 지금 참여자 등급 분포
+  const tc = s.tiers || {};
+  $('k-tiers').innerHTML = `${tc.T1 ?? 0} · ${tc.T2 ?? 0} · ${tc.T3 ?? 0} · ${tc.T4 ?? 0}${tc.none ? `<small>판단 전 ${tc.none}</small>` : ''}`;
   $('queue-info').textContent = `대기 ${s.queue.length}명`;
   $('chart-note').textContent = `5초마다 · 회복 진입 < ${s.thresholds.enter} · 복귀 ≥ ${s.thresholds.exit}`;
 
@@ -184,6 +187,8 @@ function render(s) {
       <td class="num">${p.L} <span class="muted">(${p.modeAtJoin === 'recovery' ? '회복' : '기본'})</span></td>
       <td>${{ face: '얼굴', random: '임의', account: '계정', test: '테스트' }[p.source] || esc(p.source || '-')}</td>
       <td>${p.engine ? esc(p.engine) : '–'} <span class="muted">${p.qMean == null ? '' : `(${p.qMean})`}</span></td>
+      <td>${p.tier ? esc(p.tier) : '–'}${p.aimState ? ` <span class="tag st-${esc(p.aimState.toLowerCase())}">${esc(p.aimState)}</span>` : ''}</td>
+      <td class="num">${p.lockRatio == null ? '–' : `${Math.round(p.lockRatio * 100)}%`}</td>
       <td class="num">${fmtMs(p.remainingMs)}</td>
       <td class="num">${p.wetStrokes}</td>
       <td class="num">${p.latency ? `${p.latency.p50} / ${p.latency.p95}` : '–'}</td>
@@ -191,7 +196,7 @@ function render(s) {
         <button data-act="artist" data-id="${p.clientId}" data-on="${p.artist ? 0 : 1}">${p.artist ? '작가 해제' : '작가 지정'}</button>
         <button data-act="end" data-id="${p.clientId}">종료·고정</button>
         <button data-act="delete" data-id="${p.clientId}" class="danger">선 삭제</button>
-      </td></tr>`).join('') || '<tr><td colspan="8" class="muted">참여 중인 관객이 없습니다</td></tr>';
+      </td></tr>`).join('') || '<tr><td colspan="10" class="muted">참여 중인 관객이 없습니다</td></tr>';
 
   $('recent').innerHTML = s.recent.map((r) => `<tr>
       <td><span class="sw" style="background:${r.color}"></span>${short(r.clientId)}</td>

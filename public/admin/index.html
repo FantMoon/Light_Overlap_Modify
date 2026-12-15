@@ -21,7 +21,7 @@
   section h2 { font-size: 15px; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: baseline; }
   section h2 small { color: var(--muted); font-weight: 500; }
   .wide { grid-column: 1 / -1; }
-  .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .kpis { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; }
   @media (max-width: 1000px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
   .kpi .v small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 4px; }
   .kpi[title] .l { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
@@ -49,6 +49,11 @@
   .row .spacer { flex: 1; }
   button.on { color: #fff; background: var(--blue); border-color: var(--blue); }
   .tag { font-size: 11px; padding: 2px 6px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); margin-left: 4px; }
+  /* P3 조준 상태 (폰 테두리 색과 같은 뜻) */
+  .tag.st-locked { border-color: #2e9e5b; color: #2e9e5b; }
+  .tag.st-coast, .tag.st-search { border-color: #c9a227; color: #a8861a; }
+  .tag.st-hold { border-color: #d9822b; color: #c06d17; }
+  .tag.st-fallback { border-color: #8a8f98; color: #8a8f98; }
   @media (max-width: 600px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
   .seg button { border: 0; border-radius: 0; border-right: 1px solid var(--line); }
@@ -83,6 +88,7 @@
         <div class="kpi"><div class="v" id="k-strokes">–</div><div class="l">고정된 선 · 작업 중 선</div></div>
         <div class="kpi" title="센서 처리 시간 제외"><div class="v" id="k-lat-server">–</div><div class="l">손 → 서버 p50/p95 (ms)</div></div>
         <div class="kpi" title="센서 처리 시간 제외"><div class="v" id="k-lat-display">–</div><div class="l">손 → 화면 p50/p95 (ms)</div></div>
+        <div class="kpi" title="T1 융합(자이로+카메라) · T2 카메라 · T3 자이로·aim · T4 터치"><div class="v" id="k-tiers">–</div><div class="l">등급 T1·T2·T3·T4 (명)</div></div>
       </div>
     </section>
 
@@ -155,7 +161,7 @@
     <section class="wide">
       <h2>참여 중 <small id="queue-info"></small></h2>
       <div class="scroll"><table>
-        <thead><tr><th>관객</th><th>명도</th><th>색 출처</th><th title="폰이 알려 준 입력 엔진 · 입력 품질 q 평균">입력 (q)</th><th>남은 시간</th><th>작업 중 선</th><th title="센서 처리 시간 제외">손 → 서버 p50/p95</th><th></th></tr></thead>
+        <thead><tr><th>관객</th><th>명도</th><th>색 출처</th><th title="폰이 알려 준 입력 엔진 · 입력 품질 q 평균">입력 (q)</th><th title="T1 융합 · T2 카메라 · T3 자이로·aim · T4 터치 / 융합이면 지금 조준 상태">등급</th><th title="그리기 시간 중 LOCKED + COAST 비율 (융합)">조준 유지</th><th>남은 시간</th><th>작업 중 선</th><th title="센서 처리 시간 제외">손 → 서버 p50/p95</th><th></th></tr></thead>
         <tbody id="active"></tbody>
       </table></div>
     </section>

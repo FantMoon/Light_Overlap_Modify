@@ -252,6 +252,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     socket.on('calib', (msg) => clientId && gallery.setCalib(clientId, msg?.step ?? null));
     socket.on('pulse', () => clientId && gallery.pulse(clientId));
     socket.on('inputinfo', (msg) => clientId && gallery.setInputInfo(clientId, msg));
+    // P3 AI-2: 조준 상태 요약 { tier, state, lockRatio } (폰 한 대당 1초에 1번 이하)
+    socket.on('aimstate', (msg) => clientId && gallery.setAimState(clientId, msg));
 
     socket.on('disconnect', () => {
       if (!clientId) return;
