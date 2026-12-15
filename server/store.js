@@ -165,6 +165,8 @@ export function createStore(cfg) {
     appendMeasure: (record) => appendLine(measureDir, record),
     /** 측정 시험 전부 (오래된 것부터). days > 0이면 최근 그만큼의 날만 */
     readMeasures: (days = 0) => readDatedJsonl(measureDir, days),
+    /** 참여 기록 전부 (결정 보드 지연, P4 AP). days > 0이면 최근 그만큼의 날만 */
+    readAllInputLogs: (days = 0) => readDatedJsonl(inputLogDir, days),
     /** 과녁 기록 전부 (결정 보드, P4 AP). days > 0이면 최근 그만큼의 날만 */
     readAllTargetTests: (days = 0) => readDatedJsonl(targetTestDir, days),
     /** 서버 시간대(config.timezone)의 'YYYY-MM-DD HH:mm' (기기시험.md 날짜 칸) */

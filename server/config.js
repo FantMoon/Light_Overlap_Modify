@@ -95,6 +95,21 @@ export const config = {
   //   marginMs: 남은 참여 시간이 시험 길이 + 이만큼 안 되면 시작 거절 ('작가 지정'으로 시간 제한 끄기)
   //   maxSamples: 한 시험에서 모으는 좌표 최대 개수 (10분 × 30Hz = 18000), listMax: 운영자 표 최대 건수
   measure: { sendHz: 30, stillMs: 10000, driftMs: 60000, longMs: 600000, minuteMs: 60000, driftWindowMs: 1000, ackMs: 3000, minSamples: 20, marginMs: 15000, maxSamples: 20000, listMax: 300 },
+  // 결정 보드 통과 기준 (P4 AP). 값은 docs/겹빛_입력정확도_개발계획.md P1-7·P3-6 표와 같다 (바꾸면 문서도 같이)
+  //   targetMinN: 과녁은 거리마다 최근 이만큼의 시도로 성공률을 내고, 이보다 적으면 '데이터 부족'
+  //   movedMinN: 옆으로 1m 이동 후 과녁 최소 시도 (지시서 20회. docs/기기시험.md는 10회라고 적혀 있어 팀 확인 필요)
+  //   distanceTolM: 측정 거리 맞춤 허용 (4m 시험에 3.9m를 넣어도 같은 거리로 봄)
+  //   p36.movedDropPp: 이동 후 성공률이 이동 전보다 이 %p 넘게 떨어지면 미달
+  //   p4_3Engine: P4-3 권장 결정이 보는 엔진 (P3-6은 융합 기준)
+  criteria: {
+    engines: ['aim', 'gyro', 'cam', 'fused'],
+    targetMinN: 20,
+    movedMinN: 20,
+    distanceTolM: 0.25,
+    p17: { stillRmsPx: 4, stillDistanceM: 4, driftPct: 3, driftDistanceM: 3, targetRate: 0.85, targetDistancesM: [3, 5], latencyP95Ms: 120 },
+    p36: { targetRate: 0.9, targetDistancesM: [3, 5], movedDropPp: 10, longRecalibMax: 0, longLockRatio: 0.9, occlusionLockRatio: 0.8, occlusionPeople: 5, stillVsCamPct: 50 },
+    p4_3Engine: 'fused',
+  },
   // 테스트·시연용 폰 주소 옵션(?reset, ?hue)을 여는 토큰. 비워 두면 그 옵션은 아무도 못 쓴다.
   debugToken: env.DEBUG_TOKEN || '',
   // 디버그 토큰 확인(/api/debug-check) 시도 제한: IP별로 windowMs 동안 max회를 넘으면 429. 카운터는 clearMs마다 비운다.

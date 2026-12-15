@@ -526,6 +526,14 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       try { list = store.readMeasures(); } catch (e) { console.warn(`[measure] 읽기 실패 (${e.message})`); }
       ack?.({ ok: true, list: list.reverse().slice(0, cfg.measure.listMax) });
     });
+    // P4 AP: 결정 보드 자료. 판정은 운영자 화면이 public/shared/board.js로 한다 (Node 시험과 같은 코드)
+    socket.on('board', (_, ack) => {
+      const read = (what, fn) => { try { return fn(); } catch (e) { console.warn(`[board] ${what} 읽기 실패 (${e.message})`); return []; } };
+      const targets = read('과녁', () => store.readAllTargetTests()).map((r) => ({ t: r.t, src: r.src, success: !!r.success, distanceM: r.distanceM ?? null, moved: !!r.moved, deviceName: r.deviceName ?? null, engine: r.engine ?? null }));
+      const measures = read('측정 시험', () => store.readMeasures());
+      const sessions = read('참여 기록', () => store.readAllInputLogs()).filter((r) => r.latency?.p95 != null).map((r) => ({ t: r.t, engine: r.engine ?? null, deviceName: r.deviceName ?? null, p95: r.latency.p95 }));
+      ack?.({ ok: true, criteria: cfg.criteria, targets, measures, sessions });
+    });
     // P4 AO: 과녁 '옆으로 1m 이동 후' (켠 동안 시작한 시도에 moved: true)
     socket.on('targetMoved', (msg, ack) => {
       const on = gallery.setTargetMoved(!!msg?.on);

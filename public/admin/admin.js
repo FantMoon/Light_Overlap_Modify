@@ -3,6 +3,7 @@
 import { mountTabs } from './util.js';
 import { mountDevtests } from './devtests.js';
 import { mountMeasure } from './measure.js';
+import { mountBoard } from './board.js';
 const $ = (id) => document.getElementById(id);
 const short = (id) => id.slice(0, 8);
 const fmtMs = (ms) => (ms == null ? '∞ (작가)' : `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`);
@@ -40,7 +41,8 @@ function connect(password) {
 
 mountDevtests(ctx);
 mountMeasure(ctx);
-mountTabs();
+const board = mountBoard(ctx);
+mountTabs((name) => board.shown(name === 'board'));
 
 $('login').onsubmit = (e) => { e.preventDefault(); connect($('pw').value); };
 const saved = sessionStorage.getItem('gyeopbit.admin');

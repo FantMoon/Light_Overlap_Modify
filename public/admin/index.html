@@ -69,6 +69,16 @@
   #ms-msg { color: var(--pink); margin: 4px 0; min-height: 1em; }
   td details { font-size: 12px; white-space: normal; }
   .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  /* P4 AP: 결정 보드 */
+  td.bd-cell { white-space: normal; min-width: 150px; vertical-align: top; font-size: 13px; }
+  .v { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); margin-bottom: 2px; }
+  .v-pass { color: #1a8f47; border-color: #22b45a; }
+  .v-fail { color: #fff; background: var(--pink); border-color: var(--pink); }
+  .v-nodata, .v-na { color: var(--muted); }
+  #bd-p43 { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; }
+  .p43-note { font-size: 12px; font-weight: 700; color: var(--amber); }
+  .p43-title { font-size: 16px; }
+  .p43-table tr.on td { font-weight: 700; background: var(--bg); }
   select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
   textarea.out { width: 100%; min-height: 90px; font: 12px ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 8px; }
 </style>
@@ -89,6 +99,7 @@
       <button data-tab="ops">운영</button>
       <button data-tab="devtests">기기 시험</button>
       <button data-tab="measure">측정 시험</button>
+      <button data-tab="board">결정 보드</button>
     </nav>
     <span class="spacer"></span>
     <button id="btn-save">지금 저장</button>
@@ -254,6 +265,29 @@
         <thead><tr><th>날짜</th><th>시험</th><th>기종</th><th>엔진·등급</th><th>자세</th><th>거리 (m)</th><th>결과</th><th>표본</th><th>시간</th><th>상태</th></tr></thead>
         <tbody id="ms-table"></tbody>
       </table></div>
+    </section>
+  </main>
+
+  <!-- P4 AP: 결정 보드 (1/6 결정용, 참고) -->
+  <main data-tab="board" hidden>
+    <section class="wide">
+      <h2>결정 보드 <small>통과 기준 config.criteria = 계획서 P1-7·P3-6 · 과녁은 거리마다 최근 20회 (적으면 데이터 부족) · 측정 시험은 다 채운 최근 기록 · 지연은 최근 참여 1회</small></h2>
+      <div class="row">
+        <label class="field">기종 <select id="bd-device"></select></label>
+        <label class="field">프로젝터 확인 (P4-2) <select id="bd-projector"><option value="">확인 전</option><option value="pass">통과</option><option value="fail">미달</option></select></label>
+        <span class="muted" id="bd-note"></span>
+        <span class="spacer"></span>
+        <button id="bd-refresh">새로 고침</button>
+        <button id="bd-copy">결과 마크다운으로 복사</button>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr id="bd-head"></tr></thead>
+        <tbody id="bd-table"></tbody>
+      </table></div>
+      <p id="bd-still" class="muted"></p>
+      <div id="bd-p43"></div>
+      <p class="muted" id="bd-copied"></p>
+      <textarea id="bd-out" class="out" readonly hidden></textarea>
     </section>
   </main>
 </div>
