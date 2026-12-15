@@ -6,7 +6,7 @@
 //   node <프로젝트>/test/e2e/p1-gyro.e2e.mjs --playwright <임시폴더>/node_modules/playwright/index.mjs
 // 이미 받아 둔 크롬을 쓰려면 CHROME=<chrome 실행 파일 경로>.
 // 서버는 이 프로세스 안에서 임시 data 폴더·임의 포트로 켜고 끝나면 지운다.
-// 결과: 콘솔에 PASS/FAIL, docs/screenshots/calibration.png (두 사람 보정 링), 폰·운영자 화면 캡처는 임시 폴더에.
+// 결과: 콘솔에 PASS/FAIL, calibration.png (두 사람 보정 링, 기본은 임시 폴더 · --update-screenshots면 docs/screenshots), 폰·운영자 화면 캡처는 임시 폴더에.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,8 @@ const argPw = process.argv.indexOf('--playwright');
 const pwSpec = argPw > 0 ? pathToFileURL(path.resolve(process.argv[argPw + 1])).href : process.env.PLAYWRIGHT_MODULE || 'playwright';
 const { chromium } = await import(pwSpec);
 const HERE = fs.mkdtempSync(path.join(os.tmpdir(), 'gyeopbit-e2e-shots-'));
+const { docShotsDir } = await import('./shots.mjs');
+const DOCS = docShotsDir('p1'); // P5 AT-4
 const imp = (p) => import(pathToFileURL(path.join(ROOT, p)).href);
 const { config } = await imp('server/config.js');
 const { startServer } = await imp('server/app.js');
@@ -269,8 +271,7 @@ try {
     return r.some((x) => x.id === idA.slice(0, 8) && x.step === 1) && r.some((x) => x.id === idB.slice(0, 8) && x.step === 0) && r;
   }, 3000);
   check('표시 화면: 두 사람 보정 링이 각자 색·모서리로 (A 오른쪽 아래, B 왼쪽 위)', !!both, JSON.stringify(both));
-  fs.mkdirSync(path.join(ROOT, 'docs/screenshots'), { recursive: true });
-  await display.screenshot({ path: path.join(ROOT, 'docs/screenshots/calibration.png') });
+  await display.screenshot({ path: path.join(DOCS, 'calibration.png') });
   await B.screenshot({ path: path.join(HERE, 'phone-gcalib.png') });
   // A 마무리
   await A.evaluate(() => window.__sim.moveTo(20, -8, 500));

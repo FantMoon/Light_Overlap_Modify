@@ -1,7 +1,8 @@
 // 겹빛 P2 헤드리스 E2E: 크로미움 가짜 카메라(합성 Y4M)로 카메라 실험 엔진(?engine=cam)과 표식 띠를 확인한다.
-//   S0 표시 화면: camMode off면 표식 없음 → M 키로 뒤집기 → 운영자 auto로 표식 → G 키 보정 점 → docs/screenshots/markers.png
+//   S0 표시 화면: camMode off면 표식 없음 → M 키로 뒤집기 → 운영자 auto로 표식 → G 키 보정 점 → markers.png
 //   S1 표식이 보이는 고정 자세: 준비 화면 안내(권한 묻기 전) → 그리기 → 서버·표시 화면 커서가 정답 ±15px → 과녁 시험 cam 줄
-//      → ?debug=cam 화면 → docs/screenshots/debug-cam.png → 끝내기 → inputlog cam 수치
+//      → ?debug=cam 화면 → debug-cam.png → 끝내기 → inputlog cam 수치
+//   (문서용 캡처는 기본 임시 폴더, --update-screenshots면 docs/screenshots — P5 AT-4)
 //   S2 표식 1초 / 빈 화면 2초 되풀이: 첫 결과 전 그리기 잠금, 놓침 안내·전송 멈춤, 누른 채 놓치면 획 끝, 다시 눌러야 새 획
 //   S3 카메라 권한 없음: 자이로 → aim → 터치 폴백, fallbackFrom 'cam' + 이유
 //   운영자 camMode off: 그리던 cam 폰은 획을 끝내고 폴백('camMode-off'), 표시 화면 표식 사라짐
@@ -22,6 +23,8 @@ const argPw = process.argv.indexOf('--playwright');
 const pwSpec = argPw > 0 ? pathToFileURL(path.resolve(process.argv[argPw + 1])).href : process.env.PLAYWRIGHT_MODULE || 'playwright';
 const { chromium } = await import(pwSpec);
 const HERE = fs.mkdtempSync(path.join(os.tmpdir(), 'gyeopbit-e2e-cam-'));
+const { docShotsDir } = await import('./shots.mjs');
+const DOCS = docShotsDir('p2'); // P5 AT-4: 기본 임시 폴더, --update-screenshots면 docs/screenshots
 const imp = (p) => import(pathToFileURL(path.join(ROOT, p)).href);
 const { config } = await imp('server/config.js');
 const { startServer } = await imp('server/app.js');
@@ -178,8 +181,7 @@ try {
   await display.keyboard.press('g');
   m0 = await mk();
   check('표시 화면: G 키 → 보정 점 9개', m0.dots && (await display.evaluate(() => [...document.querySelectorAll('#calib-dots *')].filter((e) => e.offsetParent !== null).length)) >= 9, JSON.stringify(m0));
-  fs.mkdirSync(path.join(ROOT, 'docs/screenshots'), { recursive: true });
-  await display.screenshot({ path: path.join(ROOT, 'docs/screenshots/markers.png') });
+  await display.screenshot({ path: path.join(DOCS, 'markers.png') });
 
   // ── S1 폰 P: ?engine=cam, 표식이 보이는 고정 자세 ──
   const P = await openPhone(B1, 'P', { query: '?engine=cam', hue: 20 });
@@ -230,7 +232,7 @@ try {
   await sleep(1000);
   const dbgStats = await Dc.textContent('.cd-stats');
   check('?debug=cam: 표식 인식 OK · 처리 480 · 워커 예 · 수치', dbgOk && dbgStats.includes('처리 480') && dbgStats.includes('워커 예') && /ms \d/.test(dbgStats), dbgStats.split('\n').slice(0, 3).join(' | '));
-  await Dc.screenshot({ path: path.join(ROOT, 'docs/screenshots/debug-cam.png'), fullPage: true });
+  await Dc.screenshot({ path: path.join(DOCS, 'debug-cam.png'), fullPage: true });
   await Dc.locator('.cdebug button', { hasText: '카메라 끄기' }).click();
 
   // 끝내기 → inputlog cam 수치

@@ -85,7 +85,8 @@ export const config = {
   tunnel: { urlWaitMs: 30000, maxRestarts: 5, baseDelayMs: 2000, maxDelayMs: 30000, stableMs: 60000, registerWaitMs: 10000 },
   adminPassword: env.ADMIN_PASSWORD || 'gyeopbit',
   // 기기 시험 (P4 AN, 폰 ?test=device): 카메라를 재는 시간, 접속 하나당 보낼 수 있는 건수, 운영자 표에 보이는 최대 건수
-  devtest: { camMeasureMs: 10000, maxPerSocket: 20, listMax: 500 },
+  //  namesMax: 기기 시험 화면 '이전 기종 이름 고르기' 목록 길이 (P5 AT-1, 최근 것부터)
+  devtest: { camMeasureMs: 10000, maxPerSocket: 20, listMax: 500, namesMax: 60 },
   // 측정 시험 (P4 AO, 운영자 '측정 시험' 탭 → data/measure/날짜.jsonl)
   //   sendHz: 시험 중 폰 전송 고정 횟수/초 (0.5px 생략·하트비트 없음)
   //   stillMs·driftMs·longMs: 정지 떨림·흐름·10분 시험 길이 (가림은 운영자가 끝냄)
@@ -101,8 +102,12 @@ export const config = {
   //   distanceTolM: 측정 거리 맞춤 허용 (4m 시험에 3.9m를 넣어도 같은 거리로 봄)
   //   p36.movedDropPp: 이동 후 성공률이 이동 전보다 이 %p 넘게 떨어지면 미달
   //   p4_3Engine: P4-3 권장 결정이 보는 엔진 (P3-6은 융합 기준)
+  //   postureSplit: 쥐는 자세(top 윗변 / back 사진 자세)로 열을 나누는 엔진 (P5 AT-2). gyro → gyro·top, gyro·back
+  //   offBasis: camMode off 권장(·현장 대기)의 근거 열. off면 관객은 윗변 자세 자이로로 그린다
   criteria: {
     engines: ['aim', 'gyro', 'cam', 'fused'],
+    postureSplit: ['gyro'],
+    offBasis: 'gyro·top',
     targetMinN: 20,
     movedMinN: 20,
     distanceTolM: 0.25,

@@ -8,7 +8,7 @@
 //
 // 옵션: --port <번호>  (서버 포트, 기본 PORT 환경변수 또는 config.js)
 //       --verbose      (cloudflared 출력을 그대로 보여 준다)
-//       --env-file <파일>  (AQ: 설정 파일. 이미 있는 환경변수가 이긴다)
+//       --config <파일>  (AQ·P5 AT-3: 설정 파일. 이미 있는 환경변수가 이긴다. 예전 이름 --env-file도 받음)
 //       그 밖의 인자는 cloudflared에 그대로 넘긴다 (예: --protocol http2)
 // 시험용: 환경변수 CLOUDFLARED에 실행 파일(또는 .mjs/.js 가짜 스크립트) 경로를 주면 그것을 쓴다.
 //
@@ -289,7 +289,8 @@ function parseArgs(argv) {
     else if (a === '--verbose') o.verbose = true;
     else if (a === '--port') o.port = Number(argv[++i]);
     else if (a.startsWith('--port=')) o.port = Number(a.slice(7));
-    else if (a === '--env-file') o.envFile = argv[++i];
+    else if (a === '--config' || a === '--env-file') o.envFile = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '';
+    else if (a.startsWith('--config=')) o.envFile = a.slice(9);
     else if (a.startsWith('--env-file=')) o.envFile = a.slice(11);
     else o.pass.push(a);
   }
@@ -351,12 +352,14 @@ async function main() {
   }
 
   // 2) 설정 읽기 (env 파일 → config.js). config.js는 읽을 때 환경변수를 보므로 동적으로 부른다.
-  if (opt.envFile) {
-    const { loadEnvFile } = await import(serverUrl('envfile.js'));
+  if (opt.envFile != null) {
+    const { loadEnvFile, configFileHelp } = await import(serverUrl('envfile.js'));
+    const abs = opt.envFile ? path.resolve(opt.envFile) : '';
     try {
-      loadEnvFile(path.resolve(opt.envFile));
+      if (!opt.envFile) throw Object.assign(new Error('no path'), { code: 'NOPATH' });
+      loadEnvFile(abs);
     } catch (e) {
-      console.error(`설정 파일을 읽지 못했습니다: ${opt.envFile} (${e.code || e.message})\n  예: config/tokyo.env.example을 config/tokyo.env로 복사해 값을 채우세요`);
+      console.error(configFileHelp(opt.envFile, abs, e).replaceAll('npm start --', 'npm run dev:phone --'));
       process.exit(1);
     }
   }

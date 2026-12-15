@@ -6,7 +6,9 @@
 //   data/inputlog/YYYY-MM-DD.jsonl        참여 1회 = 1줄 (입력 방식·지연 요약. 사진·영상·얼굴 정보 없음)
 //   data/targettest/YYYY-MM-DD.jsonl      과녁 테스트 시도 1회 = 1줄
 //   data/devicetests.jsonl                폰 ?test=device 결과 1건 = 1줄 (P4 AN. 숫자·짧은 글자만, 사진·영상·얼굴 없음)
+//   data/devices.json                     clientId → 기종 이름 (P5 AT-1. 기기 시험을 보낼 때 기억, 재접속하면 폰에 알려 준다)
 //   data/measure/YYYY-MM-DD.jsonl         측정 시험 1회 = 1줄 (P4 AO. 결과 숫자만, 좌표 표본·사진·영상 없음)
+//   data/measure/notes.jsonl              10분 시험에 운영자가 적은 배터리 %·발열 (P5 AT-5. 기록 줄은 고치지 않고 따로 덧붙임)
 import fs from 'node:fs';
 import path from 'node:path';
 import { needsLayoutUpgrade, upgradeLayout } from './layout.js';
@@ -23,6 +25,7 @@ export function createStore(cfg) {
   const inputLogDir = path.join(cfg.dataDir, 'inputlog');
   const targetTestDir = path.join(cfg.dataDir, 'targettest');
   const deviceTestFile = path.join(cfg.dataDir, 'devicetests.jsonl');
+  const devicesFile = path.join(cfg.dataDir, 'devices.json');
   const measureDir = path.join(cfg.dataDir, 'measure');
   const currentFile = path.join(canvasDir, 'current.json');
   for (const dir of [canvasDir, dailyDir, archiveDir, snapDir]) fs.mkdirSync(dir, { recursive: true });
@@ -159,6 +162,21 @@ export function createStore(cfg) {
       fs.appendFileSync(deviceTestFile, JSON.stringify(record) + '\n');
       return deviceTestFile;
     },
+    /** clientId → 기종 이름 (P5 AT-1). { clients: { [clientId]: { name, t } } }. 없거나 깨졌으면 빈 것 */
+    readDevices() {
+      try {
+        const d = readJson(devicesFile);
+        return d && typeof d.clients === 'object' && d.clients ? d : { clients: {} };
+      } catch (e) {
+        if (e.code !== 'ENOENT') console.warn(`[저장] devices.json 읽기 실패 (${e.message}) → 빈 목록으로 시작`);
+        return { clients: {} };
+      }
+    },
+    writeDevices(data) {
+      fs.mkdirSync(cfg.dataDir, { recursive: true });
+      writeAtomic(devicesFile, JSON.stringify(data));
+      return devicesFile;
+    },
     /** 아무 jsonl 파일 (설정 변경 이력 등). 없으면 빈 목록 */
     readJsonlFile: (file) => readJsonl(file),
     /** 기기 시험 전부 (파일 순서 = 오래된 것부터) */
@@ -166,7 +184,21 @@ export function createStore(cfg) {
     /** 측정 시험 (P4 AO): data/measure/날짜.jsonl */
     appendMeasure: (record) => appendLine(measureDir, record),
     /** 측정 시험 전부 (오래된 것부터). days > 0이면 최근 그만큼의 날만 */
-    readMeasures: (days = 0) => readDatedJsonl(measureDir, days),
+    readMeasures(days = 0) {
+      const list = readDatedJsonl(measureDir, days);
+      // P5 AT-5: 운영자 메모를 기록의 operator 칸으로 (같은 기록이면 마지막 메모)
+      const notes = new Map(readJsonl(path.join(measureDir, 'notes.jsonl')).map((n) => [n.id, n]));
+      if (!notes.size) return list;
+      return list.map((r) => {
+        const n = notes.get(r.id);
+        return n ? { ...r, operator: { batteryStartPct: n.batteryStartPct ?? null, batteryEndPct: n.batteryEndPct ?? null, heat: n.heat ?? null, t: n.t } } : r;
+      });
+    },
+    /** 측정 기록에 운영자 메모 덧붙이기 (P5 AT-5) */
+    appendMeasureNote(note) {
+      fs.mkdirSync(measureDir, { recursive: true });
+      fs.appendFileSync(path.join(measureDir, 'notes.jsonl'), JSON.stringify(note) + '\n');
+    },
     /** 참여 기록 전부 (결정 보드 지연, P4 AP). days > 0이면 최근 그만큼의 날만 */
     readAllInputLogs: (days = 0) => readDatedJsonl(inputLogDir, days),
     /** 과녁 기록 전부 (결정 보드, P4 AP). days > 0이면 최근 그만큼의 날만 */

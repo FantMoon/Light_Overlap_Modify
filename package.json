@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.js",
+    "start:tokyo": "node server/index.js --config config/tokyo.env",
     "dev": "node --watch server/index.js",
     "dev:phone": "node scripts/tunnel.mjs --serve",
     "tunnel": "node scripts/tunnel.mjs",

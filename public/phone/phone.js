@@ -926,8 +926,10 @@ socket.on('connect', () => {
   $('offline').hidden = true;
   aimSend.key = null; // 재접속하면 서버가 모를 수 있으니 조준 상태를 다시 보낸다
   // ua는 입력 기록(inputlog)에서 기기별 정확도·지연을 나눠 보려고 보낸다 (160자까지)
-  socket.emit('hello', { clientId, lang: getLang(), ua: navigator.userAgent.slice(0, 160) }, ({ status, engine, camMode: camModeIn } = {}) => {
+  socket.emit('hello', { clientId, lang: getLang(), ua: navigator.userAgent.slice(0, 160) }, ({ status, engine, camMode: camModeIn, deviceName } = {}) => {
     if (isEngineChoice(engine)) serverEngine = engine; // 서버 기본 엔진 (새로 시작하는 참여에 쓴다)
+    // P5 AT-1: 전에 기기 시험에서 적은 기종 이름을 서버가 기억하고 있으면 (이 폰 저장소가 비었을 때) 되살린다
+    if (typeof deviceName === 'string' && deviceName && !store.get('deviceName')) store.set('deviceName', deviceName.slice(0, 40));
     if (camModeIn === 'off' || camModeIn === 'auto') camMode = camModeIn;
     renderJoinPrivacy();
     if (deviceTest) return; // 기기 시험: 참여 상태로 화면을 옮기지 않는다

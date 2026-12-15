@@ -11,7 +11,7 @@
 //
 // npm test에는 들어가지 않는다 (playwright는 프로젝트 의존성이 아니다). P1~P3 E2E와 같은 방법으로 돌린다:
 //   node <프로젝트>/test/e2e/p4-field.e2e.mjs --playwright <임시폴더>/node_modules/playwright/index.mjs
-// 서버는 이 프로세스 안에서 임시 data 폴더·임의 포트로 켜고 끝나면 지운다. 문서용 캡처만 docs/screenshots에.
+// 서버는 이 프로세스 안에서 임시 data 폴더·임의 포트로 켜고 끝나면 지운다. 문서용 캡처는 기본 임시 폴더, --update-screenshots면 docs/screenshots (P5 AT-4).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,7 +31,8 @@ const { DOC_COLUMNS } = await imp('public/shared/devicetest.js');
 const CHROME = process.env.CHROME || undefined;
 const DISPLAY_TOKEN = 'e2e-display';
 const ADMIN_PASSWORD = 'e2e-admin';
-const SHOTS = path.join(ROOT, 'docs', 'screenshots');
+const { docShotsDir } = await import('./shots.mjs');
+const SHOTS = docShotsDir('p4'); // P5 AT-4: 기본 임시 폴더, --update-screenshots면 docs/screenshots
 const origLog = console.log;
 const out = (...a) => origLog(...a);
 
@@ -208,7 +209,7 @@ try {
     <img src="${b64(phoneShot)}" style="width:390px;border-radius:18px;box-shadow:0 4px 18px rgba(0,0,0,.15)">
     <img src="${b64(adminShot)}" style="width:860px;border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.15)"></body>`);
   await comb.screenshot({ path: path.join(SHOTS, 'device-test.png'), fullPage: true });
-  check('D 캡처 docs/screenshots/device-test.png', fs.existsSync(path.join(SHOTS, 'device-test.png')));
+  check('D 캡처 device-test.png', fs.existsSync(path.join(SHOTS, 'device-test.png')));
 
   // ── R(AR-2): 표시 화면이 한 번도 안 붙어 스냅샷이 없음 → 깨진 그림 대신 안내 ──
   await admin.click('#tabs button[data-tab="ops"]');
@@ -281,7 +282,7 @@ try {
   await admin.setViewportSize({ width: 1280, height: 1150 });
   await admin.evaluate(() => { document.getElementById('bd-out').hidden = true; document.getElementById('bd-copied').textContent = ''; window.scrollTo(0, 0); });
   await admin.screenshot({ path: path.join(SHOTS, 'decision-board.png'), fullPage: true });
-  check('B 캡처 docs/screenshots/decision-board.png', fs.existsSync(path.join(SHOTS, 'decision-board.png')));
+  check('B 캡처 decision-board.png', fs.existsSync(path.join(SHOTS, 'decision-board.png')));
   await admin.setViewportSize({ width: 1280, height: 900 });
 
   // ── T: 고급 설정 → 새 참여부터 ──

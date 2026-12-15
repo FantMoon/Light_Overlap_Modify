@@ -1,7 +1,7 @@
 // 운영자 '결정 보드' 탭 (P4 AP): 항목 × 엔진 판정, 기종 거르기, P4-3 권장 결정(참고용), 마크다운 복사.
 // 판정은 public/shared/board.js (Node 시험과 같은 코드). 자료는 서버 'board' (과녁·측정 시험·참여 기록 파일).
 import { $, esc, copyText } from './util.js';
-import { buildBoard, boardMarkdown, VERDICT_LABEL, DECISION_LABEL, BOARD_NOTE } from '/shared/board.js';
+import { buildBoard, boardMarkdown, VERDICT_LABEL, DECISION_LABEL, BOARD_NOTE, POSTURE_LABEL } from '/shared/board.js';
 
 const PROJECTOR_KEY = 'gyeopbit.board.projector'; // 프로젝터 확인(P4-2)은 이 브라우저에만 남는다 (보드는 참고용)
 
@@ -18,8 +18,9 @@ export function mountBoard(ctx) {
     const projector = $('bd-projector').value || null;
     board = buildBoard({ ...data, device, projector });
     $('bd-device').innerHTML = `<option value="">전체 (${board.devices.length})</option>${board.devices.map((n) => `<option ${n === device ? 'selected' : ''}>${esc(n)}</option>`).join('')}`;
-    const engines = data.criteria.engines;
-    $('bd-head').innerHTML = `<th>계획</th><th>항목</th><th>통과 기준</th>${engines.map((e) => `<th>${esc(e)}</th>`).join('')}`;
+    // P5 AT-2: 열 = 엔진, gyro는 쥐는 자세로 나눔 (gyro·top 윗변 / gyro·back 사진 자세 / gyro·? 자세 기록 없음)
+    const engines = board.columns.map((c) => c.key);
+    $('bd-head').innerHTML = `<th>계획</th><th>항목</th><th>통과 기준</th>${board.columns.map((c) => `<th${c.posture ? ` title="${esc(POSTURE_LABEL[c.posture])}"` : ''}>${esc(c.key)}${c.posture ? `<br><small class="muted">${esc(POSTURE_LABEL[c.posture])}</small>` : ''}</th>`).join('')}`;
     const many = !device && board.devices.length > 1;
     $('bd-table').innerHTML = board.items.map((it) => `<tr>
       <td>${esc(it.plan)}</td>
@@ -41,14 +42,16 @@ export function mountBoard(ctx) {
       <div class="p43-note">${esc(BOARD_NOTE)}</div>
       <div class="p43-title">P4-3 권장: <b>${p.decision ? esc(DECISION_LABEL[p.decision]) : '아직 권장할 수 없음'}</b> <small class="muted">(${esc(p.engine)} 기준${device ? ` · ${esc(device)}만` : ' · 전체 기종'})</small></div>
       <div>이유: ${esc(p.reasons.join(', ') || '–')}</div>
+      ${p.fallback ? `<div>끌 때 근거 (${esc(p.fallback.column)}, P1-7): ${p.fallback.rows.map((x) => `${esc(x.name)} <span class="v v-${x.verdict}">${VERDICT_LABEL[x.verdict]}</span>`).join(' · ')}</div>` : ''}
       ${p.missing.length ? `<div class="muted">데이터 부족: ${esc(p.missing.join(', '))}</div>` : ''}
       ${p.uncovered ? `<div class="muted">주의: ${esc(p.uncovered)}</div>` : ''}
       <table class="p43-table"><thead><tr><th>결과 (계획서 P4-3)</th><th>결정</th></tr></thead><tbody>
         <tr class="${p.decision === 'auto' ? 'on' : ''}"><td>P3-6 모두 통과 + 프로젝터 확인 통과</td><td>camMode: auto</td></tr>
         <tr class="${p.decision === 'standby' ? 'on' : ''}"><td>과녁·10분 시험은 통과, 가림이나 일부 기종 미달</td><td>auto로 가되 운영자가 현장에서 끌 수 있게 대기</td></tr>
-        <tr class="${p.decision === 'off' ? 'on' : ''}"><td>과녁 시험 미달 또는 프로젝터 미달</td><td>camMode: off (자이로로 진행)</td></tr>
+        <tr class="${p.decision === 'off' ? 'on' : ''}"><td>과녁 시험 미달 또는 프로젝터 미달</td><td>camMode: off (윗변 자세 자이로 gyro·top으로 진행)</td></tr>
       </tbody></table>`;
-    $('bd-note').textContent = `과녁 ${data.targets.length} · 측정 시험 ${data.measures.length} · 참여 기록 ${data.sessions.length}`;
+    $('bd-note').textContent = `과녁 ${data.targets.length} · 측정 시험 ${data.measures.length} · 참여 기록 ${data.sessions.length}`
+      + (board.unknownPosture ? ` · gyro 자세 기록 없음 ${board.unknownPosture}건 (P5 전 기록, gyro·? 열 — 판정 근거로 쓰지 않음)` : '');
   }
 
   const load = () => ctx.socket?.connected && ctx.socket.emit('board', null, (r) => { if (r?.ok) { data = r; render(); } });

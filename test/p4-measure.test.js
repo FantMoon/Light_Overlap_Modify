@@ -123,7 +123,7 @@ test('기록 글자·CSV: 결과 한 줄, 상태, CSV 머리와 칸 수가 같�
   const csv = measuresCsv([rec]).trim().split('\n');
   assert.equal(csv[0], MEASURE_CSV_HEAD.join(','));
   assert.ok(csv[1].includes('"아이폰 13, 민수"'), '쉼표가 든 기종 이름은 따옴표');
-  assert.ok(csv[1].endsWith('1분 29.8Hz 480 12ms 88%'));
+  assert.ok(csv[1].endsWith('1분 29.8Hz 480 12ms 88%,,,'), 'P5 AT-5: 분당 줄 뒤에 운영자 배터리·발열 세 칸 (비어 있음)');
   assert.equal(measureText({ kind: 'occlusion', result: { states: null } }), '융합 상태 없음 (융합 엔진이 아님)');
 });
 

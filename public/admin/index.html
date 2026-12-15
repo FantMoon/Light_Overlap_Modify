@@ -68,6 +68,10 @@
   .tabs button.on { color: #fff; background: var(--ink); border-color: var(--ink); }
   #ms-live { padding: 10px 12px; border: 1px solid var(--blue); border-radius: 10px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
   #ms-msg { color: var(--pink); margin: 4px 0; min-height: 1em; }
+  /* P5 AT-5: 10분 시험 배터리·발열 */
+  #ms-note { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; display: grid; gap: 8px; }
+  #ms-note .row { gap: 10px; }
+  #ms-note .field input { width: 64px; }
   td details { font-size: 12px; white-space: normal; }
   .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
   /* P4 AQ: 고급 설정 */
@@ -287,6 +291,20 @@
       <p class="muted" id="ms-howto"></p>
       <div id="ms-live" hidden></div>
       <p id="ms-msg"></p>
+      <div id="ms-note" hidden>
+        <div><b>10분 연속 기록에 적기</b> <span class="muted" id="ms-note-who"></span></div>
+        <div class="row">
+          <label class="field">배터리 시작 <input id="ms-note-b0" type="number" min="0" max="100" step="1" inputmode="numeric"> %</label>
+          <label class="field">끝 <input id="ms-note-b1" type="number" min="0" max="100" step="1" inputmode="numeric"> %</label>
+          <span class="field">발열
+            <span class="seg" id="ms-note-heat"><button data-heat="none">없음</button><button data-heat="mild">약간</button><button data-heat="hot">뜨거움</button></span>
+          </span>
+          <span class="spacer"></span>
+          <button id="ms-note-save" class="on">저장</button>
+          <button id="ms-note-close">닫기</button>
+        </div>
+        <div class="muted" id="ms-note-hint"></div>
+      </div>
       <h3>기록 <span class="muted" style="font-weight:400">· 최신부터 · 결정 보드는 다 채운 기록만 씀</span></h3>
       <div class="row">
         <label class="field">기종 <select id="ms-filter"></select></label>

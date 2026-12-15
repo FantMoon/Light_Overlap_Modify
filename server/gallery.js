@@ -418,6 +418,7 @@ export class Gallery {
           moved: this.targetMoved, // P4 AO: 옆으로 1m 이동 후 시험
           tier: this.tierOf(p),
           deviceName: p.input?.deviceName ?? null,
+          posture: p.input?.posture ?? null, // P5 AT-2: 쥐는 자세 (결정 보드 gyro·top/back)
           startedAt: this.now(),
           endedAt: null,
           target: { ...this.target },
@@ -553,6 +554,7 @@ export class Gallery {
       moved: info.moved === true,
       tier: info.tier ?? null,
       deviceName: info.deviceName ?? null,
+      posture: info.posture ?? null, // P5 AT-2: 'top' | 'back' | null(터치)
     };
     this.targetResults.push(rec);
     if (this.targetResults.length > this.tt.keep) this.targetResults.shift();

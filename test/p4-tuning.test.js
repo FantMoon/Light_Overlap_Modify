@@ -237,10 +237,15 @@ test('현장 설정 묶음: config/tokyo.env.example에 필요한 키, env 파�
   assert.equal(envFileArg(['--env-file', 'a.env']), 'a.env');
   assert.equal(envFileArg(['--x', '--env-file=b.env']), 'b.env');
   assert.equal(envFileArg([]), null);
+  // P5 AT-3: 우리 옵션 이름 --config (Node가 가로채지 않음). 파일 이름이 빠지면 ''
+  assert.equal(envFileArg(['--config', 'c.env']), 'c.env');
+  assert.equal(envFileArg(['--config=d.env']), 'd.env');
+  assert.equal(envFileArg(['--config']), '');
+  assert.equal(envFileArg(['--config', '--verbose']), '');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('node server/index.js --env-file: config.js가 env 파일 값을 읽은 채로 켜짐, 없는 파일은 안내 후 종료', async (t) => {
+test('node server/index.js --config: config.js가 설정 파일 값을 읽은 채로 켜짐, 없는 파일·빠진 경로는 한국어 안내 후 exit 1 (P5 AT-3)', async (t) => {
   const dir = tmp();
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'site.env');
@@ -248,7 +253,7 @@ test('node server/index.js --env-file: config.js가 env 파일 값을 읽은 채
   const env = { ...process.env };
   for (const k of ['PORT', 'DISPLAY_TOKEN', 'DATA_DIR', 'CAM_MODE', 'NODE_ENV', 'PUBLIC_URL']) delete env[k];
   const run = (args) => spawn(process.execPath, ['server/index.js', ...args], { cwd: new URL('.', ROOT), env, stdio: ['ignore', 'pipe', 'pipe'] });
-  const child = run(['--env-file', file]);
+  const child = run(['--config', file]);
   let out = '';
   child.stdout.on('data', (b) => { out += b; });
   child.stderr.on('data', (b) => { out += b; });
@@ -259,10 +264,23 @@ test('node server/index.js --env-file: config.js가 env 파일 값을 읽은 채
   assert.match(out, /카메라 auto\(환경변수\)/);
   assert.ok(!out.includes('from-env-file') || !/\[env\].*from-env-file/.test(out), '값은 [env] 줄에 찍지 않음');
   child.kill();
-  const missing = run(['--env-file', path.join(dir, 'none.env')]);
-  let err = '';
-  missing.stderr.on('data', (b) => { err += b; });
-  const code = await new Promise((r) => missing.on('exit', r));
-  // Node 22+는 스크립트 뒤의 --env-file도 파일이 있는지 먼저 보고, 없으면 스스로 'not found'로 끝낸다 (exit 9). 그 밖의 버전은 이 서버의 안내 (exit 1)
-  assert.ok((code === 1 && /설정 파일을 읽지 못했습니다: .*none\.env \(ENOENT\)/.test(err)) || (code === 9 && /none\.env: not found/.test(err)), `${code} ${err}`);
+  const exitOf = async (args) => {
+    const c = run(args);
+    let err = '';
+    c.stderr.on('data', (b) => { err += b; });
+    const code = await new Promise((r) => c.on('exit', r));
+    return { code, err };
+  };
+  // 없는 파일: Node가 아니라 서버 코드가 한국어로 안내하고 끝낸다 (Node --env-file에 기대지 않음)
+  const missing = await exitOf(['--config', path.join(dir, 'none.env')]);
+  assert.equal(missing.code, 1, missing.err);
+  assert.match(missing.err, /설정 파일을 읽지 못해 서버를 켜지 않았습니다: .*none\.env/);
+  assert.match(missing.err, /이유: 파일이 없습니다/);
+  assert.match(missing.err, /config\/tokyo\.env\.example을 config\/tokyo\.env로 복사/);
+  const noPath = await exitOf(['--config']);
+  assert.equal(noPath.code, 1);
+  assert.match(noPath.err, /--config 뒤에 설정 파일 경로가 없습니다/);
+  const folder = await exitOf(['--config', dir]);
+  assert.equal(folder.code, 1);
+  assert.match(folder.err, /이유: 폴더입니다/);
 });

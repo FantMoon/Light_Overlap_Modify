@@ -37,7 +37,7 @@ npm run dev:phone
 - 임시 터널 주소는 실행할 때마다 바뀌고 가동을 보장하지 않습니다. 끊기면 5번까지 다시 열고 QR을 새 주소로 바꿉니다. 이미 들어와 있던 폰은 새 QR로 다시 들어와야 합니다.
 - 서버가 이미 켜져 있으면 터널만 붙입니다: `npm run tunnel` (서버와 같은 `ADMIN_PASSWORD`를 줌).
 - 3000번 포트를 이미 쓰고 있으면 `npm run dev:phone -- --port 3001`. cloudflared 출력까지 보려면 `-- --verbose`.
-- 현장 값을 파일 하나로 줄 때: `npm run dev:phone -- --env-file config/tokyo.env` (아래 '설정 파일').
+- 현장 값을 파일 하나로 줄 때: `npm run dev:phone -- --config config/tokyo.env` (아래 '설정 파일').
 - 전시장에서 터널 대신 직접 HTTPS를 여는 방법은 [`docs/현장_HTTPS.md`](docs/현장_HTTPS.md)에 있습니다.
 
 ### PC 한 대로만 확인하기
@@ -293,18 +293,19 @@ aim과 gyro(그리고 cam)를 비교할 때는 같은 사람·같은 폰·같은
 | `TZ_NAME` | `Asia/Seoul` | 날짜별 파일(daily, snapshots, inputlog, targettest)의 기준 시간대 |
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` | (없음) | 넣으면 소셜 로그인으로 색 저장 기능이 켜짐 |
 
-### 설정 파일 (`--env-file`, P4)
+### 설정 파일 (`--config`, P4·P5)
 
 현장 값을 파일 하나에 모읍니다 (계획서 P5-1). `config/tokyo.env.example`을 `config/tokyo.env`로 복사해 채웁니다 (`config/*.env`는 저장소에 올리지 않음).
 
 ```bash
-npm start -- --env-file config/tokyo.env
-npm run dev:phone -- --env-file config/tokyo.env
+npm run start:tokyo                              # = npm start -- --config config/tokyo.env
+npm run dev:phone -- --config config/tokyo.env
 ```
 
 - 줄마다 `이름=값` (`#` 주석, 따옴표, `export ` 앞머리 가능). 터미널에 이미 있는 환경변수가 파일보다 먼저입니다. 값은 로그에 찍지 않습니다.
 - 들어 있는 것: `PUBLIC_URL`, `ADMIN_PASSWORD`, `DISPLAY_TOKEN`, `CAM_MODE`, `AIM_ENGINE`, `PHYSICAL_WIDTH_M`, `HTTPS_CERT`/`HTTPS_KEY`, `HTTP_REDIRECT_PORT`, `NODE_ENV=production`, `PORT`. 예시 파일은 비밀값이 비어 있어서 채우지 않으면 운영 모드 검사에 걸려 켜지지 않습니다.
-- 파일이 없거나 못 읽으면 이유를 찍고 켜지지 않습니다. Node 20.6 이상이면 `node --env-file=config/tokyo.env server/index.js`도 됩니다.
+- 파일이 없거나 못 읽으면 서버가 한국어로 이유(찾아본 경로, 할 일)를 찍고 켜지지 않습니다 (exit 1).
+- (P5) `--env-file`은 쓰지 마세요. Node 자신의 옵션이라 Node 22 이상은 스크립트 뒤에 써도 가로채서, 파일이 없으면 우리 안내 대신 `node.exe: … not found`(영어)로 끝납니다. 예전 명령을 위해 파일이 있으면 읽기는 합니다.
 - 융합 수치 같은 고급 설정은 이 파일이 아니라 운영자 화면 '고급 설정'에서 바꾸고 '현재 설정 내보내기'로 JSON을 따로 남깁니다.
 
 ### 융합 수치 (`server/config.js`의 `fusion`, P3)
@@ -357,7 +358,9 @@ npm run dev:phone -- --env-file config/tokyo.env
 npm test
 ```
 
-자이로 엔진 브라우저 E2E(`test/e2e/p1-gyro.e2e.mjs`)는 `npm test`에 들어가지 않습니다. Playwright를 프로젝트 의존성에 넣지 않으려고, 프로젝트 밖 임시 폴더에 설치해서 돌립니다. 합성 센서 이벤트로 폰 여러 대를 흉내 내며, 끝나면 `docs/screenshots/calibration.png`를 다시 만듭니다.
+자이로 엔진 브라우저 E2E(`test/e2e/p1-gyro.e2e.mjs`)는 `npm test`에 들어가지 않습니다. Playwright를 프로젝트 의존성에 넣지 않으려고, 프로젝트 밖 임시 폴더에 설치해서 돌립니다. 합성 센서 이벤트로 폰 여러 대를 흉내 내며, 끝나면 `calibration.png`를 찍습니다.
+
+(P5) 모든 E2E의 문서용 캡처는 기본으로 **임시 폴더**에 씁니다 (끝에 경로를 찍음). E2E를 돌려도 `docs/screenshots`가 바뀌지 않습니다. 문서 그림을 새로 찍을 때만 끝에 `--update-screenshots`를 붙입니다.
 
 ```bash
 mkdir ../gyeopbit-e2e && cd ../gyeopbit-e2e && npm init -y && npm i playwright && npx playwright install chromium
@@ -367,19 +370,19 @@ mkdir ../gyeopbit-e2e && cd ../gyeopbit-e2e && npm init -y && npm i playwright &
 node <프로젝트 경로>/test/e2e/p1-gyro.e2e.mjs --playwright node_modules/playwright/index.mjs
 ```
 
-카메라 E2E(`test/e2e/p2-camera.e2e.mjs`, P2)도 같은 방법으로 돌립니다. 합성 도구(`test/helpers/synth-cam.js`)로 표식이 보이는 Y4M 영상을 만들어 크로미움 가짜 카메라(`--use-fake-device-for-media-stream --use-file-for-fake-video-capture`)에 넣고, 표식 띠(M 키·카메라 모드), `?engine=cam` 커서 위치(정답 ±15px), 놓침·폴백, `?debug=cam`을 확인합니다. 끝나면 `docs/screenshots/markers.png`, `debug-cam.png`를 다시 만듭니다.
+카메라 E2E(`test/e2e/p2-camera.e2e.mjs`, P2)도 같은 방법으로 돌립니다. 합성 도구(`test/helpers/synth-cam.js`)로 표식이 보이는 Y4M 영상을 만들어 크로미움 가짜 카메라(`--use-fake-device-for-media-stream --use-file-for-fake-video-capture`)에 넣고, 표식 띠(M 키·카메라 모드), `?engine=cam` 커서 위치(정답 ±15px), 놓침·폴백, `?debug=cam`을 확인합니다. 끝나면 `markers.png`, `debug-cam.png`를 찍습니다 (`--update-screenshots`면 docs/screenshots에).
 
 ```bash
 node <프로젝트 경로>/test/e2e/p2-camera.e2e.mjs --playwright node_modules/playwright/index.mjs
 ```
 
-융합 E2E(`test/e2e/p3-fusion.e2e.mjs`, P3)도 같은 방법으로 돌립니다. 가짜 카메라(표식이 보이는 정지 Y4M, 표식이 없는 벽 Y4M)와 사진 자세 합성 동작 센서(iOS 권한 함수 포함)로 등급 T1·T2·T3·T4, 탭 한 번 권한, 보정 탭 없이 LOCKED(커서 정답 ±20px), FALLBACK·가운데 1점·2초 재시도, 카메라 없이 그리기, 권한 거부(T3, 문구), camMode off 폴백, 운영자 등급 표·분포, `?debug=fusion`, 입력 기록을 확인합니다. 끝나면 `docs/screenshots/fusion-phone.png`, `admin-tiers.png`를 다시 만듭니다.
+융합 E2E(`test/e2e/p3-fusion.e2e.mjs`, P3)도 같은 방법으로 돌립니다. 가짜 카메라(표식이 보이는 정지 Y4M, 표식이 없는 벽 Y4M)와 사진 자세 합성 동작 센서(iOS 권한 함수 포함)로 등급 T1·T2·T3·T4, 탭 한 번 권한, 보정 탭 없이 LOCKED(커서 정답 ±20px), FALLBACK·가운데 1점·2초 재시도, 카메라 없이 그리기, 권한 거부(T3, 문구), camMode off 폴백, 운영자 등급 표·분포, `?debug=fusion`, 입력 기록을 확인합니다. 끝나면 `fusion-phone.png`, `admin-tiers.png`를 찍습니다 (`--update-screenshots`면 docs/screenshots에).
 
 ```bash
 node <프로젝트 경로>/test/e2e/p3-fusion.e2e.mjs --playwright node_modules/playwright/index.mjs
 ```
 
-P4 E2E(`test/e2e/p4-field.e2e.mjs`)도 같은 방법으로 돌립니다. 폰 `?test=device`(탭 한 번 권한, 카메라 10초, 보내기, 운영자 표·복사), 운영자 현재 캔버스 빈 안내, 측정 시험(시험 중 30Hz 고정 전송, 기록 필드, 끝나면 보통 전송), 결정 보드(심어 둔 기록으로 통과·미달·데이터 부족, P4-3 권장, 마크다운 복사), 고급 설정(범위 밖 거절, 그리는 중인 폰은 다음 참여부터, 새 폰은 바로, 변경 이력), aim 자세 안내 한 줄을 확인합니다. 끝나면 `docs/screenshots/device-test.png`, `decision-board.png`를 다시 만듭니다.
+P4 E2E(`test/e2e/p4-field.e2e.mjs`)도 같은 방법으로 돌립니다. 폰 `?test=device`(탭 한 번 권한, 카메라 10초, 보내기, 운영자 표·복사), 운영자 현재 캔버스 빈 안내, 측정 시험(시험 중 30Hz 고정 전송, 기록 필드, 끝나면 보통 전송), 결정 보드(심어 둔 기록으로 통과·미달·데이터 부족, P4-3 권장, 마크다운 복사), 고급 설정(범위 밖 거절, 그리는 중인 폰은 다음 참여부터, 새 폰은 바로, 변경 이력), aim 자세 안내 한 줄을 확인합니다. 끝나면 `device-test.png`, `decision-board.png`를 찍습니다 (`--update-screenshots`면 docs/screenshots에).
 
 ```bash
 node <프로젝트 경로>/test/e2e/p4-field.e2e.mjs --playwright node_modules/playwright/index.mjs

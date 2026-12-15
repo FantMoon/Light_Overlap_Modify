@@ -18,6 +18,8 @@ const CSS = `
 .devtest h1 { font-size: 22px; margin: 0 0 4px; }
 .devtest .dt-sub { margin: 0 0 16px; font-size: 13px; color: #6c6a7c; line-height: 1.45; }
 .devtest label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.devtest .dt-prev { margin-top: 10px; }
+.devtest select { font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 12px; border: 1px solid #d9d6e6; background: #fff; color: inherit; }
 .devtest input { font: inherit; font-size: 16px; padding: 11px 12px; border-radius: 12px; border: 1px solid #d9d6e6; background: #fff; color: inherit; }
 .devtest .dt-meta { margin: 10px 0 16px; font-size: 12px; color: #6c6a7c; }
 .devtest button { font: inherit; font-weight: 700; font-size: 16px; width: 100%; padding: 14px; border-radius: 14px; border: 0; background: #17161f; color: #fff; margin-top: 8px; }
@@ -55,6 +57,7 @@ export function mountDeviceTest(ctx) {
     <p class="dt-sub">대기열에 들어가지 않고 이 폰의 움직임 센서·카메라·등급·서버 시계를 잽니다. 서버에는 숫자만 갑니다 (사진·영상 없음).
       결과는 운영자 화면 '기기 시험'에서 보고 docs/기기시험.md에 옮깁니다.</p>
     <label>기종 이름 <input id="dt-name" maxlength="40" autocomplete="off" placeholder="예: 갤럭시 A54 (민수 폰)"></label>
+    <label class="dt-prev" hidden>이전 기종 이름 고르기 <select id="dt-prev"><option value="">(서버에 남은 이름에서 고르기)</option></select></label>
     <div class="dt-meta" id="dt-meta"></div>
     <button id="dt-start">시험 시작</button>
     <ol id="dt-steps">
@@ -72,6 +75,19 @@ export function mountDeviceTest(ctx) {
   const $ = (id) => root.querySelector(`#${id}`);
   const nameInput = $('dt-name');
   nameInput.value = ctx.store.get('deviceName') || '';
+  // P5 AT-1: 서버에 남은 기종 이름 (devices.json + 기기 시험 기록, 최근 것부터). 접속할 때마다 다시 받는다
+  const prev = $('dt-prev');
+  prev.onchange = () => { if (prev.value) nameInput.value = prev.value; };
+  const loadNames = () => ctx.socket.emit('deviceNames', null, (res) => {
+    const names = Array.isArray(res?.names) ? res.names.filter((n) => typeof n === 'string' && n) : [];
+    prev.length = 1;
+    for (const n of names) prev.add(new Option(n, n));
+    root.querySelector('.dt-prev').hidden = names.length === 0;
+    // hello 답(먼저 옴)에서 서버가 이 폰의 이름을 되살렸으면 채운다
+    if (!nameInput.value) nameInput.value = ctx.store.get('deviceName') || '';
+  });
+  ctx.socket.on('connect', loadNames);
+  if (ctx.socket.connected) loadNames();
   const meta = () => {
     const cm = ctx.getCamMode();
     $('dt-meta').textContent = `${ua.label} · 카메라 모드 ${cm ?? '…'}${cm === 'off' ? ' (카메라 시험 없음, 운영자 화면에서 auto로 바꾸면 함께 잽니다)' : ''}`;

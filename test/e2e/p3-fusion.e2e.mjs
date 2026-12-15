@@ -14,7 +14,7 @@
 // npm test에는 들어가지 않는다 (playwright는 프로젝트 의존성이 아니다). P1·P2 E2E와 같은 방법으로 돌린다:
 //   node <프로젝트>/test/e2e/p3-fusion.e2e.mjs --playwright <임시폴더>/node_modules/playwright/index.mjs
 // 서버는 이 프로세스 안에서 임시 data 폴더·임의 포트로 켜고 끝나면 지운다. Y4M·확인용 캡처는 임시 폴더에,
-// 문서용 2장(fusion-phone.png, admin-tiers.png)만 docs/screenshots에.
+// 문서용 2장(fusion-phone.png, admin-tiers.png): 기본 임시 폴더, --update-screenshots면 docs/screenshots (P5 AT-4).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +25,7 @@ const argPw = process.argv.indexOf('--playwright');
 const pwSpec = argPw > 0 ? pathToFileURL(path.resolve(process.argv[argPw + 1])).href : process.env.PLAYWRIGHT_MODULE || 'playwright';
 const { chromium } = await import(pwSpec);
 const HERE = fs.mkdtempSync(path.join(os.tmpdir(), 'gyeopbit-e2e-fusion-'));
+const { docShotsDir } = await import('./shots.mjs');
 const imp = (p) => import(pathToFileURL(path.join(ROOT, p)).href);
 const { config } = await imp('server/config.js');
 const { startServer } = await imp('server/app.js');
@@ -240,8 +241,7 @@ try {
   await F.mouse.down();
   check('F: 누르면 획 시작', await until(() => part(idF).current, 800, 20));
   await sleep(400);
-  const DOCS = path.join(ROOT, 'docs/screenshots');
-  fs.mkdirSync(DOCS, { recursive: true });
+  const DOCS = docShotsDir('p3'); // P5 AT-4: 기본 임시 폴더, --update-screenshots면 docs/screenshots
   await F.screenshot({ path: path.join(DOCS, 'fusion-phone.png') });
   await F.mouse.up();
   check('F: 떼면 획 끝', await until(() => !part(idF).current, 800, 20) && strokesOf(idF) === strokes0 + 1);

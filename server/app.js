@@ -14,6 +14,7 @@ import { createStore } from './store.js';
 import { createSettings } from './settings.js';
 import { sanitizeDeviceTest } from '../public/shared/devicetest.js';
 import { createMeasure, MEASURE_LABEL, measureText } from './measure.js';
+import { checkMeasureNote, noteText } from '../public/shared/measurefmt.js';
 import { effectiveTuning, describeTuning, tuningDefault } from './tuning.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -98,6 +99,22 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   const scheme = tls ? 'https' : 'http';
   const io = new Server(http, { maxHttpBufferSize: 1e6 });
   const store = createStore(cfg);
+  // P5 AT-1: clientId → 기종 이름 (data/devices.json). 기기 시험을 보낼 때 기억하고, 그 폰이 다시 붙으면 hello 답에 실어 준다
+  const devices = store.readDevices();
+  const deviceNameOf = (clientId) => devices.clients[clientId]?.name ?? null;
+  const rememberDevice = (clientId, name) => {
+    if (!clientId || !name || devices.clients[clientId]?.name === name) return;
+    devices.clients[clientId] = { name, t: Date.now() };
+    try { store.writeDevices(devices); } catch (e) { console.warn(`[devtest] 기종 이름 저장 실패 (${e.message})`); }
+  };
+  /** 지금까지 적힌 기종 이름 (최근 것부터, 같은 이름은 한 번). devices.json + 기기 시험 기록 */
+  const knownDeviceNames = () => {
+    const latest = new Map();
+    const add = (name, t) => { if (name && !(latest.get(name) >= t)) latest.set(name, t || 0); };
+    for (const v of Object.values(devices.clients)) add(v?.name, v?.t);
+    try { for (const r of store.readDeviceTests()) add(r.deviceName, r.t); } catch { /* 읽기 실패면 devices.json만 */ }
+    return [...latest].sort((a, b) => b[1] - a[1]).slice(0, cfg.devtest.namesMax ?? 60).map(([name]) => name);
+  };
   const timers = []; // close()에서 모두 해제한다
 
   const phones = io.of('/phone');
@@ -352,7 +369,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       gallery.setClientInfo(clientId, { ua: msg.ua, lang: msg.lang });
       gallery.setConnected(clientId, true);
       // engine = 지금 운영자가 정한 기본 입력 엔진 (폰은 새로 참여할 때 쓴다)
-      ack?.({ status: gallery.statusOf(clientId), sessionMs: cfg.sessionMs, engine: gallery.aimEngine, camMode: gallery.camMode });
+      // deviceName: 이 폰이 전에 기기 시험에서 적은 기종 이름 (P5 AT-1, 모르면 null. 폰 저장소가 비었을 때 되살린다)
+      ack?.({ status: gallery.statusOf(clientId), sessionMs: cfg.sessionMs, engine: gallery.aimEngine, camMode: gallery.camMode, deviceName: deviceNameOf(clientId) });
       measure.onPhoneHello(clientId); // 측정 시험 중에 다시 붙었으면 시험 전송 규칙을 다시 알린다
     });
 
@@ -370,7 +388,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     // P1: 보정 단계 {step: 0|1|2|null}, 내 커서 찾기, 입력 정보(inputlog용)
     socket.on('calib', (msg) => clientId && gallery.setCalib(clientId, msg?.step ?? null));
     socket.on('pulse', () => clientId && gallery.pulse(clientId));
-    socket.on('inputinfo', (msg) => clientId && gallery.setInputInfo(clientId, msg));
+    // 기종 이름을 폰이 안 보냈으면 서버가 기억한 이름을 쓴다 (P5 AT-1)
+    socket.on('inputinfo', (msg) => clientId && gallery.setInputInfo(clientId, msg?.deviceName || !deviceNameOf(clientId) ? msg : { ...msg, deviceName: deviceNameOf(clientId) }));
     // P3 AI-2: 조준 상태 요약 { tier, state, lockRatio } (폰 한 대당 1초에 1번 이하)
     socket.on('aimstate', (msg) => clientId && gallery.setAimState(clientId, msg));
     // P4 AN: 기기 시험 결과 (폰 ?test=device). 대기열·그리기와 상관없다. 정해진 칸만 남겨 data/devicetests.jsonl에 덧붙인다
@@ -388,10 +407,14 @@ export function startServer(cfg, { port = cfg.port } = {}) {
         console.warn(`[devtest] 저장 실패 (${e.message})`);
         return reply({ ok: false, error: 'save-failed' });
       }
+      rememberDevice(clientId, rec.deviceName);
       console.log(`[devtest] ${rec.deviceName} · ${rec.tier.tier ?? '?'} ${rec.tier.engine ?? ''} · 카메라 ${rec.camMode ?? '?'}`);
       admins.emit('devtest', full);
       reply({ ok: true, id: full.id, date: full.date });
     });
+
+    // P5 AT-1: 기기 시험 화면 '이전 기종 이름 고르기' 목록
+    socket.on('deviceNames', (_, ack) => typeof ack === 'function' && ack({ ok: true, names: knownDeviceNames() }));
 
     socket.on('disconnect', () => {
       if (!clientId) return;
@@ -544,6 +567,21 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       if (r.ok) log('측정 시험 버림 (기록 안 함)');
       ack?.(r);
     });
+    // P5 AT-5: 10분 시험 기록에 배터리 %(시작·끝)·발열을 적는다 (data/measure/notes.jsonl). 그 기록이 있어야 받는다
+    socket.on('measureNote', (msg, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      const n = checkMeasureNote(msg);
+      if (n.error) return reply({ ok: false, error: n.error });
+      let rec = null;
+      try { rec = store.readMeasures().find((r) => r.id === n.id); } catch (e) { console.warn(`[measure] 읽기 실패 (${e.message})`); }
+      if (!rec) return reply({ ok: false, error: 'no-record' });
+      const note = { t: Date.now(), ...n };
+      try { store.appendMeasureNote(note); } catch (e) { console.warn(`[measure] 메모 저장 실패 (${e.message})`); return reply({ ok: false, error: 'save-failed' }); }
+      const merged = { ...rec, operator: { batteryStartPct: n.batteryStartPct, batteryEndPct: n.batteryEndPct, heat: n.heat, t: note.t } };
+      log(`측정 시험 메모 ${n.id}: ${noteText(merged.operator) || '비움'}`);
+      admins.emit('measureNote', merged);
+      reply({ ok: true, record: merged });
+    });
     socket.on('measureList', (_, ack) => {
       let list = [];
       try { list = store.readMeasures(); } catch (e) { console.warn(`[measure] 읽기 실패 (${e.message})`); }
@@ -587,9 +625,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     // P4 AP: 결정 보드 자료. 판정은 운영자 화면이 public/shared/board.js로 한다 (Node 시험과 같은 코드)
     socket.on('board', (_, ack) => {
       const read = (what, fn) => { try { return fn(); } catch (e) { console.warn(`[board] ${what} 읽기 실패 (${e.message})`); return []; } };
-      const targets = read('과녁', () => store.readAllTargetTests()).map((r) => ({ t: r.t, src: r.src, success: !!r.success, distanceM: r.distanceM ?? null, moved: !!r.moved, deviceName: r.deviceName ?? null, engine: r.engine ?? null }));
+      const targets = read('과녁', () => store.readAllTargetTests()).map((r) => ({ t: r.t, src: r.src, success: !!r.success, distanceM: r.distanceM ?? null, moved: !!r.moved, deviceName: r.deviceName ?? null, engine: r.engine ?? null, posture: r.posture ?? null }));
       const measures = read('측정 시험', () => store.readMeasures());
-      const sessions = read('참여 기록', () => store.readAllInputLogs()).filter((r) => r.latency?.p95 != null).map((r) => ({ t: r.t, engine: r.engine ?? null, deviceName: r.deviceName ?? null, p95: r.latency.p95 }));
+      const sessions = read('참여 기록', () => store.readAllInputLogs()).filter((r) => r.latency?.p95 != null).map((r) => ({ t: r.t, engine: r.engine ?? null, deviceName: r.deviceName ?? null, p95: r.latency.p95, posture: r.posture ?? null }));
       ack?.({ ok: true, criteria: cfg.criteria, targets, measures, sessions });
     });
     // P4 AO: 과녁 '옆으로 1m 이동 후' (켠 동안 시작한 시도에 moved: true)

@@ -14,10 +14,13 @@ let clock = Date.UTC(2026, 11, 15, 6, 0);
 const at = () => new Date((clock += 1000)).toISOString();
 /** 과녁 시도 n개 (성공 ok개) */
 function attempts(src, distanceM, n, ok, extra = {}) {
-  return Array.from({ length: n }, (_, i) => ({ t: at(), src, success: i < ok, distanceM, moved: false, deviceName: '갤럭시', ...extra }));
+  return Array.from({ length: n }, (_, i) => ({ t: at(), src, success: i < ok, distanceM, moved: false, deviceName: '갤럭시', posture: postureFor(src), ...extra }));
 }
-const measure = (kind, engine, result, extra = {}) => ({ v: 1, t: (clock += 1000), kind, engine, complete: true, enough: true, distanceM: 3, deviceName: '갤럭시', result, ...extra });
-const cellOf = (b, id, e) => b.items.find((x) => x.id === id).cells[e];
+const measure = (kind, engine, result, extra = {}) => ({ v: 1, t: (clock += 1000), kind, engine, complete: true, enough: true, distanceM: 3, deviceName: '갤럭시', posture: postureFor(engine), result, ...extra });
+/** 시험 자료의 쥐는 자세 기본값 (P5 AT-2): gyro는 윗변, cam·fused는 사진 자세, aim·touch는 없음 */
+function postureFor(e) { return e === 'gyro' ? 'top' : e === 'cam' || e === 'fused' ? 'back' : null; }
+/** 'gyro'는 gyro·top 열 (P5 AT-2에서 gyro 열이 자세로 나뉨) */
+const cellOf = (b, id, e) => b.items.find((x) => x.id === id).cells[e === 'gyro' ? 'gyro·top' : e];
 
 /** fused가 P3-6을 모두 통과하는 자료 */
 function allPass() {
@@ -95,7 +98,7 @@ test('측정 시험: 정지 떨림(4m)·흐름(3m)은 다 채운 최근 기록, 
 });
 
 test('지연: 최근 참여의 손 → 서버 p95 ≤ 120ms', () => {
-  const sessions = [{ t: at(), engine: 'gyro', deviceName: null, p95: 200 }, { t: at(), engine: 'gyro', deviceName: null, p95: 110 }];
+  const sessions = [{ t: at(), engine: 'gyro', posture: 'top', deviceName: null, p95: 200 }, { t: at(), engine: 'gyro', posture: 'top', deviceName: null, p95: 110 }];
   const b = buildBoard({ criteria: C, sessions });
   assert.deepEqual([cellOf(b, 'p17-latency', 'gyro').verdict, cellOf(b, 'p17-latency', 'gyro').text, cellOf(b, 'p17-latency', 'gyro').n], ['pass', 'p95 110ms', 2]);
   assert.deepEqual(b.devices, [NONAME]);
@@ -180,8 +183,8 @@ test('마크다운: 표 머리·항목 8줄·엔진 칸, 권장 결정과 "참�
   const lines = md.split('\n');
   const table = lines.filter((l) => l.startsWith('| '));
   assert.equal(table.length, 1 + 8);
-  assert.equal(table[0], '| 계획 | 항목 | 통과 기준 | aim | gyro | cam | fused |');
-  for (const row of table) assert.equal(row.split(/(?<!\\)\|/).length - 2, 7, row);
+  assert.equal(table[0], '| 계획 | 항목 | 통과 기준 | aim | gyro·top | gyro·back | cam | fused |');
+  for (const row of table) assert.equal(row.split(/(?<!\\)\|/).length - 2, 8, row);
   assert.ok(md.includes('참고용 — 최종 결정은 팀이'));
   assert.ok(md.includes('권장: **camMode: auto**'));
   assert.ok(md.includes('프로젝터 확인 (P4-2): 통과'));
@@ -190,7 +193,7 @@ test('마크다운: 표 머리·항목 8줄·엔진 칸, 권장 결정과 "참�
   const pipe = buildBoard({ criteria: C, targets: attempts('aim', 3, 20, 20, { deviceName: 'A|B' }), device: 'A|B' });
   const pmd = boardMarkdown(pipe);
   assert.ok(pmd.includes('기종: A\\|B'));
-  for (const row of pmd.split('\n').filter((l) => l.startsWith('| '))) assert.equal(row.split(/(?<!\\)\|/).length - 2, 7, row);
+  for (const row of pmd.split('\n').filter((l) => l.startsWith('| '))) assert.equal(row.split(/(?<!\\)\|/).length - 2, 8, row);
 });
 
 test('서버: 운영자 board → 기준값과 과녁·측정 시험·참여 기록(파일)', async (t) => {
@@ -198,7 +201,7 @@ test('서버: 운영자 board → 기준값과 과녁·측정 시험·참여 기
   for (const [dir, rows] of [
     ['targettest', attempts('fused', 3, 3, 2)],
     ['measure', [measure('still', 'fused', { rmsPx: 1, rmsCm: 0.2 }, { distanceM: 4 })]],
-    ['inputlog', [{ t: at(), id: 'x', engine: 'gyro', latency: { p50: 30, p95: 90 }, deviceName: '갤럭시' }, { t: at(), id: 'y', engine: 'aim', latency: { p50: null, p95: null } }]],
+    ['inputlog', [{ t: at(), id: 'x', engine: 'gyro', posture: 'top', latency: { p50: 30, p95: 90 }, deviceName: '갤럭시' }, { t: at(), id: 'y', engine: 'aim', latency: { p50: null, p95: null } }]],
   ]) {
     fs.mkdirSync(path.join(dataDir, dir), { recursive: true });
     fs.writeFileSync(path.join(dataDir, dir, '2026-12-14.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
@@ -209,9 +212,9 @@ test('서버: 운영자 board → 기준값과 과녁·측정 시험·참여 기
   assert.equal(r.ok, true);
   assert.deepEqual(r.criteria, C);
   assert.equal(r.targets.length, 3);
-  assert.deepEqual(Object.keys(r.targets[0]).sort(), ['deviceName', 'distanceM', 'engine', 'moved', 'src', 'success', 't']);
+  assert.deepEqual(Object.keys(r.targets[0]).sort(), ['deviceName', 'distanceM', 'engine', 'moved', 'posture', 'src', 'success', 't']);
   assert.equal(r.measures.length, 1);
-  assert.deepEqual(r.sessions, [{ t: r.sessions[0].t, engine: 'gyro', deviceName: '갤럭시', p95: 90 }], 'p95가 없는 참여는 뺌');
+  assert.deepEqual(r.sessions, [{ t: r.sessions[0].t, engine: 'gyro', deviceName: '갤럭시', p95: 90, posture: 'top' }], 'p95가 없는 참여는 뺌');
   const b = buildBoard(r);
   assert.equal(cellOf(b, 'p17-latency', 'gyro').verdict, 'pass');
 });

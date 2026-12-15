@@ -2,7 +2,7 @@
 // 시험 동안 그 폰은 30회/초 고정 전송(0.5px 생략·하트비트 없음). 측정 거리는 '과녁 테스트'의 값을 쓴다.
 // 기록은 data/measure/YYYY-MM-DD.jsonl (서버). 여기서는 목록·CSV·진행 상황만.
 import { $, esc, download, stamp } from './util.js';
-import { MEASURE_LABEL, measureText, measureStatus, minuteText, measuresCsv } from '/shared/measurefmt.js';
+import { MEASURE_LABEL, measureText, measureStatus, minuteText, measuresCsv, HEAT_LABEL } from '/shared/measurefmt.js';
 
 const HOWTO = {
   still: '참여자에게 표시 화면의 한 곳을 겨누고 10초 동안 가만히 있게 하세요 (그리기 버튼은 누르지 않아도 됩니다). 커서 위치의 RMS를 잽니다.',
@@ -17,6 +17,13 @@ const ERROR = {
   'no-answer': '폰이 대답하지 않습니다. 폰 화면이 켜져 있고 연결돼 있는지 확인하세요.',
   'bad-kind': '알 수 없는 시험 종류입니다.',
   cancelled: '시작하기 전에 버렸습니다.',
+};
+// P5 AT-5: 배터리·발열 메모 저장 실패 이유
+const NOTE_ERROR = {
+  'bad-battery': '배터리는 0~100 사이 정수로 적어 주세요 (모르면 비워 두기).',
+  'bad-heat': '발열은 없음·약간·뜨거움 중에서 고르세요.',
+  'no-record': '그 기록을 서버에서 찾지 못했습니다.',
+  'save-failed': '저장하지 못했습니다 (서버 디스크 확인).',
 };
 const fmtSec = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
 
@@ -76,15 +83,67 @@ export function mountMeasure(ctx) {
         <td>${esc(measureText(r))}${minutes}</td>
         <td class="num">${esc(r.result?.n ?? 0)} <span class="muted">${r.result?.hz == null ? '' : `${esc(r.result.hz)}Hz`}</span></td>
         <td class="num">${fmtSec(r.durationMs ?? 0)}</td>
-        <td>${st === '완료' ? st : `<span class="tag">${esc(st)}</span>`}</td>
+        <td>${st === '완료' ? st : `<span class="tag">${esc(st)}</span>`}${r.kind === 'long' ? ` <button class="ms-note-open" data-id="${esc(r.id)}">배터리·발열</button>` : ''}</td>
       </tr>`;
     }).join('') || '<tr><td colspan="10" class="muted">아직 없습니다</td></tr>';
   }
 
+  // ── P5 AT-5: 10분 시험 배터리 %(시작·끝)·발열. 폰 Battery API 값이 있으면 미리 채운다 (iOS 사파리는 없음 → 운영자가 폰 설정에서 보고 적기) ──
+  let noteId = null;
+  let heat = null;
+  const renderHeat = () => document.querySelectorAll('#ms-note-heat button').forEach((b) => b.classList.toggle('on', b.dataset.heat === heat));
+  function openNote(id) {
+    const r = list.find((x) => x.id === id);
+    if (!r) return;
+    noteId = id;
+    const op = r.operator || {};
+    const res = r.result || {};
+    const pick = (a, b) => (a != null ? a : b != null ? b : '');
+    $('ms-note-b0').value = pick(op.batteryStartPct, res.batteryStart);
+    $('ms-note-b1').value = pick(op.batteryEndPct, res.batteryEnd);
+    heat = op.heat ?? null;
+    renderHeat();
+    $('ms-note-who').textContent = `${r.date ?? ''} · ${r.deviceName ?? '(이름 없음)'} · ${r.engine ?? '?'}`;
+    const api = res.batteryStart != null || res.batteryEnd != null;
+    $('ms-note-hint').textContent = op.t
+      ? `이미 적은 값입니다 (${new Date(op.t).toLocaleString('ko-KR')}). 고쳐서 다시 저장하면 마지막 것이 쓰입니다.`
+      : api ? '폰이 알려 준 배터리 값(Battery API)으로 미리 채웠습니다. 맞는지 보고 저장하세요.'
+        : '이 폰은 배터리 값을 알려 주지 않습니다 (iOS 사파리 등). 폰 설정 → 배터리에서 보고 적어 주세요.';
+    $('ms-note').hidden = false;
+  }
+  $('ms-note-heat').onclick = (e) => {
+    const b = e.target.closest('button[data-heat]');
+    if (!b) return;
+    heat = heat === b.dataset.heat ? null : b.dataset.heat;
+    renderHeat();
+  };
+  $('ms-note-close').onclick = () => { $('ms-note').hidden = true; noteId = null; };
+  $('ms-note-save').onclick = () => {
+    if (!noteId) return;
+    ctx.socket.emit('measureNote', { id: noteId, batteryStartPct: $('ms-note-b0').value, batteryEndPct: $('ms-note-b1').value, heat }, (r) => {
+      if (!r?.ok) { $('ms-note-hint').textContent = NOTE_ERROR[r?.error] || `저장하지 못했습니다 (${r?.error ?? '?'})`; return; }
+      $('ms-msg').textContent = `적었습니다: 배터리 ${r.record.operator.batteryStartPct ?? '–'}→${r.record.operator.batteryEndPct ?? '–'}% · 발열 ${HEAT_LABEL[r.record.operator.heat] ?? '–'}`;
+      $('ms-note').hidden = true;
+      noteId = null;
+    });
+  };
+  $('ms-table').addEventListener('click', (e) => {
+    const b = e.target.closest('button.ms-note-open');
+    if (b) openNote(b.dataset.id);
+  });
+
   const load = () => ctx.socket?.emit('measureList', null, (r) => { if (r?.ok) { list = r.list; renderList(); } });
   ctx.onSocket((socket) => {
     socket.on('connect', load);
-    socket.on('measure', (rec) => { list.unshift(rec); renderList(); });
+    socket.on('measure', (rec) => {
+      list.unshift(rec);
+      renderList();
+      if (rec?.kind === 'long') openNote(rec.id); // 10분 시험이 끝나면 바로 적을 칸을 연다
+    });
+    socket.on('measureNote', (rec) => {
+      const i = list.findIndex((x) => x.id === rec?.id);
+      if (i >= 0) { list[i] = rec; renderList(); }
+    });
   });
   ctx.onState((s) => {
     running = s.measure?.running ?? null;
