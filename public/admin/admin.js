@@ -2,6 +2,7 @@
 // P4: 탭(운영 · 기기 시험 …)과 탭마다 모듈 (devtests.js …). 모듈은 ctx.onSocket으로 새 소켓에 이벤트를 붙인다
 import { mountTabs } from './util.js';
 import { mountDevtests } from './devtests.js';
+import { mountMeasure } from './measure.js';
 const $ = (id) => document.getElementById(id);
 const short = (id) => id.slice(0, 8);
 const fmtMs = (ms) => (ms == null ? '∞ (작가)' : `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`);
@@ -10,7 +11,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const fmtLat = (l) => (l ? `${l.p50} / ${l.p95}<small>n=${l.n}</small>` : '–');
 let socket = null;
 const socketHooks = [];
-const ctx = { get socket() { return socket; }, onSocket: (fn) => socketHooks.push(fn) };
+const stateHooks = []; // 탭 모듈이 서버 상태('state')를 받아 볼 곳
+const ctx = { get socket() { return socket; }, onSocket: (fn) => socketHooks.push(fn), onState: (fn) => stateHooks.push(fn) };
 
 function connect(password) {
   socket?.close();
@@ -37,6 +39,7 @@ function connect(password) {
 }
 
 mountDevtests(ctx);
+mountMeasure(ctx);
 mountTabs();
 
 $('login').onsubmit = (e) => { e.preventDefault(); connect($('pw').value); };
@@ -60,13 +63,18 @@ $('btn-target-reset').onclick = () => {
 };
 $('btn-target-csv').onclick = () => socket.emit('targetResults', null, (rows) => {
   // P1: distance_m(측정 거리), engine(그 사람의 입력 엔진)을 뒤에 붙임
-  const head = ['t', 'id', 'src', 'success', 'distance_px', 'distance_cm', 'points', 'duration_ms', 'target_x', 'target_y', 'target_d_px', 'distance_m', 'engine'];
-  const lines = rows.map((r) => [r.t, r.id, r.src ?? '', r.success ? 1 : 0, r.distancePx, r.distanceCm, r.points, r.durationMs, r.target.x, r.target.y, r.target.d, r.distanceM ?? '', r.engine ?? ''].join(','));
+  // P4: moved(옆으로 1m 이동 후), tier, device 뒤에 붙임
+  const head = ['t', 'id', 'src', 'success', 'distance_px', 'distance_cm', 'points', 'duration_ms', 'target_x', 'target_y', 'target_d_px', 'distance_m', 'engine', 'moved', 'tier', 'device'];
+  const dev = (v) => (v == null ? '' : /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v);
+  const lines = rows.map((r) => [r.t, r.id, r.src ?? '', r.success ? 1 : 0, r.distancePx, r.distanceCm, r.points, r.durationMs, r.target.x, r.target.y, r.target.d, r.distanceM ?? '', r.engine ?? '', r.moved ? 1 : 0, r.tier ?? '', dev(r.deviceName)].join(','));
   const blob = new Blob([[head.join(','), ...lines].join('\n') + '\n'], { type: 'text/csv' });
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `targettest-${new Date().toISOString().slice(0, 19).replace(/:/g, '')}.csv` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
+
+// P4 AO: 옆으로 1m 이동 후 (P3-6). 켠 동안 시작한 시도는 표에서 따로 묶인다
+$('target-moved').onchange = () => socket.emit('targetMoved', { on: $('target-moved').checked });
 
 // 측정 거리(m): 이후 시작하는 시험 획에 기록된다 (P1)
 $('target-distance').onchange = () => {
@@ -171,9 +179,10 @@ function renderTarget(tg) {
   $('target-table').innerHTML = row(SRC_LABEL.aim, s.aim) + row(SRC_LABEL.gyro, s.gyro) + row(SRC_LABEL.touch, s.touch)
     + (s.cam?.attempts ? row(SRC_LABEL.cam, s.cam) : '') + (s.fused?.attempts ? row(SRC_LABEL.fused, s.fused) : '') + row('<strong>전체</strong>', s.all);
   $('target-compare').innerHTML = (s.byMethodDistance || []).map((g) => `<tr><td>${SRC_LABEL[g.src] || esc(g.src ?? '–')}</td>
-    <td class="num">${g.distanceM ?? '–'}</td>${cells(g)}</tr>`).join('') || '<tr><td colspan="6" class="muted">아직 시도가 없습니다</td></tr>';
+    <td class="num">${g.distanceM ?? '–'}${g.moved ? ' <span class="tag">1m 이동 후</span>' : ''}</td>${cells(g)}</tr>`).join('') || '<tr><td colspan="6" class="muted">아직 시도가 없습니다</td></tr>';
   // 입력 중이 아닐 때만 서버 값으로 맞춘다
   if (tg.distanceM != null && document.activeElement !== $('target-distance')) $('target-distance').value = tg.distanceM;
+  $('target-moved').checked = !!tg.moved;
 }
 
 document.addEventListener('click', (e) => {
@@ -235,6 +244,7 @@ function render(s) {
   renderSettings(s.settings);
   renderCam(s.camMode, s.calibDots);
   renderPublicUrl(s.publicUrl);
+  for (const fn of stateHooks) fn(s);
 }
 
 function drawChart(log, th) {

@@ -86,6 +86,15 @@ export const config = {
   adminPassword: env.ADMIN_PASSWORD || 'gyeopbit',
   // 기기 시험 (P4 AN, 폰 ?test=device): 카메라를 재는 시간, 접속 하나당 보낼 수 있는 건수, 운영자 표에 보이는 최대 건수
   devtest: { camMeasureMs: 10000, maxPerSocket: 20, listMax: 500 },
+  // 측정 시험 (P4 AO, 운영자 '측정 시험' 탭 → data/measure/날짜.jsonl)
+  //   sendHz: 시험 중 폰 전송 고정 횟수/초 (0.5px 생략·하트비트 없음)
+  //   stillMs·driftMs·longMs: 정지 떨림·흐름·10분 시험 길이 (가림은 운영자가 끝냄)
+  //   minuteMs: 10분 시험에서 폰 수치(카메라 Hz·해상도·ms·배터리)를 묻는 간격
+  //   driftWindowMs: 흐름의 처음·마지막 평균 구간, ackMs: 폰 대답 기다리는 시간
+  //   minSamples: 이보다 적으면 결과에 enough: false (결정 보드가 안 씀)
+  //   marginMs: 남은 참여 시간이 시험 길이 + 이만큼 안 되면 시작 거절 ('작가 지정'으로 시간 제한 끄기)
+  //   maxSamples: 한 시험에서 모으는 좌표 최대 개수 (10분 × 30Hz = 18000), listMax: 운영자 표 최대 건수
+  measure: { sendHz: 30, stillMs: 10000, driftMs: 60000, longMs: 600000, minuteMs: 60000, driftWindowMs: 1000, ackMs: 3000, minSamples: 20, marginMs: 15000, maxSamples: 20000, listMax: 300 },
   // 테스트·시연용 폰 주소 옵션(?reset, ?hue)을 여는 토큰. 비워 두면 그 옵션은 아무도 못 쓴다.
   debugToken: env.DEBUG_TOKEN || '',
   // 디버그 토큰 확인(/api/debug-check) 시도 제한: IP별로 windowMs 동안 max회를 넘으면 429. 카운터는 clearMs마다 비운다.

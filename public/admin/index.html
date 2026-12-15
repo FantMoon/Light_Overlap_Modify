@@ -65,6 +65,10 @@
   .tabs { display: inline-flex; gap: 4px; margin-left: 8px; flex-wrap: wrap; }
   .tabs button { border-radius: 999px; padding: 6px 12px; }
   .tabs button.on { color: #fff; background: var(--ink); border-color: var(--ink); }
+  #ms-live { padding: 10px 12px; border: 1px solid var(--blue); border-radius: 10px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+  #ms-msg { color: var(--pink); margin: 4px 0; min-height: 1em; }
+  td details { font-size: 12px; white-space: normal; }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
   select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
   textarea.out { width: 100%; min-height: 90px; font: 12px ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 8px; }
 </style>
@@ -84,6 +88,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="ops">운영</button>
       <button data-tab="devtests">기기 시험</button>
+      <button data-tab="measure">측정 시험</button>
     </nav>
     <span class="spacer"></span>
     <button id="btn-save">지금 저장</button>
@@ -161,6 +166,7 @@
       <div class="row">
         <button id="btn-target">과녁 테스트 시작</button>
         <label class="field">측정 거리(m) <input id="target-distance" type="number" min="0.1" max="100" step="0.5" value="3"></label>
+        <label class="check" title="P3-6: 시험자가 옆으로 1m 옮긴 뒤 다시 보정 없이 시도. 켠 동안 시작한 시도는 따로 묶입니다"><input type="checkbox" id="target-moved"> 옆으로 1m 이동 후</label>
         <span class="spacer"></span>
         <button id="btn-target-reset">결과 초기화</button>
         <button id="btn-target-csv">CSV 내려받기</button>
@@ -213,6 +219,41 @@
       </table></div>
       <p class="muted" id="dt-copied"></p>
       <textarea id="dt-out" class="out" readonly hidden></textarea>
+    </section>
+  </main>
+
+  <!-- P4 AO: 측정 시험 (P1-7·P3-6 기준을 직접 잼) -->
+  <main data-tab="measure" hidden>
+    <section class="wide">
+      <h2>측정 시험 <small>참여 중인 폰 하나를 골라 시작 · 시험 동안 그 폰은 초당 30번 고정 전송 · 측정 거리는 과녁 테스트 값 · data/measure/</small></h2>
+      <div class="row">
+        <label class="field">대상 <select id="ms-who"></select></label>
+        <div class="seg" id="ms-kind">
+          <button data-kind="still">정지 떨림 10초</button>
+          <button data-kind="drift">흐름 60초</button>
+          <button data-kind="long">10분 연속</button>
+          <button data-kind="occlusion">가림 (시작·끝)</button>
+        </div>
+        <span class="muted" id="ms-dist"></span>
+        <span class="spacer"></span>
+        <button id="ms-start" class="on">시작</button>
+        <button id="ms-stop" hidden>끝내기 (기록)</button>
+        <button id="ms-cancel" hidden>버리기</button>
+      </div>
+      <p class="muted" id="ms-howto"></p>
+      <div id="ms-live" hidden></div>
+      <p id="ms-msg"></p>
+      <h3>기록 <span class="muted" style="font-weight:400">· 최신부터 · 결정 보드는 다 채운 기록만 씀</span></h3>
+      <div class="row">
+        <label class="field">기종 <select id="ms-filter"></select></label>
+        <span class="spacer"></span>
+        <button id="ms-refresh">새로 고침</button>
+        <button id="ms-csv">CSV 내려받기</button>
+      </div>
+      <div class="scroll"><table>
+        <thead><tr><th>날짜</th><th>시험</th><th>기종</th><th>엔진·등급</th><th>자세</th><th>거리 (m)</th><th>결과</th><th>표본</th><th>시간</th><th>상태</th></tr></thead>
+        <tbody id="ms-table"></tbody>
+      </table></div>
     </section>
   </main>
 </div>

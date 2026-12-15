@@ -11,6 +11,7 @@ import * as account from './account.js';
 import { createCamTrack } from './camtrack.js';
 import { createFusionCore, FUSION_DEFAULTS } from './fusion-core.js';
 import { ENGINES, CAM_ENGINES, engineAllowed as engineAllowedIn, pickEngine as pickEngineIn, decideTier, tierOf } from './capability.js';
+import { createSendState, decideSend } from './sendrule.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -654,6 +655,7 @@ function sendInputInfo() {
     tierCamMs: tierInfo?.camMs ?? null, // 등급 판단 때 카메라 처리 ms 중앙값
     userOptOut: fz.optOut, // P3 AG-3: '카메라 없이 그리기'를 눌렀다
     fusion: fusionSummary(), // P3: 조준 상태 시간·조준 유지 비율·relock·지연·감도 (융합을 쓴 적이 없으면 null)
+    deviceName: store.get('deviceName') || null, // P4 AN: 기기 시험에서 적은 기종 이름 (과녁·측정 기록을 기종별로 보려고)
   });
   sendAimState(); // 엔진·등급이 바뀌었으면 조준 상태도 바로 (1초 제한 안에서)
 }
@@ -806,16 +808,12 @@ function drawTrail(now) {
 // 좌표 전송 루프 (P1): 그리는 중 최대 sendHzDraw(30)회/초, 겨누는 중(누르지 않음) 최대 sendHzAim(30)회/초.
 // 겨누는 중에는 그림 영역에서 minMovePx(0.5px) 넘게 움직였을 때만 보내고, 가만히 있어도 heartbeatMs(500ms)마다 한 번 보낸다.
 // 누름/뗌은 바로 보낸다. 서버는 폰 한 대당 초당 45개까지만 받는다.
-let lastSent = 0;
-let lastMsg = '';
-let lastXY = null;
-let lastToolKey = '';
-let wasDown = false;
 // 정지 패킷 (P2 V-2): 움직여서 보낸 뒤 마지막 전송 위치에서 minMovePx 미만으로 stopAfterMs 머물면 지금 위치를 1번 보낸다.
 // 표시 화면은 마지막 두 샘플의 속도로 외삽하므로, 움직이던 도중의 샘플이 마지막이면 커서가 앞으로 튀어 나간 채 남는다.
-let stillSince = null; // 마지막 전송 위치에서 minMovePx 미만으로 머물기 시작한 시각
-let stopPending = false; // 움직여서 보낸 뒤 아직 정지 패킷을 보내지 않았다
-const period = (hz) => (1000 / hz) * 0.85; // 화면 주사율(60Hz) 프레임 경계에 걸려 한 프레임 늦어지지 않도록 조금 여유
+// 측정 시험 (P4 AO, 서버 'testmode'): 그 동안은 testMode.hz(30)회/초 고정, 0.5px 생략·하트비트 없음.
+// 규칙은 sendrule.js (Node 시험 test/p4-measure.test.js)
+const sendSt = createSendState();
+let testMode = null; // 측정 시험 중이면 { kind, hz }
 function readGyro(now) {
   const r = gyro.core.read(now);
   if (!r.calibrated) {
@@ -862,32 +860,11 @@ function loop(now) {
   } else { pos = touchPos; down = touching; drawTrail(now); }
   if (!pos) return;
   const msg = { x: +pos.x.toFixed(4), y: +pos.y.toFixed(4), down, tool: tool.tool, style: tool.style, width: tool.width };
-  const key = JSON.stringify(msg);
-  const toolKey = `${msg.tool}|${msg.style}|${msg.width}`;
-  const changed = key !== lastMsg;
-  const since = now - lastSent;
-  let send = false;
-  if (down !== wasDown) { // 누름/뗌은 바로 보낸다. 뗀 뒤 가만히 있으면 정지 패킷도
-    send = true;
-    stopPending = !down;
-    stillSince = null;
-  } else if (down) send = changed && since >= period(gcfg.sendHzDraw);
-  else if (inputMode !== 'touch') {
-    // 겨누는 위치(커서)만 표시
-    const moved = !lastXY || Math.hypot((msg.x - lastXY.x) * PW, (msg.y - lastXY.y) * PH) >= gcfg.minMovePx;
-    const toolChanged = toolKey !== lastToolKey; // 커서 모양(지우개·굵기)은 바로 바뀌어야 한다
-    if (moved) stillSince = null;
-    else if (stillSince == null) stillSince = now;
-    const stop = stopPending && stillSince != null && now - stillSince >= (gcfg.stopAfterMs ?? 100);
-    send = ((moved || toolChanged) && since >= period(gcfg.sendHzAim)) || since >= gcfg.heartbeatMs || stop;
-    if (send) stopPending = moved; // 움직여서 보냈으면 멈췄을 때 정지 패킷을 1번 더
-  }
-  if (!send) return;
+  if (!decideSend(sendSt, { now, msg, touch: inputMode === 'touch', PW, PH }, gcfg, testMode)) return;
   // 지연 측정(P0-2): t = 보낸 시각(서버 시계 기준), src = 입력 방식, q = 입력 품질
   // (gyro: 2점 보정 1.0, 빨리 시작 0.5, 화면에서 크게 벗어남 0.3. aim·touch는 1).
   // 시계를 맞추기 전에는 t를 빼고 보낸다 (서버는 t 없는 값은 지연 기록에서 무시).
   socket.emit('pointer', { ...msg, src: inputMode, q, ...(clock.synced && { t: clock.now() }) });
-  lastSent = now; lastMsg = key; lastXY = { x: msg.x, y: msg.y }; lastToolKey = toolKey; wasDown = down;
   if (pulsePending && inputMode !== 'touch') { pulsePending = false; sendPulse(); } // 보정 직후 첫 좌표 뒤: 내 커서 찾기 링
 }
 requestAnimationFrame(loop);
@@ -1065,16 +1042,16 @@ function readCam(now) {
  */
 function endStroke(src, q) {
   setHold(false);
-  if (!wasDown || !lastXY) return;
-  socket.emit('pointer', { x: lastXY.x, y: lastXY.y, down: false, tool: tool.tool, style: tool.style, width: tool.width, src, q, ...(clock.synced && { t: clock.now() }) });
-  wasDown = false; lastMsg = ''; lastSent = performance.now(); stopPending = false;
+  if (!sendSt.wasDown || !sendSt.lastXY) return;
+  socket.emit('pointer', { x: sendSt.lastXY.x, y: sendSt.lastXY.y, down: false, tool: tool.tool, style: tool.style, width: tool.width, src, q, ...(clock.synced && { t: clock.now() }) });
+  Object.assign(sendSt, { wasDown: false, lastMsg: '', lastSent: performance.now(), stopPending: false });
 }
 function camEndStroke() { endStroke('cam', cam.q); }
 function camLostNow() {
   cam.lost = true;
   cam.lostCount++;
   console.log(`[cam] 표식을 놓침 (${ccfg.lostMs}ms 넘게 결과 없음, ${cam.lostCount}회)${holding ? ' → 획을 끝냄' : ''}`);
-  if (holding || wasDown) camEndStroke(); // 다시 찾았을 때 직선이 길게 그어지지 않게. 다시 그리려면 버튼을 다시 누른다
+  if (holding || sendSt.wasDown) camEndStroke(); // 다시 찾았을 때 직선이 길게 그어지지 않게. 다시 그리려면 버튼을 다시 누른다
   renderCamHint();
   sendInputInfo();
 }
@@ -1262,8 +1239,8 @@ function onFusionEvent(ev) {
     sendAimState();
   } else if (ev.type === 'relock') {
     // 카메라가 보정값을 크게 바꿨다: 그리던 획을 끝낸다 (새 자리까지 선이 그어지지 않게)
-    if (holding || wasDown) endStroke('fused', fz.read?.q ?? 0);
-    console.log(`[fusion] relock (${ev.reason}${ev.jumpPx != null ? `, ${ev.jumpPx}px` : ''})${wasDown ? ' → 획을 끝냄' : ''}`);
+    if (holding || sendSt.wasDown) endStroke('fused', fz.read?.q ?? 0);
+    console.log(`[fusion] relock (${ev.reason}${ev.jumpPx != null ? `, ${ev.jumpPx}px` : ''})${sendSt.wasDown ? ' → 획을 끝냄' : ''}`);
     if (ev.reason === 'camera' && fz.firstLock) notice('fusionRelocked', 2500); // 카메라 없이 그리다가 벽을 찾음
   } else if (ev.type === 'recenter') {
     renderFusionUi();
@@ -1290,7 +1267,7 @@ function readFused(now) {
   if (r.state !== fz.uiState) renderFusionUi();
   if (!r.ready || r.x == null) { fz.lastDown = false; return null; }
   // 새 획은 LOCKED·COAST(·가운데를 맞춘 FALLBACK)에서만 시작한다. 긋던 획은 HOLD여도 뗄 때까지 (AG-1)
-  const down = holding && (wasDown || r.canStart);
+  const down = holding && (sendSt.wasDown || r.canStart);
   core.setDrawing(down);
   fz.lastDown = down;
   return { pos: r, q: r.q, down };
@@ -1545,6 +1522,32 @@ if (camDebug) {
   }).catch((e) => console.warn('[cam] 디버그 화면을 열 수 없음', e));
 }
 
+// ── 측정 시험 (P4 AO): 운영자가 이 폰을 골라 시험을 시작하면 서버가 'testmode' {kind, on, hz}를 보낸다 ──
+// 그동안 전송 규칙을 hz(30)회/초 고정으로 바꾸고(sendrule.js), 시작·끝·(10분 시험은 1분마다 'testsnap') 이 폰의 수치를 돌려준다.
+// 영상·사진은 없다: 엔진·등급·자세·재보정 횟수·융합 상태 시간·카메라 처리 수치·배터리 %만.
+let battery = null; // Battery API (있는 기기만: 안드로이드 크롬 등. iOS 사파리는 없음 → 배터리 '–')
+navigator.getBattery?.().then((b) => { battery = b; }, () => {});
+function testSnapshot() {
+  const i = camTrack?.info;
+  const f = fusionSummary();
+  return {
+    t: clock.now(),
+    deviceName: store.get('deviceName') || null,
+    engine: inputMode, tier: tierOf(inputMode), posture,
+    battery: battery ? { level: battery.level, charging: battery.charging } : null,
+    recenter: recenterCount,
+    fusion: f && { stateMs: f.stateMs, drawMs: f.drawMs, relocks: f.relocks, recenters: f.recenters },
+    cam: cam.n ? { n: cam.n, ok: cam.ok, procShort: i?.procShort ?? null, msMedian: i?.msMedian ?? null, msP90: i?.msP90 ?? null } : null,
+  };
+}
+socket.on('testmode', ({ kind, on, hz } = {}, ack) => {
+  testMode = on && Number.isFinite(hz) && hz > 0 ? { kind: String(kind || ''), hz } : null;
+  console.log(`[measure] 측정 시험 ${testMode ? `시작 (${testMode.kind}, ${hz}Hz 고정 전송)` : '끝 (보통 전송 규칙)'}`);
+  if (typeof ack === 'function') ack(testSnapshot());
+});
+socket.on('testsnap', (_, ack) => { if (typeof ack === 'function') ack(testSnapshot()); });
+socket.on('disconnect', () => { testMode = null; }); // 서버가 다시 붙을 때 이어서 알려 준다
+
 // ?test=device: 기기 시험 화면 (P4 AN). 카메라·센서·등급 판단은 이 파일과 같은 것을 쓴다
 let devtestUi = null;
 if (deviceTest) {
@@ -1559,6 +1562,7 @@ if (deviceTest) {
 window.gyeopbit = {
   aim, gyro, socket, clock,
   get devtest() { return devtestUi?.state ?? null; },
+  get testMode() { return testMode; },
   get cam() { return camTrack; },
   get clientId() { return clientId; },
   get state() { return { current, inputMode, tier: tierOf(inputMode), tierInfo, myHex, myColor, pointEngine, serverEngine, fallbackFrom, fallbackReason, camMode, posture, aimAxis: gyro.core.aimAxis, sensorQ, calib: calibInfo, chip, lost: lostCount, recenter: recenterCount, gcalStep: gcal.step, cam: { firstOk: cam.firstOk, lost: cam.lost, lostCount: cam.lostCount, n: cam.n, ok: cam.ok, pos: cam.pos, summary: camSummary() }, fused: { on: !!fz.core, state: fz.core?.state ?? null, firstLock: fz.firstLock, recentered: fz.core?.recentered ?? false, waitTap: fz.waitTap, optOut: fz.optOut, read: fz.read && { x: fz.read.x, y: fz.read.y, q: fz.read.q, state: fz.read.state, canStart: fz.read.canStart }, summary: fusionSummary() } }; },

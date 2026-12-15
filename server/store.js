@@ -6,6 +6,7 @@
 //   data/inputlog/YYYY-MM-DD.jsonl        참여 1회 = 1줄 (입력 방식·지연 요약. 사진·영상·얼굴 정보 없음)
 //   data/targettest/YYYY-MM-DD.jsonl      과녁 테스트 시도 1회 = 1줄
 //   data/devicetests.jsonl                폰 ?test=device 결과 1건 = 1줄 (P4 AN. 숫자·짧은 글자만, 사진·영상·얼굴 없음)
+//   data/measure/YYYY-MM-DD.jsonl         측정 시험 1회 = 1줄 (P4 AO. 결과 숫자만, 좌표 표본·사진·영상 없음)
 import fs from 'node:fs';
 import path from 'node:path';
 import { needsLayoutUpgrade, upgradeLayout } from './layout.js';
@@ -22,6 +23,7 @@ export function createStore(cfg) {
   const inputLogDir = path.join(cfg.dataDir, 'inputlog');
   const targetTestDir = path.join(cfg.dataDir, 'targettest');
   const deviceTestFile = path.join(cfg.dataDir, 'devicetests.jsonl');
+  const measureDir = path.join(cfg.dataDir, 'measure');
   const currentFile = path.join(canvasDir, 'current.json');
   for (const dir of [canvasDir, dailyDir, archiveDir, snapDir]) fs.mkdirSync(dir, { recursive: true });
 
@@ -47,6 +49,12 @@ export function createStore(cfg) {
       try { out.push(JSON.parse(line)); } catch { /* 쓰다 끊긴 줄 */ }
     }
     return out;
+  };
+
+  /** dir 안의 날짜별 jsonl을 모두 (날짜 순으로) 읽는다. days가 있으면 최근 그만큼의 날만 */
+  const readDatedJsonl = (dir, days = 0) => {
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort() : [];
+    return (days > 0 ? files.slice(-days) : files).flatMap((f) => readJsonl(path.join(dir, f)));
   };
 
   /** dir 안의 YYYY-MM-DD.json을 최신부터 읽어 처음으로 읽히는 것을 돌려준다. */
@@ -153,6 +161,12 @@ export function createStore(cfg) {
     },
     /** 기기 시험 전부 (파일 순서 = 오래된 것부터) */
     readDeviceTests: () => readJsonl(deviceTestFile),
+    /** 측정 시험 (P4 AO): data/measure/날짜.jsonl */
+    appendMeasure: (record) => appendLine(measureDir, record),
+    /** 측정 시험 전부 (오래된 것부터). days > 0이면 최근 그만큼의 날만 */
+    readMeasures: (days = 0) => readDatedJsonl(measureDir, days),
+    /** 과녁 기록 전부 (결정 보드, P4 AP). days > 0이면 최근 그만큼의 날만 */
+    readAllTargetTests: (days = 0) => readDatedJsonl(targetTestDir, days),
     /** 서버 시간대(config.timezone)의 'YYYY-MM-DD HH:mm' (기기시험.md 날짜 칸) */
     localStamp(t = Date.now()) {
       return new Intl.DateTimeFormat('sv-SE', { timeZone: cfg.timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(t));

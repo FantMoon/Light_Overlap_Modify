@@ -11,6 +11,7 @@
 import { lchToHex } from '../public/shared/color.js';
 import { LAYOUT_VERSION } from './layout.js';
 import { createRing, summarize } from '../public/shared/latency.js';
+import { cleanDeviceName } from '../public/shared/devicetest.js';
 
 const round4 = (v) => Math.round(v * 10000) / 10000;
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
@@ -119,6 +120,8 @@ export class Gallery {
     this.targetSeq = 0;
     this.targetResults = []; // 운영자가 '결과 초기화'하기 전까지의 시도 (파일에는 모두 남음)
     this.targetDistanceM = numIn(this.tt.distanceM, 0.1, 100) ?? 3; // 운영자 화면 '측정 거리(m)'. 시도마다 기록
+    this.targetMoved = false; // P4 AO: 운영자 '옆으로 1m 이동 후' 체크. 켠 동안 시작한 시도에 moved: true
+    this.pointerTap = null; // P4 AO: 측정 시험이 좌표를 받아 보는 곳 (clientId, {x, y, down}) — server/measure.js
     // 카메라 모드 (P2): 'off' | 'auto'. auto면 표시 화면이 표식을 띄우고 cam 엔진을 고를 수 있다.
     this.camMode = cfg.camMode === 'auto' ? 'auto' : 'off';
     // 입력 엔진 (P1): 폰이 새로 참여할 때 쓰는 기본 엔진. 운영자 토글로 바뀐다 (그리는 중인 사람에겐 적용하지 않음).
@@ -384,6 +387,7 @@ export class Gallery {
     const tag = t == null ? {} : { t }; // 표시 화면이 손 → 화면 지연을 잴 수 있게 그대로 넘긴다
     const x = clamp01(msg.x), y = clamp01(msg.y);
     const down = !!msg.down;
+    this.pointerTap?.(clientId, { x, y, down });
     const tool = msg.tool === 'eraser' ? 'eraser' : 'pen';
     const style = this.cfg.styles.includes(msg.style) ? msg.style : this.cfg.styles[0];
     const width = this.cfg.widths[msg.width] || this.cfg.widths.m;
@@ -411,6 +415,9 @@ export class Gallery {
           src: SRC.has(msg.src) ? msg.src : null,
           engine: p.input?.engine ?? null,
           distanceM: this.targetDistanceM,
+          moved: this.targetMoved, // P4 AO: 옆으로 1m 이동 후 시험
+          tier: this.tierOf(p),
+          deviceName: p.input?.deviceName ?? null,
           startedAt: this.now(),
           endedAt: null,
           target: { ...this.target },
@@ -542,6 +549,10 @@ export class Gallery {
       target: { x: T.x, y: T.y, d: T.d },
       distanceM: info.distanceM ?? null, // 시험자가 선 거리 (운영자 화면 입력, P1)
       engine: info.engine ?? null, // 그 사람의 입력 엔진 (폰이 알려 준 값). src는 그 획의 실제 입력 방식
+      // P4 AO·AP: 옆으로 1m 이동 후 시험인지, 등급, 기종 이름 (기기 시험에서 적은 것, 결정 보드 기종 거르기)
+      moved: info.moved === true,
+      tier: info.tier ?? null,
+      deviceName: info.deviceName ?? null,
     };
     this.targetResults.push(rec);
     if (this.targetResults.length > this.tt.keep) this.targetResults.shift();
@@ -582,13 +593,13 @@ export class Gallery {
     const cells = new Map(); // 'src|거리' → 시도 목록
     for (const r of all) {
       if (!SRC.has(r.src)) continue;
-      const key = `${r.src}|${r.distanceM ?? ''}`;
+      const key = `${r.src}|${r.distanceM ?? ''}|${r.moved ? 1 : ''}`; // P4: 이동 후 시험은 따로
       if (!cells.has(key)) cells.set(key, []);
       cells.get(key).push(r);
     }
     const byMethodDistance = [...cells.values()]
-      .map((list) => ({ src: list[0].src, distanceM: list[0].distanceM ?? null, ...group(list) }))
-      .sort((a, b) => SRC_LIST.indexOf(a.src) - SRC_LIST.indexOf(b.src) || (a.distanceM ?? Infinity) - (b.distanceM ?? Infinity));
+      .map((list) => ({ src: list[0].src, distanceM: list[0].distanceM ?? null, moved: !!list[0].moved, ...group(list) }))
+      .sort((a, b) => SRC_LIST.indexOf(a.src) - SRC_LIST.indexOf(b.src) || (a.distanceM ?? Infinity) - (b.distanceM ?? Infinity) || a.moved - b.moved);
     return {
       aim: group(all.filter((r) => r.src === 'aim')),
       gyro: group(all.filter((r) => r.src === 'gyro')),
@@ -598,6 +609,13 @@ export class Gallery {
       all: group(all),
       byMethodDistance,
     };
+  }
+
+  /** P4 AO: 운영자 '옆으로 1m 이동 후' 체크. 이후 시작하는 시험 획에 moved로 기록된다 */
+  setTargetMoved(on) {
+    this.targetMoved = !!on;
+    this.emitState();
+    return this.targetMoved;
   }
 
   /** 운영자 화면 '측정 거리(m)': 이후 시작하는 시험 획에 기록된다 */
@@ -728,6 +746,7 @@ export class Gallery {
       posture: info.posture === 'top' || info.posture === 'back' ? info.posture : null,
       userOptOut: info.userOptOut === true,
       fusion: fusionStats(info.fusion),
+      deviceName: cleanDeviceName(info.deviceName), // P4: 기기 시험에서 적은 기종 이름 (없으면 null)
     };
     p.inputAt = this.now();
     this.emitState();
@@ -855,6 +874,7 @@ export class Gallery {
       camHzActual: fu?.camHzActual ?? null,
       userOptOut: input.userOptOut === true,
       fusion: fu ?? null, // 나머지 융합 수치 (그리는 동안 상태별 시간, 버린 값, 지연 두 가지, 시야각 등)
+      deviceName: input.deviceName ?? null, // P4: 기종 이름 (기기 시험에서 적은 것, 결정 보드 기종 거르기)
     };
   }
 
@@ -963,6 +983,7 @@ export class Gallery {
           ...x, latency: summarize(p?.latency.values() || []), engine: p?.input?.engine ?? null, qMean: p?.qN ? round2(p.qSum / p.qN) : null,
           // P3 AI-2: 등급, 조준 상태, 조준 유지 비율 (그리기 시간 중 LOCKED + COAST), 쥐는 자세
           tier: this.tierOf(p), aimState: p?.aim?.state ?? null, lockRatio: this.lockRatioOf(p), posture: p?.input?.posture ?? null,
+          deviceName: p?.input?.deviceName ?? null, // P4: 측정 시험 대상 고르기
         };
       }),
       // P3 AI-3: 지금 참여자 등급 분포 (아직 모르면 none)
@@ -977,6 +998,7 @@ export class Gallery {
         physicalWidthM: this.cfg.physicalWidthM,
         diameterM: this.tt.diameterM,
         distanceM: this.targetDistanceM,
+        moved: this.targetMoved,
       },
       brightnessLog: this.brightnessLog.slice(-120),
       recent: [...this.recent.values()].reverse().slice(0, 50),

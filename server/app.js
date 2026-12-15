@@ -13,6 +13,7 @@ import { Gallery } from './gallery.js';
 import { createStore } from './store.js';
 import { createSettings } from './settings.js';
 import { sanitizeDeviceTest } from '../public/shared/devicetest.js';
+import { createMeasure, MEASURE_LABEL, measureText } from './measure.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -115,14 +116,18 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
   // ─── 규칙 엔진과 소켓 연결 ───
   let stateDirty = false;
+  let measure = null; // 측정 시험 (P4 AO). 아래에서 만든다
   // engineFallback: cam을 쓸 수 없을 때(camMode off) 내려갈 기본 엔진 = 환경변수·기본값 (cam이면 aim)
   const galleryCfg = { ...cfg, aimEngine: eff.aimEngine, camMode: eff.camMode, engineFallback: cfg.aimEngine !== 'cam' ? cfg.aimEngine : 'aim', targetTest: { ...cfg.targetTest, distanceM: eff.targetDistanceM } };
   const gallery = new Gallery(galleryCfg, {
     emit(type, payload, clientId) {
       switch (type) {
         case 'status':
+          phones.to(`c:${clientId}`).emit(type, payload);
+          break;
         case 'ended':
           phones.to(`c:${clientId}`).emit(type, payload);
+          measure?.onLeave(clientId); // 측정 시험 중이던 참여자가 끝나면 그 시험도 끝낸다 (complete: false)
           break;
         case 'state':
           stateDirty = true;
@@ -236,8 +241,28 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     return { ok: true, ...(envPublicUrl && { warning: 'env' }), ...st };
   }
 
-  // 운영자 화면 상태 = 규칙 엔진 상태 + 설정의 출처 (P2) + 공개 주소 (P4)
-  const adminState = () => ({ ...gallery.adminState(), settings: settings.describe(), publicUrl: publicUrlState() });
+  // ─── 측정 시험 (P4 AO) ───
+  /** 그 clientId의 폰(탭들)에 보내고 첫 대답을 기다린다. 대답이 없으면 ms 뒤 null */
+  const phoneAsk = (clientId, ev, payload, ms) => new Promise((resolve) => {
+    phones.to(`c:${clientId}`).timeout(ms).emit(ev, payload, (_err, res) => resolve(res?.[0] ?? null));
+  });
+  measure = createMeasure({
+    cfg,
+    gallery,
+    phoneAsk,
+    save: (rec) => store.appendMeasure(rec),
+    notify: (what, rec) => {
+      stateDirty = true;
+      if (what === 'done') admins.emit('measure', rec);
+    },
+    now: () => gallery.now(),
+    getPhysicalWidthM: () => cfg.physicalWidthM,
+    stamp: (t) => store.localStamp(t),
+  });
+  gallery.pointerTap = measure.onPointer;
+
+  // 운영자 화면 상태 = 규칙 엔진 상태 + 설정의 출처 (P2) + 공개 주소 (P4) + 측정 시험 (P4 AO)
+  const adminState = () => ({ ...gallery.adminState(), settings: settings.describe(), publicUrl: publicUrlState(), measure: measure.state() });
 
   // 상태 요약은 최대 4회/초로 묶어서 보낸다.
   timers.push(setInterval(() => {
@@ -306,6 +331,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       gallery.setConnected(clientId, true);
       // engine = 지금 운영자가 정한 기본 입력 엔진 (폰은 새로 참여할 때 쓴다)
       ack?.({ status: gallery.statusOf(clientId), sessionMs: cfg.sessionMs, engine: gallery.aimEngine, camMode: gallery.camMode });
+      measure.onPhoneHello(clientId); // 측정 시험 중에 다시 붙었으면 시험 전송 규칙을 다시 알린다
     });
 
     socket.on('join', (msg, ack) => {
@@ -478,6 +504,34 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       try { list = store.readDeviceTests(); } catch (e) { console.warn(`[devtest] 읽기 실패 (${e.message})`); }
       ack?.({ ok: true, list: list.reverse().slice(0, cfg.devtest.listMax) });
     });
+    // P4 AO: 측정 시험. 시작 {kind, clientId} → {ok, id, durationMs} | {ok:false, error}. 끝(기록) · 버림(기록 안 함)
+    socket.on('measureStart', async (msg, ack) => {
+      const kind = String(msg?.kind || ''), id = String(msg?.clientId || '');
+      const r = await measure.start(kind, id);
+      log(`측정 시험 ${MEASURE_LABEL[kind] ?? kind} ${id.slice(0, 8)} ${r.ok ? '시작' : `거절 (${r.error})`}`);
+      ack?.(r);
+    });
+    socket.on('measureStop', async (_, ack) => {
+      const r = await measure.finish('stop');
+      if (r.record) log(`측정 시험 끝: ${measureText(r.record)}`);
+      ack?.(r);
+    });
+    socket.on('measureCancel', async (_, ack) => {
+      const r = await measure.finish('cancel');
+      if (r.ok) log('측정 시험 버림 (기록 안 함)');
+      ack?.(r);
+    });
+    socket.on('measureList', (_, ack) => {
+      let list = [];
+      try { list = store.readMeasures(); } catch (e) { console.warn(`[measure] 읽기 실패 (${e.message})`); }
+      ack?.({ ok: true, list: list.reverse().slice(0, cfg.measure.listMax) });
+    });
+    // P4 AO: 과녁 '옆으로 1m 이동 후' (켠 동안 시작한 시도에 moved: true)
+    socket.on('targetMoved', (msg, ack) => {
+      const on = gallery.setTargetMoved(!!msg?.on);
+      log(`과녁 '옆으로 1m 이동 후' ${on ? '켬' : '끔'}`);
+      ack?.({ ok: true, moved: on });
+    });
     socket.on('setCalibDots', (msg, ack) => {
       gallery.setCalibDots(!!msg?.on);
       log(`보정 점 ${gallery.calibDotsOn ? '켬' : '끔'}`);
@@ -632,10 +686,13 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     publicUrlState,
     /** 지금 캔버스를 저장 (터널 스크립트가 Ctrl+C 때 부름). 실패하면 null */
     saveNow: save,
+    /** P4 AO: 측정 시험 관리 (시험용) */
+    measure,
     /** 주기 작업을 멈추고 소켓·HTTP 서버를 닫는다. 저장은 하지 않는다 (필요하면 호출하는 쪽에서). */
     async close() {
       for (const t of timers) clearInterval(t);
       timers.length = 0;
+      measure.dispose(); // 진행 중인 측정 시험은 기록하지 않고 버린다
       await new Promise((resolve) => io.close(() => resolve())); // 모든 소켓을 끊고 http.close()까지 부른다
       if (http.listening) await new Promise((resolve) => http.close(() => resolve()));
       if (redirect?.listening) await new Promise((resolve) => redirect.close(() => resolve()));
