@@ -7,6 +7,10 @@
 - 녹화 방법과 조건 표: [docs/카메라_녹화_방법.md](../../../docs/카메라_녹화_방법.md)
 
 파일이 있으면 `npm test`의 `camtrack.fixture.test.js`가 보정 점 9개로 정확도를 재고, 없으면 이유를 적고 건너뛴다.
-하나씩 자세히 보려면 `node scripts/cam-eval.mjs test/fixtures/cam`.
+하나씩 자세히 보려면 `node scripts/cam-eval.mjs test/fixtures/cam` (프레임마다 보려면 `--frames`).
+
+- 녹화할 때 표시 화면에 **보정 점**을 켜 둔다 (운영자 화면 '보정 점 켜기' 또는 표시 화면 G 키). 정답은 이 점들로 잰다.
+- 기준 (계획서 P2-5): 띠가 보이는 프레임에서 인식률 ≥ 95%, 보정 점 오차 중앙값 ≤ 6px, p95 ≤ 15px.
+- 손에 들고 흔들기처럼 기준을 적용하지 않을 녹화는 `.json`에 `"criteria": false`를 넣는다 (표만 낸다).
 
 녹화에는 벽(그림·표식)만 찍히게 한다. 사람 얼굴이 들어간 녹화는 지운다.
