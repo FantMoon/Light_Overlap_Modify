@@ -70,7 +70,7 @@ function backup() {
   fs.rmSync(local, { force: true }); // sftp get은 있는 파일을 덮어쓰지 않는다
   r = fly(['ssh', 'sftp', 'get', '-a', app, remote, local]);
   if (r.status !== 0 || !fs.existsSync(local)) { console.error('내려받기 실패'); process.exit(1); }
-  const t = spawnSync('tar', ['-xzf', local, '-C', out], { stdio: 'inherit' });
+  const t = spawnSync('tar', ['-xzf', 'data-backups.tgz'], { cwd: out, stdio: 'inherit' }) // 상대 경로: GNU tar는 'C:'를 원격 호스트로 읽는다;
   if (t.status !== 0) { console.error('풀기 실패 (tar)'); process.exit(1); }
   fly(['ssh', 'console', '-a', app, '-C', `rm -f ${remote}`], { capture: true });
   const folders = fs.readdirSync(path.join(out, 'backups')).filter((n) => /^\d{4}-/.test(n)).sort();
