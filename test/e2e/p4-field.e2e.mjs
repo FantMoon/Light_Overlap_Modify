@@ -267,10 +267,14 @@ try {
   await admin.selectOption('#bd-projector', 'pass');
   const bd = await admin.evaluate(() => {
     const rows = [...document.querySelectorAll('#bd-table tr')].map((tr) => [...tr.children].map((td) => td.textContent.replace(/\s+/g, ' ').trim()));
-    return { rows, p43: document.getElementById('bd-p43').textContent.replace(/\s+/g, ' '), still: document.getElementById('bd-still').textContent, head: document.getElementById('bd-head').textContent };
+    // 열 이름 = 머리 칸의 첫 글 (P5 AT-2: gyro는 자세로 나뉘어 gyro·top / gyro·back, 자세 없는 옛 기록이 있으면 gyro·?)
+    const cols = [...document.querySelectorAll('#bd-head th')].slice(3).map((th) => th.firstChild.textContent.trim());
+    return { rows, cols, p43: document.getElementById('bd-p43').textContent.replace(/\s+/g, ' '), still: document.getElementById('bd-still').textContent, note: document.getElementById('bd-note').textContent };
   });
-  const cell = (i, eng) => bd.rows[i][3 + ['aim', 'gyro', 'cam', 'fused'].indexOf(eng)];
-  check('B 표: 8항목 × aim·gyro·cam·fused', bd.rows.length === 8 && bd.rows.every((r) => r.length === 7) && /aimgyrocamfused/.test(bd.head.replace(/\s/g, '')));
+  const cell = (i, col) => bd.rows[i][3 + bd.cols.indexOf(col)];
+  // 위에 넣은 gyro 기록은 자세가 없다 (P5 전 기록) → gyro·? 열에 모이고 판정 근거로 쓰지 않는다
+  check('B 표: 8항목 × aim·gyro·top·gyro·back·gyro·?·cam·fused (P5 AT-2 자세 열)', bd.rows.length === 8 && bd.rows.every((r) => r.length === 3 + bd.cols.length)
+    && bd.cols.join(',') === 'aim,gyro·top,gyro·back,gyro·?,cam,fused' && bd.note.includes('gyro 자세 기록 없음'), `${bd.cols.join(',')} · ${bd.note}`);
   check('B 정지 떨림 fused = M에서 잰 실제 값으로 통과', cell(0, 'fused').startsWith('통과') && cell(0, 'fused').includes(`${mRec.result.rmsPx}px`), cell(0, 'fused'));
   check('B 과녁 aim 3m 통과 + 5m 12회 → 데이터 부족, fused 3m·5m 20회씩 판정', cell(2, 'aim').startsWith('데이터 부족') && cell(4, 'fused').startsWith('통과'), `${cell(2, 'aim')} / ${cell(4, 'fused')}`);
   check('B 가림 fused 74% → 미달', cell(7, 'fused').startsWith('미달'), cell(7, 'fused'));
@@ -278,7 +282,7 @@ try {
   check('B P4-3 권장 (참고용) = auto + 현장 대기 (가림 미달)', bd.p43.includes('참고용 — 최종 결정은 팀이') && bd.p43.includes('camMode: auto + 현장 대기') && bd.p43.includes('가림 미달'), bd.p43.slice(0, 120));
   await admin.click('#bd-copy');
   const bmd = await admin.inputValue('#bd-out');
-  check('B 결과 마크다운으로 복사', bmd.includes('| 계획 | 항목 | 통과 기준 | aim | gyro | cam | fused |') && bmd.includes('참고용 — 최종 결정은 팀이') && bmd.includes('프로젝터 확인 (P4-2): 통과'), bmd.split('\n')[0]);
+  check('B 결과 마크다운으로 복사', bmd.includes('| 계획 | 항목 | 통과 기준 | aim | gyro·top | gyro·back | gyro·? | cam | fused |') && bmd.includes('참고용 — 최종 결정은 팀이') && bmd.includes('프로젝터 확인 (P4-2): 통과'), bmd.split('\n')[0]);
   await admin.setViewportSize({ width: 1280, height: 1150 });
   await admin.evaluate(() => { document.getElementById('bd-out').hidden = true; document.getElementById('bd-copied').textContent = ''; window.scrollTo(0, 0); });
   await admin.screenshot({ path: path.join(SHOTS, 'decision-board.png'), fullPage: true });
