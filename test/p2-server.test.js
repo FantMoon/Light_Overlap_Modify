@@ -180,3 +180,93 @@ test('camMode: /api/config·표시 화면 config에 실리고, 운영자가 바�
   const cfg2 = (await outcome(d2, 'config')).payload;
   assert.deepEqual([cfg2.camMode, cfg2.calibDotsOn], ['auto', true]);
 });
+
+// ───────────── 실험 엔진 cam (P2 AA) ─────────────
+
+test('cam 엔진: 카메라 모드 auto일 때만 고를 수 있고, 카메라를 끄면 그 전 엔진으로 내려가 저장된다', async (t) => {
+  const dataDir = tmpDir(t, 'cam-engine');
+  const env = { dataDir, aimEngine: 'gyro', settingSources: { aimEngine: 'env', camMode: 'default', targetDistanceM: 'default' } };
+  const one = start(t, env);
+  const { admin } = await adminOf(one.connect);
+  const { phone, hello } = await joinPhone(one.connect, 'camengine-01');
+  assert.deepEqual([hello.engine, hello.camMode], ['gyro', 'off'], 'hello에 camMode');
+  assert.deepEqual(await ask(admin, 'setEngine', { engine: 'cam' }), { ok: false, engine: 'gyro', reason: 'camMode' });
+  assert.deepEqual(await ask(admin, 'setEngine', { engine: 'touch' }), { ok: true, engine: 'touch' });
+  await ask(admin, 'setCamMode', { camMode: 'auto' });
+  const engineEv = outcome(phone, 'engine');
+  assert.deepEqual(await ask(admin, 'setEngine', { engine: 'cam' }), { ok: true, engine: 'cam' });
+  assert.deepEqual((await engineEv).payload, { engine: 'cam' });
+  assert.equal((await fetch(`${one.base}/api/config`).then((r) => r.json())).aimEngine, 'cam');
+  // 카메라 off → 기본 엔진 cam은 cam을 고르기 전 엔진(touch)으로. 폰은 camMode·engine 알림을 받는다
+  const camEv = outcome(phone, 'camMode');
+  const back = outcome(phone, 'engine');
+  assert.deepEqual(await ask(admin, 'setCamMode', { camMode: 'off' }), { ok: true, camMode: 'off', engine: 'touch' });
+  assert.deepEqual([(await camEv).payload, (await back).payload], [{ camMode: 'off' }, { engine: 'touch' }]);
+  const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8'));
+  assert.deepEqual([saved.aimEngine, saved.camMode], ['touch', 'off']);
+  await one.srv.close();
+
+  // settings.json에 cam이 있는데 카메라 모드가 off (손으로 고친 파일 등): 환경변수 엔진으로 시작하고 알린다
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ aimEngine: 'cam', camMode: 'off' }));
+  const two = start(t, env);
+  assert.deepEqual([two.srv.gallery.aimEngine, two.srv.gallery.engineDemoted], ['gyro', 'cam']);
+  assert.equal((await fetch(`${two.base}/api/config`).then((r) => r.json())).aimEngine, 'gyro');
+  // 같은 파일에 camMode auto면 cam 그대로
+  await two.srv.close();
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ aimEngine: 'cam', camMode: 'auto' }));
+  const three = start(t, env);
+  assert.deepEqual([three.srv.gallery.aimEngine, three.srv.gallery.camMode], ['cam', 'auto']);
+});
+
+test("cam 엔진: 과녁 기록에 engine 'cam'·src 'cam', 비교표에 cam 줄이 생기고, 입력 기록에 cam 수치·fallbackReason이 남는다", async (t) => {
+  const { srv, connect, dataDir } = start(t, { camMode: 'auto' });
+  const { admin } = await adminOf(connect);
+  assert.deepEqual(await ask(admin, 'targetDistance', { m: 3 }), { ok: true, distanceM: 3 });
+  await ask(admin, 'targetTest', { on: true });
+  const { phone } = await joinPhone(connect, 'camtarget-01');
+  const camStats = { procShort: 480, worker: true, lens: 'Back Camera', msMedian: 6.2, msP90: 9.8, fps: 28.5, okRatio: 0.97, rmsMedian: 0.42, maxMarkerPxMedian: 31.5, lagMs: 48, lost: 1, extra: 'x' };
+  phone.emit('inputinfo', { engine: 'cam', fallbackFrom: null, fallbackReason: null, cam: camStats, recenter: 0, lost: 0 });
+  const T = srv.gallery.target;
+  phone.emit('pointer', { x: T.x / 1920, y: T.y / 800, down: true, src: 'cam', q: 0.92 });
+  await sleep(350);
+  phone.emit('pointer', { x: (T.x + 3) / 1920, y: T.y / 800, down: true, src: 'cam', q: 0.92 });
+  phone.emit('pointer', { x: (T.x + 3) / 1920, y: T.y / 800, down: false, src: 'cam', q: 0.92 });
+  let rows;
+  for (let i = 0; i < 100 && !(rows = await ask(admin, 'targetResults', null)).length; i++) await sleep(20);
+  assert.deepEqual([rows[0].src, rows[0].engine, rows[0].distanceM, rows[0].success], ['cam', 'cam', 3, true]);
+  const day = srv.store.dateKey();
+  const tt = JSON.parse(fs.readFileSync(path.join(dataDir, 'targettest', `${day}.jsonl`), 'utf8').trim());
+  assert.deepEqual([tt.engine, tt.src], ['cam', 'cam']);
+  const s = srv.gallery.targetSummary();
+  assert.deepEqual([s.cam.attempts, s.cam.successes], [1, 1]);
+  assert.deepEqual(s.byMethodDistance.map((g) => [g.src, g.distanceM]), [['cam', 3]], '비교표에 cam 줄');
+
+  const ended = outcome(phone, 'ended');
+  phone.emit('finish');
+  await ended;
+  const rec = JSON.parse(fs.readFileSync(path.join(dataDir, 'inputlog', `${day}.jsonl`), 'utf8').trim());
+  assert.equal(rec.engine, 'cam');
+  assert.deepEqual(rec.src, { aim: 0, touch: 0, gyro: 0, cam: 3 });
+  const { extra, ...expectCam } = camStats;
+  void extra;
+  assert.deepEqual(rec.cam, expectCam, '이름·범위가 맞는 값만');
+  assert.equal(rec.fallbackReason, null);
+});
+
+test("cam을 못 써서 내려간 폰: inputlog에 fallbackFrom 'cam'과 이유(40자까지). 카메라 수치가 없으면 null, 있으면 이름·범위가 맞는 값만", async (t) => {
+  const { connect, dataDir, srv } = start(t, { camMode: 'auto' });
+  const { phone } = await joinPhone(connect, 'camfail-0001');
+  phone.emit('inputinfo', { engine: 'gyro', fallbackFrom: 'cam', fallbackReason: 'NotAllowedError', cam: null, sensorQ: { hz: 60, ok: true, unit: 'deg' } });
+  assert.equal(srv.gallery.participants.get('camfail-0001') == null, false);
+  await sleep(30);
+  assert.deepEqual(srv.gallery.participants.get('camfail-0001').input.cam, null);
+  assert.equal(srv.gallery.participants.get('camfail-0001').input.fallbackReason, 'NotAllowedError');
+  phone.emit('inputinfo', { engine: 'gyro', fallbackFrom: 'cam', fallbackReason: 'x'.repeat(100), cam: { okRatio: 7, lens: 5 } });
+  const ended = outcome(phone, 'ended');
+  phone.emit('finish');
+  await ended;
+  const rec = JSON.parse(fs.readFileSync(path.join(dataDir, 'inputlog', `${srv.store.dateKey()}.jsonl`), 'utf8').trim());
+  assert.deepEqual([rec.engine, rec.fallbackFrom, rec.fallbackReason.length], ['gyro', 'cam', 40]);
+  assert.equal(rec.cam.okRatio, null, '범위 밖 값은 버린다');
+  assert.equal(rec.cam.lens, null);
+});

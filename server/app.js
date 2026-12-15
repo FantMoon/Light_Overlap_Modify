@@ -84,7 +84,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
   // ─── 규칙 엔진과 소켓 연결 ───
   let stateDirty = false;
-  const galleryCfg = { ...cfg, aimEngine: eff.aimEngine, camMode: eff.camMode, targetTest: { ...cfg.targetTest, distanceM: eff.targetDistanceM } };
+  // engineFallback: cam을 쓸 수 없을 때(camMode off) 내려갈 기본 엔진 = 환경변수·기본값 (cam이면 aim)
+  const galleryCfg = { ...cfg, aimEngine: eff.aimEngine, camMode: eff.camMode, engineFallback: cfg.aimEngine !== 'cam' ? cfg.aimEngine : 'aim', targetTest: { ...cfg.targetTest, distanceM: eff.targetDistanceM } };
   const gallery = new Gallery(galleryCfg, {
     emit(type, payload, clientId) {
       switch (type) {
@@ -153,6 +154,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   }
   const srcNote = (k) => ({ file: 'settings.json', env: '환경변수', default: '기본값' })[settings.source(k)];
   console.log(`[settings] 엔진 ${gallery.aimEngine}(${srcNote('aimEngine')}) · 측정 거리 ${gallery.targetDistanceM}m(${srcNote('targetDistanceM')}) · 카메라 ${gallery.camMode}(${srcNote('camMode')})`);
+  if (gallery.engineDemoted === 'cam') console.log(`[settings] ⚠ 기본 엔진이 cam인데 카메라 모드가 off라서 ${gallery.aimEngine}(으)로 시작합니다 (운영자 화면에서 카메라를 auto로 켜면 cam을 다시 고를 수 있음)`);
   const save = () => {
     try {
       return store.save(gallery.serialize());
@@ -232,7 +234,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       gallery.setClientInfo(clientId, { ua: msg.ua, lang: msg.lang });
       gallery.setConnected(clientId, true);
       // engine = 지금 운영자가 정한 기본 입력 엔진 (폰은 새로 참여할 때 쓴다)
-      ack?.({ status: gallery.statusOf(clientId), sessionMs: cfg.sessionMs, engine: gallery.aimEngine });
+      ack?.({ status: gallery.statusOf(clientId), sessionMs: cfg.sessionMs, engine: gallery.aimEngine, camMode: gallery.camMode });
     });
 
     socket.on('join', (msg, ack) => {
@@ -343,14 +345,17 @@ export function startServer(cfg, { port = cfg.port } = {}) {
         persist({ aimEngine: gallery.aimEngine });
         log(`기본 입력 엔진 ${gallery.aimEngine}`);
       }
-      ack?.({ ok, engine: gallery.aimEngine });
+      // cam은 카메라 모드 auto일 때만 (P2)
+      ack?.({ ok, engine: gallery.aimEngine, ...(!ok && msg?.engine === 'cam' && { reason: 'camMode' }) });
     });
     // P2: 카메라 모드 'off' | 'auto'
     socket.on('setCamMode', (msg, ack) => {
+      const before = gallery.aimEngine;
       const ok = gallery.setCamMode(msg?.camMode);
       if (ok) {
-        persist({ camMode: gallery.camMode });
-        log(`카메라 모드 ${gallery.camMode}`);
+        // 카메라를 끄면 기본 엔진 cam도 내려간다 (그것도 저장)
+        persist(gallery.aimEngine !== before ? { camMode: gallery.camMode, aimEngine: gallery.aimEngine } : { camMode: gallery.camMode });
+        log(`카메라 모드 ${gallery.camMode}${gallery.aimEngine !== before ? ` · 기본 입력 엔진 cam → ${gallery.aimEngine}` : ''}`);
       }
       ack?.({ ok, camMode: gallery.camMode, engine: gallery.aimEngine });
     });

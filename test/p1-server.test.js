@@ -43,7 +43,7 @@ test("src 'gyro'를 따로 세고, q 평균을 낸다", () => {
   g.join('a', { hue: 0 });
   for (const q of [1, 1, 0.5, 0.3]) g.pointer('a', { x: 0.5, y: 0.5, down: false, src: 'gyro', q });
   g.pointer('a', { x: 0.5, y: 0.5, down: false, src: 'touch', q: 'x' }); // 이상한 q는 평균에서 뺀다
-  assert.deepEqual(g.participants.get('a').src, { aim: 0, touch: 1, gyro: 4 });
+  assert.deepEqual(g.participants.get('a').src, { aim: 0, touch: 1, gyro: 4, cam: 0 }); // P2: cam 추가
   assert.equal(g.adminState().participants[0].qMean, 0.7);
 });
 
@@ -287,5 +287,5 @@ test('과녁 기록 파일과 CSV용 결과에 distanceM·engine이 들어가고
   assert.deepEqual([rec.calib.mode, rec.calib.count, rec.lost, rec.recenter, rec.fallbackFrom], ['2pt', 1, 1, 0, null]);
   assert.ok(rec.calib.lastAgeS >= 0 && rec.calib.lastAgeS < 5);
   assert.equal(rec.qMean, 0.83);
-  assert.deepEqual(rec.src, { aim: 0, touch: 0, gyro: 3 });
+  assert.deepEqual(rec.src, { aim: 0, touch: 0, gyro: 3, cam: 0 }); // P2: cam 추가
 });

@@ -135,6 +135,11 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 /* ── P1: 자이로 엔진 ── */
 .banner.note { background: var(--ink); text-align: center; font-size: 14px; cursor: pointer; }
 .aim-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+/* 카메라 엔진 (P2): 쥐는 자세 안내, 놓쳤을 때는 경고 칩 모양. 처음 결과 전에는 그리기 버튼을 잠금 */
+.cam-hint { margin: 0 18px; text-align: center; font-size: 15px; font-weight: 600; color: var(--muted, #6b6880); line-height: 1.45; }
+.cam-hint.lost { background: #fff4d6; color: #7a5200; border: 1px solid #f0c75e; border-radius: 999px; padding: 10px 18px; font-weight: 700; }
+.hold:disabled { opacity: .45; filter: grayscale(.6); }
+.prep-note { max-width: 300px; margin: 14px auto 0; text-align: center; line-height: 1.5; }
 /* 어긋남·다시 맞추기 칩 */
 .warn-chip { background: #fff4d6; color: #7a5200; border: 1px solid #f0c75e; border-radius: 999px; padding: 10px 18px; font-size: 15px; font-weight: 700;
   box-shadow: 0 4px 14px rgba(240, 180, 40, .25); animation: chip-in .25s ease-out; }

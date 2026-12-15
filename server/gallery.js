@@ -23,13 +23,30 @@ const median = (arr) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 /** 입력 방식 이름 = pointer.src = 엔진 이름 */
-const SRC_LIST = ['aim', 'gyro', 'touch'];
+const SRC_LIST = ['aim', 'gyro', 'touch', 'cam'];
 const SRC = new Set(SRC_LIST);
-const srcCounts = () => ({ aim: 0, touch: 0, gyro: 0 });
+const srcCounts = () => ({ aim: 0, touch: 0, gyro: 0, cam: 0 });
 /** 범위 안의 유한한 수면 그 값, 아니면 null */
 const numIn = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : null);
 const intIn = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
 const strMax = (v, n) => (typeof v === 'string' ? v.slice(0, n) : null);
+/** 폰이 알려 준 카메라 엔진 수치 (P2 AA). 이름·범위가 맞는 값만 */
+function camStats(c) {
+  if (!c || typeof c !== 'object') return null;
+  return {
+    procShort: intIn(c.procShort, 0, 4096),
+    worker: typeof c.worker === 'boolean' ? c.worker : null,
+    lens: strMax(c.lens, 60),
+    msMedian: numIn(c.msMedian, 0, 1e5),
+    msP90: numIn(c.msP90, 0, 1e5),
+    fps: numIn(c.fps, 0, 1000),
+    okRatio: numIn(c.okRatio, 0, 1),
+    rmsMedian: numIn(c.rmsMedian, 0, 1e4),
+    maxMarkerPxMedian: numIn(c.maxMarkerPxMedian, 0, 1e4),
+    lagMs: numIn(c.lagMs, 0, 1e5),
+    lost: intIn(c.lost, 0, 1e6) ?? 0,
+  };
+}
 
 export class Gallery {
   constructor(cfg, { now = Date.now, emit = () => {}, random = Math.random } = {}) {
@@ -59,10 +76,15 @@ export class Gallery {
     this.targetSeq = 0;
     this.targetResults = []; // 운영자가 '결과 초기화'하기 전까지의 시도 (파일에는 모두 남음)
     this.targetDistanceM = numIn(this.tt.distanceM, 0.1, 100) ?? 3; // 운영자 화면 '측정 거리(m)'. 시도마다 기록
-    // 입력 엔진 (P1): 폰이 새로 참여할 때 쓰는 기본 엔진. 운영자 토글로 바뀐다 (그리는 중인 사람에겐 적용하지 않음).
-    this.aimEngine = SRC.has(cfg.aimEngine) ? cfg.aimEngine : 'aim';
-    // 카메라 모드 (P2): 'off' | 'auto'. auto면 표시 화면이 표식을 띄운다.
+    // 카메라 모드 (P2): 'off' | 'auto'. auto면 표시 화면이 표식을 띄우고 cam 엔진을 고를 수 있다.
     this.camMode = cfg.camMode === 'auto' ? 'auto' : 'off';
+    // 입력 엔진 (P1): 폰이 새로 참여할 때 쓰는 기본 엔진. 운영자 토글로 바뀐다 (그리는 중인 사람에겐 적용하지 않음).
+    // cam(P2)은 camMode가 auto일 때만. 아니면 cam이 아닌 기본 엔진(engineFallback: 환경변수·기본값)으로 내려간다.
+    this.engineFallback = SRC.has(cfg.engineFallback) && cfg.engineFallback !== 'cam' ? cfg.engineFallback : 'aim';
+    this.aimEngine = SRC.has(cfg.aimEngine) ? cfg.aimEngine : 'aim';
+    this.engineDemoted = null; // camMode off라 cam 대신 쓰는 중이면 'cam' (시작 안내용)
+    if (this.aimEngine === 'cam' && this.camMode !== 'auto') { this.engineDemoted = 'cam'; this.aimEngine = this.engineFallback; }
+    this.lastNonCamEngine = this.aimEngine === 'cam' ? this.engineFallback : this.aimEngine; // cam을 끄면 돌아갈 엔진
     // 보정 점 9개 (P2 X-4): 녹화 시험용. 운영자 토글 (저장하지 않음, 서버를 켜면 꺼짐)
     this.calibDotsOn = false;
     this.pulseCfg = { minIntervalMs: 2000, ...cfg.pulse };
@@ -524,6 +546,7 @@ export class Gallery {
       aim: group(all.filter((r) => r.src === 'aim')),
       gyro: group(all.filter((r) => r.src === 'gyro')),
       touch: group(all.filter((r) => r.src === 'touch')),
+      cam: group(all.filter((r) => r.src === 'cam')),
       all: group(all),
       byMethodDistance,
     };
@@ -540,9 +563,12 @@ export class Gallery {
 
   // ───────────────────────── 겨누기 입력 (P1) ─────────────────────────
 
-  /** 운영자 토글: 새로 시작하는 참여부터 이 엔진을 쓴다. 폰에는 'engine' 알림으로 알린다. */
+  /** 운영자 토글: 새로 시작하는 참여부터 이 엔진을 쓴다. 폰에는 'engine' 알림으로 알린다. cam은 camMode auto일 때만 */
   setAimEngine(engine) {
     if (!SRC.has(engine)) return false;
+    if (engine === 'cam' && this.camMode !== 'auto') return false;
+    if (engine !== 'cam') this.lastNonCamEngine = engine;
+    this.engineDemoted = null;
     if (engine !== this.aimEngine) {
       this.aimEngine = engine;
       this.emit('engine', { engine });
@@ -557,6 +583,8 @@ export class Gallery {
     if (mode !== this.camMode) {
       this.camMode = mode;
       this.emit('camMode', { camMode: mode });
+      // 카메라를 끄면 기본 엔진 cam은 쓸 수 없다: cam을 고르기 전 엔진으로 (새로 시작하는 참여부터)
+      if (mode === 'off' && this.aimEngine === 'cam') this.setAimEngine(this.lastNonCamEngine || this.engineFallback);
       this.emitState();
     }
     return true;
@@ -609,6 +637,8 @@ export class Gallery {
    * 폰이 알려 주는 입력 정보 (inputlog용, 사진·영상·얼굴 정보 없음). 참여 중일 때만 받는다. 받을 때마다 통째로 바꾼다.
    * { engine, fallbackFrom, sensorQ: {hz, noiseDegS, gravity, unit, ok, failReason}, calib: {kx, ky, count, mode, at}, recenter, lost, unitGuessed }
    * P2 추가: unitGuessed = rotationRate 단위를 정하지 못해 보정이 2번 실패해서 deg/s로 보고 진행함
+   *   fallbackReason = 처음 고른 엔진을 못 쓴 이유 (cam: NotAllowedError·NotFoundError·NotSupportedError·camMode-off 등)
+   *   cam = { procShort, worker, lens, msMedian, msP90, fps, okRatio, rmsMedian, maxMarkerPxMedian, lagMs, lost } (카메라 엔진 처리 수치. 영상 없음)
    */
   setInputInfo(clientId, info = {}) {
     const p = this.participants.get(clientId);
@@ -637,6 +667,8 @@ export class Gallery {
       recenter: intIn(info.recenter, 0, 1e6) ?? 0,
       lost: intIn(info.lost, 0, 1e6) ?? 0,
       unitGuessed: info.unitGuessed === true,
+      fallbackReason: strMax(info.fallbackReason, 40),
+      cam: camStats(info.cam),
     };
     this.emitState();
     return true;
@@ -681,7 +713,7 @@ export class Gallery {
   /**
    * 참여 1회 요약 (data/inputlog/YYYY-MM-DD.jsonl 한 줄). 사진·영상·얼굴 정보는 넣지 않는다.
    * P1 추가: engine, sensorQ, calib {kx, ky, count, lastAgeS, mode}, recenter, lost, fallbackFrom, qMean
-   * P2 추가: unitGuessed (자이로 단위를 추정으로 정함, 그때만 true)
+   * P2 추가: unitGuessed (자이로 단위를 추정으로 정함, 그때만 true), fallbackReason, cam (카메라 엔진 처리 수치)
    */
   inputLogRecord(p, reason, strokes) {
     const now = this.now();
@@ -709,6 +741,8 @@ export class Gallery {
       fallbackFrom: input.fallbackFrom ?? null,
       qMean: p.qN ? round2(p.qSum / p.qN) : null,
       unitGuessed: input.unitGuessed === true,
+      fallbackReason: input.fallbackReason ?? null,
+      cam: input.cam ?? null,
     };
   }
 

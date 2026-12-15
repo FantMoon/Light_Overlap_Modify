@@ -77,6 +77,8 @@ export const STRINGS = {
     debugRecord: '기록',
     // P2: 카메라 (뒷면)
     camPrivacy: '뒷면 카메라 영상은 이 폰 안에서 위치 계산에만 쓰이고 저장·전송되지 않아요.',
+    camPosture: '사진 찍듯 폰 뒷면을 벽으로 향해 주세요',
+    camLost: '벽의 표식이 보이게 폰을 들어 주세요',
   },
   en: {
     tagline: 'A canvas completed only by overlapping',
@@ -155,6 +157,8 @@ export const STRINGS = {
     debugRecord: 'Record',
     // P2: camera (back)
     camPrivacy: "The back camera is used only on this phone to work out where you're pointing. Nothing is stored or sent.",
+    camPosture: "Hold your phone like you're taking a photo, with the back facing the wall",
+    camLost: 'Hold your phone so it can see the marks on the wall',
   },
 };
 

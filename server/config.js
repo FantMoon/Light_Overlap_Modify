@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const env = process.env;
 const num = (key, fallback) => (env[key] !== undefined && env[key] !== '' ? Number(env[key]) : fallback);
-/** 폰 입력 엔진 이름 (pointer.src와 같은 이름) */
-export const ENGINES = ['aim', 'gyro', 'touch'];
+/** 폰 입력 엔진 이름 (pointer.src와 같은 이름). cam(P2 실험)은 camMode가 auto일 때만 고를 수 있다 */
+export const ENGINES = ['aim', 'gyro', 'touch', 'cam'];
 /** 카메라 모드 (P2): 'off' = 표식 없음·cam 엔진 불가, 'auto' = 표식을 띄우고 cam 엔진 허용 (등급 자동 판단은 P3) */
 export const CAM_MODES = ['off', 'auto'];
 const envAimEngine = ENGINES.includes(env.AIM_ENGINE) ? env.AIM_ENGINE : null;

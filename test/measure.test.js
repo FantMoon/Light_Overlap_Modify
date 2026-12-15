@@ -47,7 +47,7 @@ test('pointer.t: 손 → 서버 지연을 참여자별로 기록하고, 잘못�
   assert.ok(lat.p50 >= 50 && lat.p95 >= 80 && lat.p95 < 1000, JSON.stringify(lat));
   const p = srv.gallery.participants.get('measure-lat-0001');
   assert.equal(p.pointers, 7);
-  assert.deepEqual(p.src, { aim: 0, touch: 7, gyro: 0 });
+  assert.deepEqual(p.src, { aim: 0, touch: 7, gyro: 0, cam: 0 }); // P2: cam 추가
 });
 
 test('pointer.t: 받아들인 t는 stroke:start / stroke:point에 실려 표시 화면으로 가고, 화면 보고는 운영자 요약에 들어간다', async (t) => {
@@ -123,12 +123,12 @@ test('inputlog: 참여가 끝나면 data/inputlog/YYYY-MM-DD.jsonl에 올바른 
   assert.equal(lines.length, 1);
   const rec = JSON.parse(lines[0]);
   assert.deepEqual(Object.keys(rec).sort(), ['durationMs', 'id', 'lang', 'latency', 'pointers', 'reason', 'src', 'strokes', 't', 'ua',
-    'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean', 'unitGuessed'].sort()); // P1에서 7개, P2에서 unitGuessed 추가
+    'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean', 'unitGuessed', 'fallbackReason', 'cam'].sort()); // P1에서 7개, P2에서 unitGuessed·fallbackReason·cam 추가
   assert.equal(rec.id, 'measure-');
   assert.equal(rec.reason, 'finished');
   assert.equal(rec.strokes, 1);
   assert.equal(rec.pointers, 3);
-  assert.deepEqual(rec.src, { aim: 1, touch: 2, gyro: 0 });
+  assert.deepEqual(rec.src, { aim: 1, touch: 2, gyro: 0, cam: 0 }); // P2: cam 추가
   assert.ok(rec.latency.p50 >= 30 && rec.latency.p95 >= rec.latency.p50);
   assert.equal(rec.ua.length, 160);
   assert.equal(rec.lang, 'en');

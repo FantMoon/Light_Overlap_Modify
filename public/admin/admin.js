@@ -69,12 +69,20 @@ $('target-distance').onchange = () => {
 $('engine-seg').onclick = (e) => {
   const b = e.target.closest('button[data-engine]');
   if (!b || b.classList.contains('on')) return;
-  if (!confirm(`기본 입력 엔진을 ${b.dataset.engine}(으)로 바꿀까요?\n지금 그리는 관객은 그대로이고, 새로 시작하는 참여부터 적용됩니다.`)) return;
-  socket.emit('setEngine', { engine: b.dataset.engine }, (r) => { if (!r?.ok) alert('바꾸지 못했습니다'); });
+  const cam = b.dataset.engine === 'cam'
+    ? '\n\ncam(실험): 폰 뒷면 카메라로 벽의 표식을 읽습니다. 보정 단계가 없고, 카메라를 열 수 없는 폰은 자이로 → aim → 터치로 내려갑니다.'
+    : '';
+  if (!confirm(`기본 입력 엔진을 ${b.dataset.engine}(으)로 바꿀까요?\n지금 그리는 관객은 그대로이고, 새로 시작하는 참여부터 적용됩니다.${cam}`)) return;
+  socket.emit('setEngine', { engine: b.dataset.engine }, (r) => {
+    if (!r?.ok) alert(r?.reason === 'camMode' ? 'cam은 카메라 표식이 auto일 때만 고를 수 있습니다' : '바꾸지 못했습니다');
+  });
 };
-function renderEngine(engine) {
-  document.querySelectorAll('#engine-seg button').forEach((b) => b.classList.toggle('on', b.dataset.engine === engine));
-  $('engine-note').textContent = engine ? `지금 기본값: ${engine}` : '';
+function renderEngine(engine, camMode) {
+  document.querySelectorAll('#engine-seg button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.engine === engine);
+    if (b.dataset.engine === 'cam') b.disabled = camMode !== 'auto' && engine !== 'cam';
+  });
+  $('engine-note').textContent = engine ? `지금 기본값: ${engine}${camMode !== 'auto' ? ' · cam은 카메라 표식 auto일 때만' : ''}` : '';
 }
 
 // ── 카메라 (P2): 표식 off/auto (settings.json에 남음), 보정 점 9개 (녹화 시험용, 저장 안 함) ──
@@ -83,7 +91,7 @@ $('cam-seg').onclick = (e) => {
   if (!b || b.classList.contains('on')) return;
   const msg = b.dataset.cam === 'auto'
     ? '카메라 표식을 auto로 바꿀까요?\n표시 화면 위·아래 띠에 표식이 뜨고(위 띠 로고는 숨김), 폰이 cam 엔진을 쓸 수 있습니다.'
-    : '카메라 표식을 off로 바꿀까요?\n표식이 사라지고 cam 엔진은 쓸 수 없습니다.';
+    : '카메라 표식을 off로 바꿀까요?\n표식이 사라지고 cam 엔진은 쓸 수 없습니다 (기본 엔진이 cam이면 그 전 엔진으로, cam으로 그리는 폰은 자이로 → aim → 터치로).';
   if (!confirm(msg)) return;
   socket.emit('setCamMode', { camMode: b.dataset.cam }, (r) => { if (!r?.ok) alert('바꾸지 못했습니다'); });
 };
@@ -113,7 +121,7 @@ $('btn-settings-revert').onclick = () => {
   socket.emit('revertSettings', null, (r) => { if (!r?.ok) alert('되돌리지 못했습니다'); });
 };
 
-const SRC_LABEL = { aim: '겨누기 (aim)', gyro: '자이로 (gyro)', touch: '터치 (touch)' };
+const SRC_LABEL = { aim: '겨누기 (aim)', gyro: '자이로 (gyro)', touch: '터치 (touch)', cam: '카메라 (cam)' };
 function renderTarget(tg) {
   if (!tg) return;
   targetOn = tg.on;
@@ -126,7 +134,9 @@ function renderTarget(tg) {
     <td class="num">${g.rate == null ? '–' : `${Math.round(g.rate * 100)}%`}</td><td class="num">${g.avgCm ?? '–'}</td>`;
   const row = (label, g) => `<tr><td>${label}</td>${cells(g)}</tr>`;
   const s = tg.summary;
-  $('target-table').innerHTML = row(SRC_LABEL.aim, s.aim) + row(SRC_LABEL.gyro, s.gyro) + row(SRC_LABEL.touch, s.touch) + row('<strong>전체</strong>', s.all);
+  // cam(P2) 줄은 시도가 있을 때만 (카메라를 안 쓰면 P1과 같은 표)
+  $('target-table').innerHTML = row(SRC_LABEL.aim, s.aim) + row(SRC_LABEL.gyro, s.gyro) + row(SRC_LABEL.touch, s.touch)
+    + (s.cam?.attempts ? row(SRC_LABEL.cam, s.cam) : '') + row('<strong>전체</strong>', s.all);
   $('target-compare').innerHTML = (s.byMethodDistance || []).map((g) => `<tr><td>${SRC_LABEL[g.src] || esc(g.src ?? '–')}</td>
     <td class="num">${g.distanceM ?? '–'}</td>${cells(g)}</tr>`).join('') || '<tr><td colspan="6" class="muted">아직 시도가 없습니다</td></tr>';
   // 입력 중이 아닐 때만 서버 값으로 맞춘다
@@ -183,7 +193,7 @@ function render(s) {
 
   drawChart(s.brightnessLog, s.thresholds);
   renderTarget(s.target);
-  renderEngine(s.aimEngine);
+  renderEngine(s.aimEngine, s.camMode);
   renderSettings(s.settings);
   renderCam(s.camMode, s.calibDots);
 }

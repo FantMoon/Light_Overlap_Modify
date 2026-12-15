@@ -295,7 +295,7 @@ test('손 → 서버 지연: t가 맞으면 기록하고 선 이벤트에 t를 �
   assert.equal(strokeEvents[0].payload.t, now - 40);
   assert.equal(strokeEvents[1].payload.t, undefined, '잘못된 t는 넘기지 않는다');
   assert.equal(strokeEvents.at(-1).payload.t, now - 100);
-  assert.deepEqual(g.participants.get('a').src, { aim: 6, touch: 2, gyro: 0 });
+  assert.deepEqual(g.participants.get('a').src, { aim: 6, touch: 2, gyro: 0, cam: 0 }); // P2: cam 추가
 });
 
 test('손 → 화면 지연: 표시 화면 보고는 staleMs 안에서만 요약에 들어가고, 이상한 값은 버린다', () => {
@@ -328,13 +328,13 @@ test('inputlog: 참여가 끝나면 요약 1건을 내보낸다 (사진·얼굴 
   g.finish('abcdefgh-1234', 'timeout');
   const rec = events.find((e) => e.type === 'inputlog').payload;
   assert.deepEqual(Object.keys(rec), ['t', 'id', 'reason', 'durationMs', 'strokes', 'pointers', 'src', 'latency', 'ua', 'lang',
-    'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean', 'unitGuessed']); // P1에서 7개, P2에서 unitGuessed 추가
+    'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean', 'unitGuessed', 'fallbackReason', 'cam']); // P1에서 7개, P2에서 unitGuessed·fallbackReason·cam 추가
   assert.equal(rec.id, 'abcdefgh');
   assert.equal(rec.reason, 'timeout');
   assert.equal(rec.durationMs, 1500);
   assert.equal(rec.strokes, 1);
   assert.equal(rec.pointers, 3);
-  assert.deepEqual(rec.src, { aim: 0, touch: 3, gyro: 0 });
+  assert.deepEqual(rec.src, { aim: 0, touch: 3, gyro: 0, cam: 0 }); // P2: cam 추가
   assert.equal(rec.ua.length, 160);
 });
 
