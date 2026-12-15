@@ -156,7 +156,11 @@ export function infoLines({ url, displayToken, port, lan = [], https = false, en
   L.push(`관객 폰 (HTTPS, 카메라·움직임 센서 가능):  ${url}/`);
   L.push(`표시 화면 (프로젝터):  ${url}/display?token=${encodeURIComponent(displayToken || '')}`);
   L.push(`운영자:               ${url}/admin`);
-  for (const a of lan.slice(0, 3)) L.push(`같은 Wi-Fi (터치 시험용, 카메라·센서 불가):  ${https ? 'https' : 'http'}://${a.ip}:${port}/   (${a.name})`);
+  for (const a of lan.slice(0, 3)) {
+    L.push(https
+      ? `같은 Wi-Fi (인증서가 이 IP용이 아니면 폰에 경고가 뜸):  https://${a.ip}:${port}/   (${a.name})`
+      : `같은 Wi-Fi (터치 시험용, 카메라·센서 불가):  http://${a.ip}:${port}/   (${a.name})`);
+  }
   if (envOverride) L.push(`⚠ 환경변수 PUBLIC_URL(${envOverride})이 있어 표시 화면 QR은 그 주소를 씁니다. 터널 주소를 QR에 쓰려면 PUBLIC_URL을 지우고 다시 실행하세요.`);
   return L;
 }

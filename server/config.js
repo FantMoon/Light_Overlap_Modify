@@ -70,6 +70,9 @@ export function calibDotsLayout(pa, fr = [0.1, 0.5, 0.9]) {
 
 export const config = {
   port: num('PORT', 3000),
+  // 직접 HTTPS (P4 AM, docs/현장_HTTPS.md): 인증서·키 파일(PEM) 경로를 둘 다 주면 node:https로 연다 (Socket.io도 같은 서버).
+  //  redirectPort: 0이 아니면 그 포트에서 http로 들어온 요청을 https로 넘긴다 (예: 80 → 443). 비우면 넘기지 않음
+  https: { cert: env.HTTPS_CERT || '', key: env.HTTPS_KEY || '', redirectPort: num('HTTP_REDIRECT_PORT', 0) },
   // QR 코드에 들어갈 공개 주소 (터널 주소). 비워 두면 data/settings.json의 publicUrl(운영자 API·npm run tunnel, P4 AL-1),
   // 그것도 없으면 요청 들어온 호스트를 그대로 쓴다. 이 환경변수가 있으면 늘 이것이 먼저다.
   publicUrl: env.PUBLIC_URL || '',

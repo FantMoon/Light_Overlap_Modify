@@ -2,6 +2,7 @@
 // startServer()는 import만으로 서버를 띄우지 않으므로 테스트에서 임의 포트로 켜고 끌 수 있다.
 import express from 'express';
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { Server } from 'socket.io';
 import QRCode from 'qrcode';
 import fs from 'node:fs';
@@ -65,15 +66,33 @@ function clientIp(req) {
 }
 
 /**
+ * 직접 HTTPS 설정 읽기 (P4 AM). 둘 다 비었으면 null (http). 하나만 있거나 파일을 못 읽으면 이유를 담은 오류.
+ * @returns {{ cert: Buffer, key: Buffer, certPath: string, keyPath: string } | null}
+ */
+export function loadTls(https = {}) {
+  const { cert = '', key = '' } = https || {};
+  if (!cert && !key) return null;
+  if (!cert || !key) throw new Error(`HTTPS_CERT와 HTTPS_KEY를 둘 다 주어야 합니다 (지금: ${cert ? 'HTTPS_CERT만' : 'HTTPS_KEY만'})`);
+  const read = (p, name) => {
+    try { return fs.readFileSync(p); } catch (e) { throw new Error(`${name} 파일을 읽지 못했습니다: ${p} (${e.code || e.message})`); }
+  };
+  return { cert: read(cert, 'HTTPS_CERT'), key: read(key, 'HTTPS_KEY'), certPath: cert, keyPath: key };
+}
+
+/**
  * 서버를 만들고 cfg.port(또는 port 인자)로 연다. port 0이면 임의 포트.
  * cfg.displayToken이 비어 있으면 resolveDisplayToken()으로 정한다 (반환값의 cfg에 들어 있음).
- * @returns {{ http, io, gallery, store, cfg, close: () => Promise<void> }}
+ * cfg.https.cert·key가 있으면 https로 연다 (반환값 http는 그 https 서버, https: true).
+ * @returns {{ http, io, gallery, store, cfg, https: boolean, redirect, close: () => Promise<void> }}
  */
 export function startServer(cfg, { port = cfg.port } = {}) {
   const tokenInfo = resolveDisplayToken(cfg);
   cfg = { ...cfg, displayToken: tokenInfo.token };
+  const tls = loadTls(cfg.https);
   const app = express();
-  const http = createServer(app);
+  // 이름은 http 그대로 (기존 코드·시험 호환). tls가 있으면 node:https 서버이고 Socket.io도 여기에 붙는다
+  const http = tls ? createHttpsServer({ cert: tls.cert, key: tls.key }, app) : createServer(app);
+  const scheme = tls ? 'https' : 'http';
   const io = new Server(http, { maxHttpBufferSize: 1e6 });
   const store = createStore(cfg);
   const timers = []; // close()에서 모두 해제한다
@@ -480,7 +499,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   //  GET  → { url, source, saved, savedBy, envOverride, displayToken, port, https }
   //  POST { url, by?: 'admin'|'tunnel' } → 바꾸고 연결된 표시 화면에 config를 다시 보낸다. url ''이면 지움 (요청 주소로)
   const adminOnly = (req, res, next) => (sameSecret(req.get('x-admin-password'), cfg.adminPassword) ? next() : res.status(401).json({ ok: false, error: 'unauthorized' }));
-  const serverInfo = () => ({ displayToken: cfg.displayToken, port: http.address()?.port ?? null, https: false });
+  const serverInfo = () => ({ displayToken: cfg.displayToken, port: http.address()?.port ?? null, https: !!tls });
   app.get('/api/admin/public-url', adminOnly, (_req, res) => {
     res.set('Cache-Control', 'no-store').json({ ok: true, ...publicUrlState(), ...serverInfo() });
   });
@@ -539,11 +558,25 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     res.set('Cache-Control', 'no-store').sendFile(f);
   });
 
+  // http → https 넘기기 (P4 AM): HTTP_REDIRECT_PORT가 있을 때만. 경로·물음표 뒤는 그대로, 호스트는 요청 그대로 (포트만 https 포트로)
+  let redirect = null;
+  if (tls && cfg.https?.redirectPort) {
+    redirect = createServer((req, res) => {
+      const host = String(req.headers.host || 'localhost').replace(/:\d+$/, '');
+      const p = http.address()?.port;
+      const location = `https://${host}${p && p !== 443 ? `:${p}` : ''}${req.url || '/'}`;
+      res.writeHead(308, { Location: location, 'Cache-Control': 'no-store' }).end();
+    });
+    redirect.on('error', (e) => console.warn(`[https] http 넘기기 포트 ${cfg.https.redirectPort}을 열지 못했습니다 (${e.code || e.message})`));
+    redirect.listen(cfg.https.redirectPort, () => console.log(`  ℹ http://…:${redirect.address().port} 으로 들어오면 https로 넘깁니다 (HTTP_REDIRECT_PORT)`));
+  }
+
   http.listen(port, () => {
     const actualPort = http.address().port;
-    console.log(`겹빛 서버 실행 중 → http://localhost:${actualPort}`);
+    console.log(`겹빛 서버 실행 중 → ${scheme}://localhost:${actualPort}`);
     console.log(`  관객 폰:    /          운영자: /admin`);
-    console.log(`  표시 화면: http://localhost:${actualPort}/display?token=${encodeURIComponent(cfg.displayToken)}`);
+    console.log(`  표시 화면: ${scheme}://localhost:${actualPort}/display?token=${encodeURIComponent(cfg.displayToken)}`);
+    if (tls) console.log(`  ℹ 직접 HTTPS: ${tls.certPath} (인증서 이름과 같은 주소로 열어야 폰이 경고 없이 엽니다. docs/현장_HTTPS.md)`);
     const tokenNote = {
       file: 'ℹ DISPLAY_TOKEN 미설정: data/.display-token의 토큰을 다시 씁니다',
       saved: 'ℹ DISPLAY_TOKEN 미설정: 토큰을 새로 만들어 data/.display-token에 저장했습니다 (다음 실행부터 같은 주소)',
@@ -559,6 +592,10 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
   return {
     http,
+    /** P4 AM: 직접 HTTPS로 열었는지 */
+    https: !!tls,
+    /** P4 AM: http → https 넘기기 서버 (없으면 null) */
+    redirect,
     io,
     gallery,
     store,
@@ -574,6 +611,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       timers.length = 0;
       await new Promise((resolve) => io.close(() => resolve())); // 모든 소켓을 끊고 http.close()까지 부른다
       if (http.listening) await new Promise((resolve) => http.close(() => resolve()));
+      if (redirect?.listening) await new Promise((resolve) => redirect.close(() => resolve()));
     },
   };
 }
