@@ -352,9 +352,13 @@ async function main() {
 
   // 2) 설정 읽기 (env 파일 → config.js). config.js는 읽을 때 환경변수를 보므로 동적으로 부른다.
   if (opt.envFile) {
-    const { loadEnvFile } = await import(serverUrl('envfile.js')).catch(() => ({}));
-    if (loadEnvFile) loadEnvFile(path.resolve(opt.envFile));
-    else console.warn(`⚠ --env-file은 아직 지원하지 않습니다 (무시): ${opt.envFile}`);
+    const { loadEnvFile } = await import(serverUrl('envfile.js'));
+    try {
+      loadEnvFile(path.resolve(opt.envFile));
+    } catch (e) {
+      console.error(`설정 파일을 읽지 못했습니다: ${opt.envFile} (${e.code || e.message})\n  예: config/tokyo.env.example을 config/tokyo.env로 복사해 값을 채우세요`);
+      process.exit(1);
+    }
   }
   const { config } = await import(serverUrl('config.js'));
   const tunnelCfg = config.tunnel;

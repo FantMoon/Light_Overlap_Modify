@@ -5,3 +5,5 @@ test-results/
 # 카메라 녹화 (P2 Q3): 영상은 저장소에 넣지 않는다. 안내문만 올린다
 test/fixtures/cam/*
 !test/fixtures/cam/README.md
+# 현장 설정 묶음 (P4 AQ): 비밀번호가 들어간다. 예시(.example)만 올린다
+config/*.env

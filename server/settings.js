@@ -14,10 +14,21 @@
 //   임시 터널 주소는 그 실행이 끝나면 죽으므로, 서버를 다시 켤 때 'tunnel' 값은 쓰지 않고 지운다
 //   (터널을 강제로 끈 뒤 npm start만 하면 QR이 죽은 주소를 가리키는 일을 막는다).
 //   '환경변수 값으로 되돌리기'(revert)는 공개 주소를 건드리지 않는다 (따로 지움).
+//
+// 실행 중 조정 tuning (P4 AQ): { 'fusion.measSigmaPx': 2.5, … } 운영자가 바꾼 고급 설정만 (키·범위는 tuning.js).
+//   '기본값으로'는 그 키를 지운다. 되돌리기(revert)는 건드리지 않는다 (고급 설정 패널에 따로 '모두 기본값으로').
+// 변경 이력 (P4 AQ): data/settings-history.jsonl 한 줄 = { t, key, old, new, by }. by: admin | tunnel | revert | import
+//   공개 주소 줄도 남긴다 (터널이 켜고 끌 때 2줄). 과녁 초기화 시각(targetResetAt)은 설정이 아니라 남기지 않는다.
+// 내보내기·불러오기 (P4 AQ): { kind: 'gyeopbit-settings', v: 1, exportedAt, settings: {aimEngine, targetDistanceM, camMode}, tuning: {…} }.
+//   불러오기는 하나라도 틀리면 아무것도 바꾸지 않고, 맞으면 settings 세 값과 tuning 전체를 그 파일대로 바꾼다.
+//   공개 주소·비밀번호·토큰은 넣지 않는다 (현장마다 다름, 비밀).
 import fs from 'node:fs';
 import path from 'node:path';
 import { ENGINE_CHOICES, CAM_MODES } from './config.js';
 import { normalizePublicUrl } from '../public/shared/publicurl.js';
+import { checkTuning, cleanTuning } from './tuning.js';
+
+export const EXPORT_KIND = 'gyeopbit-settings';
 
 /** 운영자가 바꿀 수 있는 설정 키 (되돌리기 대상) */
 export const SETTING_KEYS = ['aimEngine', 'targetDistanceM', 'camMode'];
@@ -36,6 +47,8 @@ function clean(obj) {
   const out = {};
   if (!obj || typeof obj !== 'object') return out;
   for (const [k, ok] of Object.entries(VALID)) if (k in obj && ok(obj[k])) out[k] = obj[k];
+  const tuning = cleanTuning(obj.tuning);
+  if (Object.keys(tuning).length) out.tuning = tuning;
   return out;
 }
 
@@ -45,6 +58,7 @@ function clean(obj) {
  */
 export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(m) } = {}) {
   const file = path.join(cfg.dataDir, 'settings.json');
+  const historyFile = path.join(cfg.dataDir, 'settings-history.jsonl');
   /** 환경변수(또는 기본값)에서 온 값 = 되돌리기 목표 */
   const base = {
     aimEngine: cfg.aimEngine,
@@ -65,8 +79,22 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
     fs.renameSync(tmp, file);
   }
 
+  /** 변경 이력 한 줄씩. 쓰기에 실패해도 설정 저장은 그대로 (경고만) */
+  function history(changes, by) {
+    if (!changes.length) return;
+    try {
+      fs.mkdirSync(cfg.dataDir, { recursive: true });
+      const t = new Date(now()).toISOString();
+      fs.appendFileSync(historyFile, changes.map(([key, o, n]) => JSON.stringify({ t, key, old: o ?? null, new: n ?? null, by })).join('\n') + '\n');
+    } catch (e) {
+      log(`[settings] 변경 이력을 남기지 못했습니다 (${e.message})`);
+    }
+  }
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
   const api = {
     file,
+    historyFile,
     /** 파일을 읽는다. 없으면 빈 설정. 깨졌으면 따로 남기고 빈 설정. */
     load() {
       saved = {};
@@ -101,18 +129,24 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
     /** 값의 출처: 'file' | 'env' | 'default' */
     source(key) { return key in saved ? 'file' : baseSource[key] ?? 'default'; },
     /** 바뀐 값을 파일에 남긴다. 잘못된 값은 무시. @returns 저장했는가 */
-    set(patch = {}) {
+    set(patch = {}, by = 'admin') {
       const ok = clean(patch);
+      delete ok.tuning; // 고급 설정은 setTuning으로
       if (!Object.keys(ok).length) return false;
+      const changes = SETTING_KEYS.filter((k) => k in ok && !same(api.get(k), ok[k])).map((k) => [k, api.get(k), ok[k]]);
       Object.assign(saved, ok);
       write();
+      history(changes, by);
       return true;
     },
     /** 운영자 설정을 파일에서 지운다 (환경변수·기본값으로 되돌리기). targetResetAt은 남긴다. @returns 되돌린 뒤 값 */
     revert(keys = SETTING_KEYS) {
+      const before = api.values();
       for (const k of keys) if (SETTING_KEYS.includes(k)) delete saved[k];
       write();
-      return api.values();
+      const after = api.values();
+      history(SETTING_KEYS.filter((k) => !same(before[k], after[k])).map((k) => [k, before[k], after[k]]), 'revert');
+      return after;
     },
     get targetResetAt() { return saved.targetResetAt ?? null; },
     /** 파일의 공개 주소 (P4 AL-1). 없으면 null */
@@ -125,10 +159,12 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
      * @returns {boolean} 받아들였는가 (주소 형식이 틀리면 false)
      */
     setPublicUrl(url, by = 'admin') {
+      const old = saved.publicUrl ?? null;
       if (url == null || url === '') {
         delete saved.publicUrl;
         delete saved.publicUrlBy;
         write();
+        if (old) history([['publicUrl', old, null]], by);
         return true;
       }
       const norm = normalizePublicUrl(url);
@@ -136,7 +172,76 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
       saved.publicUrl = norm;
       saved.publicUrlBy = by;
       write();
+      if (old !== norm) history([['publicUrl', old, norm]], by);
       return true;
+    },
+    /** 고급 설정 (P4 AQ): 운영자가 바꾼 값만 { key: value } (복사본) */
+    get tuning() { return { ...(saved.tuning || {}) }; },
+    /**
+     * 고급 설정 하나를 바꾼다. 범위 밖·모르는 키는 거절. 기본값과 같은 값을 넣으면 그 키를 지운다 (바꾼 것으로 치지 않음).
+     * @param {(key: string) => any} defaultOf 기본값 (tuning.js tuningDefault)
+     * @returns {{ ok: true, value, changed: boolean } | { ok: false, error: string, range?: string }}
+     */
+    setTuning(key, value, defaultOf, by = 'admin') {
+      const r = checkTuning(key, value);
+      if (!r.ok) return r;
+      const t = { ...(saved.tuning || {}) };
+      const old = key in t ? t[key] : defaultOf(key);
+      if (same(r.value, defaultOf(key))) delete t[key]; else t[key] = r.value;
+      if (Object.keys(t).length) saved.tuning = t; else delete saved.tuning;
+      write();
+      if (!same(old, r.value)) history([[`tuning.${key}`, old, r.value]], by);
+      return { ok: true, value: r.value, changed: !same(old, r.value) };
+    },
+    /** '기본값으로': key가 없으면 모두. @returns 지운 키 */
+    resetTuning(key, defaultOf, by = 'admin') {
+      const t = { ...(saved.tuning || {}) };
+      const keys = key ? (key in t ? [key] : []) : Object.keys(t);
+      const changes = keys.map((k) => [`tuning.${k}`, t[k], defaultOf(k)]); // 지우기 전 값 → 기본값
+      for (const k of keys) delete t[k];
+      if (Object.keys(t).length) saved.tuning = t; else delete saved.tuning;
+      write();
+      history(changes, by);
+      return keys;
+    },
+    /** 내보내기 (P4 AQ): 지금 쓰는 세 값 + 바꾼 고급 설정 */
+    exportJson() {
+      return { kind: EXPORT_KIND, v: 1, exportedAt: new Date(now()).toISOString(), settings: api.values(), tuning: api.tuning };
+    },
+    /**
+     * 불러오기 (P4 AQ): 하나라도 틀리면 아무것도 바꾸지 않는다.
+     * @returns {{ ok: true, changes: string[] } | { ok: false, errors: string[] }}
+     */
+    importJson(obj, defaultOf, by = 'import') {
+      const errors = [];
+      if (!obj || typeof obj !== 'object' || obj.kind !== EXPORT_KIND) return { ok: false, errors: ['겹빛 설정 파일이 아닙니다 (kind)'] };
+      if (obj.v !== 1) errors.push(`지원하지 않는 형식 버전: ${obj.v}`);
+      const st = obj.settings && typeof obj.settings === 'object' ? obj.settings : {};
+      for (const [k, v] of Object.entries(st)) {
+        if (!SETTING_KEYS.includes(k)) errors.push(`모르는 설정: ${k}`);
+        else if (!VALID[k](v)) errors.push(`${k}: 값이 맞지 않음 (${JSON.stringify(v)})`);
+      }
+      const tu = obj.tuning && typeof obj.tuning === 'object' && !Array.isArray(obj.tuning) ? obj.tuning : {};
+      const tuning = {};
+      for (const [k, v] of Object.entries(tu)) {
+        const r = checkTuning(k, v);
+        if (r.ok) tuning[k] = r.value;
+        else errors.push(r.error === 'unknown-key' ? `모르는 고급 설정: ${k}` : `${k}: ${r.error === 'out-of-range' ? `범위 밖 (${r.range})` : '값 형식이 틀림'} ${JSON.stringify(v)}`);
+      }
+      if (errors.length) return { ok: false, errors };
+      const before = { ...api.values() }, beforeT = api.tuning;
+      for (const k of SETTING_KEYS) if (k in st) saved[k] = st[k];
+      for (const k of Object.keys(tuning)) if (same(tuning[k], defaultOf(k))) delete tuning[k];
+      if (Object.keys(tuning).length) saved.tuning = tuning; else delete saved.tuning;
+      write();
+      const after = api.values(), afterT = api.tuning;
+      const changes = SETTING_KEYS.filter((k) => !same(before[k], after[k])).map((k) => [k, before[k], after[k]]);
+      for (const k of new Set([...Object.keys(beforeT), ...Object.keys(afterT)])) {
+        const o = k in beforeT ? beforeT[k] : defaultOf(k), n = k in afterT ? afterT[k] : defaultOf(k);
+        if (!same(o, n)) changes.push([`tuning.${k}`, o, n]);
+      }
+      history(changes, by);
+      return { ok: true, changes: changes.map(([k]) => k) };
     },
     /** 운영자 화면용: 값마다 { value, source, base } + updatedAt */
     describe() {

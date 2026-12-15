@@ -14,6 +14,7 @@ import { createStore } from './store.js';
 import { createSettings } from './settings.js';
 import { sanitizeDeviceTest } from '../public/shared/devicetest.js';
 import { createMeasure, MEASURE_LABEL, measureText } from './measure.js';
+import { effectiveTuning, describeTuning, tuningDefault } from './tuning.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -113,12 +114,21 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       console.warn(`[settings] 저장 실패 (${e.message}). 이번 실행 동안만 적용됩니다`);
     }
   };
+  // 실행 중 조정 (P4 AQ): 고급 설정을 반영한 값. 폰 값(cam·fusion)은 /api/config와 'tuning' 알림으로, 서버·표시 화면 값은 바로
+  const tuningDefaultOf = (key) => tuningDefault(cfg, key);
+  let tuned = effectiveTuning(cfg, settings.tuning);
+  let tuningVersion = 0; // 바뀔 때마다 하나씩 (폰 로그·시험용)
+  const phoneTuning = () => ({ version: tuningVersion, cam: tuned.cam, fusion: tuned.fusion, physicalWidthM: tuned.physicalWidthM });
+  {
+    const changed = Object.keys(settings.tuning);
+    if (changed.length) console.log(`[tuning] 고급 설정 ${changed.length}개를 settings.json 값으로 (${changed.join(', ')})`);
+  }
 
   // ─── 규칙 엔진과 소켓 연결 ───
   let stateDirty = false;
   let measure = null; // 측정 시험 (P4 AO). 아래에서 만든다
   // engineFallback: cam을 쓸 수 없을 때(camMode off) 내려갈 기본 엔진 = 환경변수·기본값 (cam이면 aim)
-  const galleryCfg = { ...cfg, aimEngine: eff.aimEngine, camMode: eff.camMode, engineFallback: cfg.aimEngine !== 'cam' ? cfg.aimEngine : 'aim', targetTest: { ...cfg.targetTest, distanceM: eff.targetDistanceM } };
+  const galleryCfg = { ...cfg, physicalWidthM: tuned.physicalWidthM, aimEngine: eff.aimEngine, camMode: eff.camMode, engineFallback: cfg.aimEngine !== 'cam' ? cfg.aimEngine : 'aim', targetTest: { ...cfg.targetTest, distanceM: eff.targetDistanceM } };
   const gallery = new Gallery(galleryCfg, {
     emit(type, payload, clientId) {
       switch (type) {
@@ -256,13 +266,25 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       if (what === 'done') admins.emit('measure', rec);
     },
     now: () => gallery.now(),
-    getPhysicalWidthM: () => cfg.physicalWidthM,
+    getPhysicalWidthM: () => tuned.physicalWidthM,
     stamp: (t) => store.localStamp(t),
   });
   gallery.pointerTap = measure.onPointer;
 
+  /** 고급 설정이 바뀐 뒤: 서버 값 바로, 표시 화면 표식, 폰에는 다음 참여부터 쓸 값을 알림 */
+  function applyTuning() {
+    const before = tuned;
+    tuned = effectiveTuning(cfg, settings.tuning);
+    tuningVersion++;
+    gallery.cfg.physicalWidthM = tuned.physicalWidthM; // 과녁 지름·cm 환산 (다음 과녁부터)
+    if (before.physicalWidthM !== tuned.physicalWidthM && gallery.target) gallery.moveTarget?.(); // 지금 과녁도 새 지름으로
+    if (before.markers !== tuned.markers) displays.emit('markers', { shown: tuned.markers });
+    phones.emit('tuning', phoneTuning());
+    stateDirty = true;
+  }
+
   // 운영자 화면 상태 = 규칙 엔진 상태 + 설정의 출처 (P2) + 공개 주소 (P4) + 측정 시험 (P4 AO)
-  const adminState = () => ({ ...gallery.adminState(), settings: settings.describe(), publicUrl: publicUrlState(), measure: measure.state() });
+  const adminState = () => ({ ...gallery.adminState(), settings: settings.describe(), publicUrl: publicUrlState(), measure: measure.state(), tuning: { items: describeTuning(cfg, settings.tuning), version: tuningVersion } });
 
   // 상태 요약은 최대 4회/초로 묶어서 보낸다.
   timers.push(setInterval(() => {
@@ -293,7 +315,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     band: cfg.band,
     markers: cfg.markers,
     calibDots: cfg.calibDots, // 보정 점 9개 (무대 좌표, P2). 녹화 파일에도 들어간다
-    physicalWidthM: cfg.physicalWidthM,
+    physicalWidthM: tuned.physicalWidthM, // P4 AQ: 고급 설정
     clock: cfg.clock,
   });
 
@@ -399,6 +421,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       pulseMs: cfg.pulse?.durationMs, // 내 커서 찾기 확산 링 시간
       camMode: gallery.camMode, // P2: auto면 표식을 띄운다. 바뀌면 'camMode' 이벤트
       calibDotsOn: gallery.calibDotsOn, // P2: 보정 점. 바뀌면 'calibDots' 이벤트
+      markersShown: tuned.markers, // P4 AQ: 고급 설정 '표식 표시'. 바뀌면 'markers' 이벤트
       publicUrl: pub.url, // P4 AL: QR이 가리키는 주소. 바뀌면 config를 다시 보낸다 (표시 화면이 QR을 새로 받고 경고를 정함)
       publicUrlSource: pub.source,
       ...layoutConfig(),
@@ -526,6 +549,41 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       try { list = store.readMeasures(); } catch (e) { console.warn(`[measure] 읽기 실패 (${e.message})`); }
       ack?.({ ok: true, list: list.reverse().slice(0, cfg.measure.listMax) });
     });
+    // P4 AQ: 고급 설정. 범위 밖·모르는 키는 거절. 폰 값은 새로 시작하는 참여부터
+    const tuningReply = (r) => ({ ...r, items: describeTuning(cfg, settings.tuning), version: tuningVersion });
+    socket.on('tuningSet', (msg, ack) => {
+      let r;
+      try { r = settings.setTuning(String(msg?.key ?? ''), msg?.value, tuningDefaultOf); } catch (e) { r = { ok: false, error: 'save-failed' }; console.warn(`[tuning] 저장 실패 (${e.message})`); }
+      if (r.ok && r.changed) { applyTuning(); log(`고급 설정 ${msg.key} = ${JSON.stringify(r.value)}`); }
+      ack?.(tuningReply(r));
+    });
+    socket.on('tuningReset', (msg, ack) => {
+      let keys = [];
+      try { keys = settings.resetTuning(msg?.key ? String(msg.key) : null, tuningDefaultOf); } catch (e) { console.warn(`[tuning] 저장 실패 (${e.message})`); return ack?.(tuningReply({ ok: false, error: 'save-failed' })); }
+      if (keys.length) { applyTuning(); log(`고급 설정 기본값으로: ${keys.join(', ')}`); }
+      ack?.(tuningReply({ ok: true, reset: keys }));
+    });
+    socket.on('settingsExport', (_, ack) => ack?.({ ok: true, json: settings.exportJson() }));
+    socket.on('settingsImport', (msg, ack) => {
+      let obj = msg?.json;
+      if (typeof obj === 'string') { try { obj = JSON.parse(obj); } catch { return ack?.({ ok: false, errors: ['JSON 형식이 아닙니다'] }); } }
+      let r;
+      try { r = settings.importJson(obj, tuningDefaultOf); } catch (e) { console.warn(`[settings] 불러오기 저장 실패 (${e.message})`); return ack?.({ ok: false, errors: ['저장하지 못했습니다'] }); }
+      if (r.ok) {
+        const v = settings.values();
+        gallery.setCamMode(v.camMode);
+        gallery.setAimEngine(v.aimEngine);
+        gallery.setTargetDistance(v.targetDistanceM);
+        applyTuning();
+        log(`설정 불러오기: 바뀐 것 ${r.changes.length ? r.changes.join(', ') : '없음'}`);
+      }
+      ack?.(r);
+    });
+    socket.on('settingsHistory', (_, ack) => {
+      let list = [];
+      try { list = store.readJsonlFile(settings.historyFile); } catch (e) { console.warn(`[settings] 이력 읽기 실패 (${e.message})`); }
+      ack?.({ ok: true, list: list.reverse().slice(0, 200) });
+    });
     // P4 AP: 결정 보드 자료. 판정은 운영자 화면이 public/shared/board.js로 한다 (Node 시험과 같은 코드)
     socket.on('board', (_, ack) => {
       const read = (what, fn) => { try { return fn(); } catch (e) { console.warn(`[board] ${what} 읽기 실패 (${e.message})`); return []; } };
@@ -607,8 +665,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       aimEngine: gallery.aimEngine,
       gyro: cfg.gyro,
       camMode: gallery.camMode, // P2: 'off' | 'auto'
-      cam: cfg.cam, // P2: 카메라 추적 수치
-      fusion: cfg.fusion, // P3: 융합·조준 상태·기기 등급 수치 (폰 fusion-core·capability)
+      cam: tuned.cam, // P2: 카메라 추적 수치 (P4 AQ: 고급 설정 반영)
+      fusion: tuned.fusion, // P3: 융합·조준 상태·기기 등급 수치 (폰 fusion-core·capability). P4 AQ: 고급 설정 반영
+      tuningVersion, // P4 AQ: 고급 설정 판 (바뀔 때마다 하나씩, 'tuning' 알림과 같은 수)
       devtest: { camMeasureMs: cfg.devtest.camMeasureMs }, // P4 AN: 폰 ?test=device 카메라 측정 시간
       ...layoutConfig(),
     });

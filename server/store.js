@@ -159,6 +159,8 @@ export function createStore(cfg) {
       fs.appendFileSync(deviceTestFile, JSON.stringify(record) + '\n');
       return deviceTestFile;
     },
+    /** 아무 jsonl 파일 (설정 변경 이력 등). 없으면 빈 목록 */
+    readJsonlFile: (file) => readJsonl(file),
     /** 기기 시험 전부 (파일 순서 = 오래된 것부터) */
     readDeviceTests: () => readJsonl(deviceTestFile),
     /** 측정 시험 (P4 AO): data/measure/날짜.jsonl */

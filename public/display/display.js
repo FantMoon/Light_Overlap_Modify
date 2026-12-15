@@ -18,6 +18,7 @@ document.documentElement.style.setProperty('--paper', `rgb(${PAPER.map((v) => Ma
 const q = new URLSearchParams(location.search); // 튜닝: ?mixT=0.5&glaze=0.22, 표식 자리 보기: ?slots=1, 커서 보간 끄기: ?interp=0
 // 카메라 표식 (P2): camMode가 auto면 띄운다. M 키는 이 화면에서만 지금 상태를 뒤집는다 (camMode가 바뀌면 다시 따름)
 let camMode = 'off';
+let markersShown = true; // P4 AQ: 운영자 고급 설정 '표식 표시' (끄면 camMode auto여도 숨김)
 let markerOverride = null; // null | true | false
 let markerBand = null;
 // 보정 점 (P2): 운영자 토글을 따르고, G 키는 이 화면에서만 뒤집는다
@@ -25,7 +26,7 @@ let dotsOn = false;
 let dotsOverride = null;
 let calibDots = null;
 function applyMarkers() {
-  const on = markerOverride ?? camMode === 'auto';
+  const on = markerOverride ?? (camMode === 'auto' && markersShown);
   markerBand?.show(on);
   document.body.classList.toggle('markers-on', on);
   calibDots?.show(dotsOverride ?? dotsOn);
@@ -297,6 +298,7 @@ socket.on('config', (c) => {
     renderCalibs();
   }
   camMode = c.camMode === 'auto' ? 'auto' : 'off';
+  markersShown = c.markersShown !== false;
   dotsOn = !!c.calibDotsOn;
   applyMarkers();
   renderQr(c.publicUrl);
@@ -486,6 +488,12 @@ socket.on('disconnect', () => showError('서버 연결이 끊겼습니다. 다�
 // 운영자 토글 (P2): 카메라 모드·보정 점. 바뀌면 이 화면의 M·G 키 설정은 버리고 서버 값을 따른다
 socket.on('camMode', ({ camMode: m }) => {
   camMode = m === 'auto' ? 'auto' : 'off';
+  markerOverride = null;
+  applyMarkers();
+});
+// P4 AQ: 고급 설정 '표식 표시'. 바뀌면 이 화면의 M 키 설정은 버린다
+socket.on('markers', ({ shown }) => {
+  markersShown = shown !== false;
   markerOverride = null;
   applyMarkers();
 });

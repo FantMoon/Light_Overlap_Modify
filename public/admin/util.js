@@ -4,7 +4,7 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.char
 
 /** 파일로 내려받기 (CSV는 엑셀 한글을 위해 BOM) */
 export function download(name, text, type = 'text/csv') {
-  const body = type.startsWith('text/csv') ? '﻿' + text : text;
+  const body = type.startsWith('text/csv') ? '\uFEFF' + text : text;
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([body], { type })), download: name });
   document.body.appendChild(a);
   a.click();

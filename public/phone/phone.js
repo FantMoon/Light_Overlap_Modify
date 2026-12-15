@@ -397,7 +397,27 @@ async function resumePointing() {
   else show('draw');
 }
 
+// ── 실행 중 조정 (P4 AQ): 운영자가 고급 설정을 바꾸면 서버가 'tuning' {version, cam, fusion, physicalWidthM}을 보낸다.
+// 받아 두었다가 다음 '참여' 탭에서 바꾼다 (그리는 중에는 그대로: 새로 시작하는 참여부터).
+let tuningVersion = 0;
+let pendingTuning = null;
+configReady.then((cfg) => { if (Number.isFinite(cfg?.tuningVersion)) tuningVersion = cfg.tuningVersion; });
+// 'tuning' 받기는 socket을 만든 뒤 (아래 측정 시험 옆)
+/** 참여 탭 안에서 await 없이 부른다 (권한·카메라 요청보다 먼저, AG-2) */
+function applyPendingTuning() {
+  const t = pendingTuning;
+  if (!t || !cfgCache) return;
+  pendingTuning = null;
+  tuningVersion = t.version;
+  cfgCache = { ...cfgCache, cam: t.cam, fusion: t.fusion, physicalWidthM: t.physicalWidthM, tuningVersion: t.version };
+  if (t.fusion) fcfg = t.fusion;
+  if (t.cam) ccfg = { ...ccfg, ...t.cam };
+  if (camTrack && !camTrack.running) camTrack = null; // 처리 해상도 등 카메라 값은 다음에 열 때 새 값으로
+  console.log(`[tuning] 고급 설정 판 ${t.version}을 이번 참여부터 씀`);
+}
+
 async function join() {
+  applyPendingTuning();
   for (const b of [$('btn-join'), $('btn-join-saved'), $('btn-again')]) b.disabled = true;
   try {
     await decideInputMode(); // iOS 권한 요청은 버튼 탭 안에서 해야 한다
@@ -1546,6 +1566,8 @@ socket.on('testmode', ({ kind, on, hz } = {}, ack) => {
   if (typeof ack === 'function') ack(testSnapshot());
 });
 socket.on('testsnap', (_, ack) => { if (typeof ack === 'function') ack(testSnapshot()); });
+// 실행 중 조정 (P4 AQ): 받아 두었다가 다음 참여 탭에서 applyPendingTuning()
+socket.on('tuning', (t) => { if (t && t.version !== tuningVersion) pendingTuning = t; });
 socket.on('disconnect', () => { testMode = null; }); // 서버가 다시 붙을 때 이어서 알려 준다
 
 // ?test=device: 기기 시험 화면 (P4 AN). 카메라·센서·등급 판단은 이 파일과 같은 것을 쓴다
@@ -1563,6 +1585,7 @@ window.gyeopbit = {
   aim, gyro, socket, clock,
   get devtest() { return devtestUi?.state ?? null; },
   get testMode() { return testMode; },
+  get tuning() { return { version: tuningVersion, pending: pendingTuning?.version ?? null, fusion: fcfg, cam: ccfg }; },
   get cam() { return camTrack; },
   get clientId() { return clientId; },
   get state() { return { current, inputMode, tier: tierOf(inputMode), tierInfo, myHex, myColor, pointEngine, serverEngine, fallbackFrom, fallbackReason, camMode, posture, aimAxis: gyro.core.aimAxis, sensorQ, calib: calibInfo, chip, lost: lostCount, recenter: recenterCount, gcalStep: gcal.step, cam: { firstOk: cam.firstOk, lost: cam.lost, lostCount: cam.lostCount, n: cam.n, ok: cam.ok, pos: cam.pos, summary: camSummary() }, fused: { on: !!fz.core, state: fz.core?.state ?? null, firstLock: fz.firstLock, recentered: fz.core?.recentered ?? false, waitTap: fz.waitTap, optOut: fz.optOut, read: fz.read && { x: fz.read.x, y: fz.read.y, q: fz.read.q, state: fz.read.state, canStart: fz.read.canStart }, summary: fusionSummary() } }; },
