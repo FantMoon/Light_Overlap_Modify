@@ -9,6 +9,7 @@ import { createClock } from '/shared/clock.js';
 import { createRing, summarize } from '/shared/latency.js';
 import { createTrack } from '/shared/interp.js';
 import { createMarkerBand, createCalibDots } from './markers.js';
+import { qrWarning } from '/shared/publicurl.js';
 
 const $ = (id) => document.getElementById(id);
 $('logo').innerHTML = logoSvg(34);
@@ -298,12 +299,30 @@ socket.on('config', (c) => {
   camMode = c.camMode === 'auto' ? 'auto' : 'off';
   dotsOn = !!c.calibDotsOn;
   applyMarkers();
+  renderQr(c.publicUrl);
   clearInterval(sampleTimer);
   sampleTimer = setInterval(sample, c.brightnessIntervalMs);
   setTimeout(sample, 1000);
   clearInterval(latencyTimer);
   latencyTimer = setInterval(reportLatency, c.latencyReportMs || 5000);
 });
+
+// ── QR (P4 AL): 서버가 정한 공개 주소. 바뀌면 서버가 config를 다시 보낸다 → QR 그림을 다시 받고 경고를 정한다 ──
+// 폰에서 열 수 없는 주소(localhost)면 QR 대신 큰 경고, http(HTTPS 아님)면 QR 옆에 작은 경고. 운영 모드에서도 보인다 (현장 실수 방지).
+let qrUrl = null;
+function renderQr(url) {
+  if (!url || url === qrUrl) return;
+  qrUrl = url;
+  $('qr-img').src = `/qr.svg?u=${encodeURIComponent(url)}`;
+  const w = qrWarning(url);
+  const box = $('qr-warn');
+  box.hidden = !w;
+  box.className = `qr-warn${w ? ` ${w.level}` : ''}`;
+  $('qr-img').hidden = w?.level === 'block';
+  if (w?.kind === 'localhost') box.innerHTML = '이 QR은 폰에서 열 수 없는 주소(localhost)입니다. <code>npm run dev:phone</code>으로 실행하세요.';
+  else if (w?.kind === 'insecure') box.textContent = '이 주소에서는 카메라·움직임 센서를 쓸 수 없어요 (HTTPS 아님).';
+  document.body.dataset.qrWarn = w ? w.kind : '';
+}
 
 // ── 커서 (그림 영역 좌표) ──
 // 받은 위치로 바로 옮기지 않고, 커서마다 최근 샘플 4개를 두고 'serverNow() − 지연' 시각의 위치를 매 프레임 그린다 (P1, interp.js).
@@ -498,4 +517,5 @@ window.gyeopbit = {
   calibs: () => [...calibs].map(([id, c]) => ({ id, ...c })),
   measure: () => measure(renderer.readPixels()),
   markers: () => ({ camMode, shown: !!markerBand?.shown, dots: !!calibDots?.shown }),
+  qr: () => ({ url: qrUrl, warn: qrWarning(qrUrl || '') }),
 };

@@ -130,6 +130,21 @@ $('btn-settings-revert').onclick = () => {
   socket.emit('revertSettings', null, (r) => { if (!r?.ok) alert('되돌리지 못했습니다'); });
 };
 
+// ── 공개 주소 (P4 AL-1): QR이 가리키는 주소 ──
+const PUB_SOURCE = { env: '환경변수 PUBLIC_URL', admin: '운영자가 넣음', tunnel: '터널 (npm run dev:phone · tunnel)', request: '표시 화면을 연 주소를 따름' };
+function renderPublicUrl(p) {
+  if (!p) return;
+  const extra = p.envOverride && p.saved ? ` · 저장한 값 ${esc(p.saved)}은(는) 환경변수 때문에 쓰이지 않음` : '';
+  $('pub-note').innerHTML = `${p.url ? `<b>${esc(p.url)}</b> ` : ''}<small>(${PUB_SOURCE[p.source] || esc(p.source)})</small>${extra}`;
+  $('btn-pub-clear').disabled = !p.saved;
+}
+const setPub = (url) => socket.emit('setPublicUrl', { url }, (r) => {
+  if (!r?.ok) alert('주소 형식이 맞지 않습니다 (예: https://example.com)');
+  else if (r.warning === 'env') alert('저장했지만 환경변수 PUBLIC_URL이 있어 QR은 그 주소를 그대로 가리킵니다.');
+});
+$('btn-pub-save').onclick = () => { const v = $('pub-url').value.trim(); if (v) setPub(v); };
+$('btn-pub-clear').onclick = () => { if (confirm('넣어 둔 공개 주소를 지울까요? QR은 표시 화면을 연 주소를 따라갑니다.')) setPub(''); };
+
 const SRC_LABEL = { aim: '겨누기 (aim)', gyro: '자이로 (gyro)', touch: '터치 (touch)', cam: '카메라 (cam)', fused: '융합 (fused)' };
 function renderTarget(tg) {
   if (!tg) return;
@@ -210,6 +225,7 @@ function render(s) {
   renderEngine(s.aimEngine, s.camMode);
   renderSettings(s.settings);
   renderCam(s.camMode, s.calibDots);
+  renderPublicUrl(s.publicUrl);
 }
 
 function drawChart(log, th) {

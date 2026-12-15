@@ -70,8 +70,16 @@ export function calibDotsLayout(pa, fr = [0.1, 0.5, 0.9]) {
 
 export const config = {
   port: num('PORT', 3000),
-  // QR 코드에 들어갈 공개 주소 (터널 주소). 비워 두면 요청 들어온 호스트를 그대로 쓴다.
+  // QR 코드에 들어갈 공개 주소 (터널 주소). 비워 두면 data/settings.json의 publicUrl(운영자 API·npm run tunnel, P4 AL-1),
+  // 그것도 없으면 요청 들어온 호스트를 그대로 쓴다. 이 환경변수가 있으면 늘 이것이 먼저다.
   publicUrl: env.PUBLIC_URL || '',
+  // 터널 자동 실행 (P4 AL-2, scripts/tunnel.mjs: npm run dev:phone · npm run tunnel)
+  //  urlWaitMs: cloudflared 출력에서 https://….trycloudflare.com 주소를 기다리는 시간
+  //  재시작: 터널이 끊기면 maxRestarts번까지 다시 띄운다. 기다리는 시간 = min(maxDelayMs, baseDelayMs × 2^(n−1))
+  //  stableMs 넘게 살아 있던 터널이 끊기면 횟수를 처음부터 다시 센다
+  //  registerWaitMs: 주소가 나온 뒤 '연결됨'(Registered tunnel connection)을 기다리는 최대 시간. 새 주소는 DNS가 퍼지기 전에
+  //   폰으로 열면 '주소를 찾을 수 없음'이 폰에 한동안 기억되므로, 연결된 다음에 QR을 바꾼다 (이 시간이 지나면 그냥 바꾼다)
+  tunnel: { urlWaitMs: 30000, maxRestarts: 5, baseDelayMs: 2000, maxDelayMs: 30000, stableMs: 60000, registerWaitMs: 10000 },
   adminPassword: env.ADMIN_PASSWORD || 'gyeopbit',
   // 테스트·시연용 폰 주소 옵션(?reset, ?hue)을 여는 토큰. 비워 두면 그 옵션은 아무도 못 쓴다.
   debugToken: env.DEBUG_TOKEN || '',

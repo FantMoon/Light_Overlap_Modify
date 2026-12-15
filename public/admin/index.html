@@ -122,6 +122,14 @@
         <span class="spacer"></span>
         <button id="btn-settings-revert">환경변수 값으로 되돌리기</button>
       </div>
+      <h3>공개 주소 (QR) <span class="muted" style="font-weight:400">· 우선순위 환경변수 PUBLIC_URL → 여기서 넣은 값 → 표시 화면을 연 주소 · 폰 시험은 <code>npm run dev:phone</code>이 터널 주소를 넣음 · 바꾸면 표시 화면 QR이 바로 바뀜</span></h3>
+      <div class="row">
+        <span id="pub-note" class="muted"></span>
+        <span class="spacer"></span>
+        <label class="field"><input id="pub-url" type="url" placeholder="https://…" style="width:260px"></label>
+        <button id="btn-pub-save">바꾸기</button>
+        <button id="btn-pub-clear">지우기</button>
+      </div>
     </section>
 
     <section class="wide">

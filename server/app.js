@@ -45,6 +45,17 @@ function resolveDisplayToken(cfg) {
   }
 }
 
+/**
+ * 요청이 들어온 주소 (공개 주소를 정하지 않았을 때 QR이 따라가는 주소). 터널은 x-forwarded-* 헤더를 붙인다.
+ * @param {{ get?: (h: string) => string|undefined, headers?: object, protocol?: string, secure?: boolean }} req express 요청 또는 socket.io handshake
+ */
+function requestOrigin(req) {
+  const h = (k) => (typeof req.get === 'function' ? req.get(k) : req.headers?.[k]);
+  const first = (v) => (typeof v === 'string' ? v.split(',')[0].trim() : '');
+  const proto = first(h('x-forwarded-proto')) || req.protocol || (req.secure ? 'https' : 'http');
+  return `${proto}://${first(h('x-forwarded-host')) || h('host') || 'localhost'}`;
+}
+
 /** 요청한 쪽 IP. 터널(cloudflared·ngrok)은 같은 PC에서 들어오므로 그때만 전달 헤더를 믿는다. */
 function clientIp(req) {
   const remote = req.socket.remoteAddress || '';
@@ -165,8 +176,48 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     }
   };
 
-  // 운영자 화면 상태 = 규칙 엔진 상태 + 설정의 출처 (P2)
-  const adminState = () => ({ ...gallery.adminState(), settings: settings.describe() });
+  // ─── 공개 주소 (QR이 가리키는 주소, P4 AL-1) ───
+  // 우선순위: 환경변수 PUBLIC_URL → data/settings.json publicUrl (운영자 API·터널 스크립트) → 요청이 들어온 주소
+  const envPublicUrl = cfg.publicUrl ? cfg.publicUrl.replace(/\/+$/, '') : '';
+  /** @returns {{ url: string, source: 'env'|'admin'|'tunnel'|'request' }} */
+  function resolvePublicUrl(req) {
+    if (envPublicUrl) return { url: envPublicUrl, source: 'env' };
+    if (settings.publicUrl) return { url: settings.publicUrl, source: settings.publicUrlBy };
+    return { url: requestOrigin(req), source: 'request' };
+  }
+  /** 운영자 화면·API용: 정해 둔 공개 주소 (요청 주소를 따르면 url null) */
+  const publicUrlState = () => ({
+    url: envPublicUrl || settings.publicUrl || null,
+    source: envPublicUrl ? 'env' : settings.publicUrl ? settings.publicUrlBy : 'request',
+    saved: settings.publicUrl, // 파일 값 (환경변수가 있으면 쓰이지 않음)
+    savedBy: settings.publicUrlBy,
+    envOverride: !!envPublicUrl,
+  });
+  /**
+   * 공개 주소를 바꾸고 연결된 표시 화면에 config를 다시 보낸다 (QR 즉시 갱신). url이 비었으면 지운다.
+   * 환경변수 PUBLIC_URL이 있으면 저장은 하되 QR은 환경변수 그대로다 (경고만).
+   * @returns {{ ok: boolean, error?: string, warning?: string } & ReturnType<typeof publicUrlState>}
+   */
+  function setPublicUrl(url, by = 'admin') {
+    let ok;
+    try {
+      ok = settings.setPublicUrl(url, by);
+    } catch (e) {
+      console.warn(`[publicUrl] 저장 실패 (${e.message})`);
+      return { ok: false, error: 'save-failed', ...publicUrlState() };
+    }
+    if (!ok) return { ok: false, error: 'bad-url', ...publicUrlState() };
+    const st = publicUrlState();
+    const shown = url ? `${settings.publicUrl} (${by === 'tunnel' ? '터널' : '운영자'})` : '지움 → 요청 주소';
+    console.log(`[publicUrl] 공개 주소 ${shown}`);
+    if (envPublicUrl) console.warn(`[publicUrl] ⚠ 환경변수 PUBLIC_URL(${envPublicUrl})이 있어 QR은 그 주소를 가리킵니다 (저장한 값은 PUBLIC_URL을 지우면 쓰임)`);
+    pushDisplayConfig();
+    stateDirty = true;
+    return { ok: true, ...(envPublicUrl && { warning: 'env' }), ...st };
+  }
+
+  // 운영자 화면 상태 = 규칙 엔진 상태 + 설정의 출처 (P2) + 공개 주소 (P4)
+  const adminState = () => ({ ...gallery.adminState(), settings: settings.describe(), publicUrl: publicUrlState() });
 
   // 상태 요약은 최대 4회/초로 묶어서 보낸다.
   timers.push(setInterval(() => {
@@ -268,8 +319,10 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     if (sameSecret(socket.handshake.auth?.token, cfg.displayToken)) return next();
     next(new Error('unauthorized'));
   });
-  displays.on('connection', (socket) => {
-    socket.emit('config', {
+  /** 표시 화면 config (접속할 때, 공개 주소가 바뀔 때 다시) */
+  const displayConfig = (socket) => {
+    const pub = resolvePublicUrl(socket.handshake);
+    return {
       w: cfg.canvasW,
       h: cfg.canvasH,
       brightnessIntervalMs: cfg.brightnessIntervalMs,
@@ -281,8 +334,16 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       pulseMs: cfg.pulse?.durationMs, // 내 커서 찾기 확산 링 시간
       camMode: gallery.camMode, // P2: auto면 표식을 띄운다. 바뀌면 'camMode' 이벤트
       calibDotsOn: gallery.calibDotsOn, // P2: 보정 점. 바뀌면 'calibDots' 이벤트
+      publicUrl: pub.url, // P4 AL: QR이 가리키는 주소. 바뀌면 config를 다시 보낸다 (표시 화면이 QR을 새로 받고 경고를 정함)
+      publicUrlSource: pub.source,
       ...layoutConfig(),
-    });
+    };
+  };
+  function pushDisplayConfig() {
+    for (const s of displays.sockets.values()) s.emit('config', displayConfig(s));
+  }
+  displays.on('connection', (socket) => {
+    socket.emit('config', displayConfig(socket));
     socket.emit('canvas:full', gallery.canvasState());
     socket.emit('state', gallery.publicState());
     // 커서는 바뀔 때만 보내므로, 새로 붙은 화면에는 지금 목록을 바로 준다 (빈 목록이어도).
@@ -366,6 +427,12 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       ack?.({ ok, camMode: gallery.camMode, engine: gallery.aimEngine });
     });
     // P2: 보정 점 9개 (녹화 시험용, 저장하지 않음)
+    // P4 AL-1: 공개 주소 (QR). url ''이면 지움 (요청 주소를 따름)
+    socket.on('setPublicUrl', (msg, ack) => {
+      const r = setPublicUrl(typeof msg?.url === 'string' ? msg.url : null, 'admin');
+      log(`공개 주소 ${r.ok ? r.url ?? '(요청 주소)' : `거절 (${r.error})`}`);
+      ack?.(r);
+    });
     socket.on('setCalibDots', (msg, ack) => {
       gallery.setCalibDots(!!msg?.on);
       log(`보정 점 ${gallery.calibDotsOn ? '켬' : '끔'}`);
@@ -401,15 +468,26 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   app.use('/vendor/tasks-vision', express.static(path.join(root, 'node_modules/@mediapipe/tasks-vision')));
   app.use('/vendor/socket.io', express.static(path.join(root, 'node_modules/socket.io/client-dist')));
 
-  function publicUrl(req) {
-    if (cfg.publicUrl) return cfg.publicUrl.replace(/\/$/, '');
-    const proto = req.get('x-forwarded-proto') || req.protocol;
-    return `${proto}://${req.get('x-forwarded-host') || req.get('host')}`;
-  }
+  const publicUrl = (req) => resolvePublicUrl(req).url;
 
+  // 표시 화면은 공개 주소가 바뀌면 ?u=<주소>를 바꿔 다시 받는다 (캐시 피하기용, 내용은 늘 서버가 정한 주소)
   app.get('/qr.svg', async (req, res) => {
     const svg = await QRCode.toString(publicUrl(req) + '/', { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
+  });
+
+  // 공개 주소 (P4 AL-1): 운영자 비밀번호(X-Admin-Password 헤더)가 있어야 한다. 터널 스크립트(npm run tunnel)가 쓴다.
+  //  GET  → { url, source, saved, savedBy, envOverride, displayToken, port, https }
+  //  POST { url, by?: 'admin'|'tunnel' } → 바꾸고 연결된 표시 화면에 config를 다시 보낸다. url ''이면 지움 (요청 주소로)
+  const adminOnly = (req, res, next) => (sameSecret(req.get('x-admin-password'), cfg.adminPassword) ? next() : res.status(401).json({ ok: false, error: 'unauthorized' }));
+  const serverInfo = () => ({ displayToken: cfg.displayToken, port: http.address()?.port ?? null, https: false });
+  app.get('/api/admin/public-url', adminOnly, (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ ok: true, ...publicUrlState(), ...serverInfo() });
+  });
+  app.post('/api/admin/public-url', adminOnly, express.json({ limit: '4kb' }), (req, res) => {
+    const by = req.body?.by === 'tunnel' ? 'tunnel' : 'admin';
+    const r = setPublicUrl(typeof req.body?.url === 'string' ? req.body.url : null, by);
+    res.status(r.ok ? 200 : 400).set('Cache-Control', 'no-store').json({ ...r, ...serverInfo() });
   });
 
   app.get('/api/config', (req, res) => {
@@ -473,7 +551,10 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     }[tokenInfo.how];
     if (tokenNote) console.log(`  ${tokenNote}`);
     if (cfg.adminPassword === 'gyeopbit') console.log('  ⚠ ADMIN_PASSWORD 기본값 사용 중');
-    if (!cfg.publicUrl) console.log('  ℹ PUBLIC_URL 미설정: QR은 표시 화면을 연 주소를 따라갑니다');
+    const pub = publicUrlState();
+    if (pub.source === 'env') console.log(`  ℹ 공개 주소(QR): ${pub.url} (환경변수 PUBLIC_URL)`);
+    else if (pub.url) console.log(`  ℹ 공개 주소(QR): ${pub.url} (settings.json, 운영자가 넣음)`);
+    else console.log('  ℹ 공개 주소 미설정: QR은 표시 화면을 연 주소를 따라갑니다. 폰 시험은 npm run dev:phone (터널 + QR 자동)');
   });
 
   return {
@@ -482,6 +563,11 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     gallery,
     store,
     cfg,
+    /** P4 AL-1: 공개 주소 바꾸기 (같은 프로세스의 터널 스크립트가 부름). url ''·null이면 지움 */
+    setPublicUrl,
+    publicUrlState,
+    /** 지금 캔버스를 저장 (터널 스크립트가 Ctrl+C 때 부름). 실패하면 null */
+    saveNow: save,
     /** 주기 작업을 멈추고 소켓·HTTP 서버를 닫는다. 저장은 하지 않는다 (필요하면 호출하는 쪽에서). */
     async close() {
       for (const t of timers) clearInterval(t);

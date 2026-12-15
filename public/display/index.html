@@ -65,8 +65,14 @@
   #guide p { margin: 0; font-size: 18px; line-height: 1.4; color: var(--muted); }
   #guide p strong { color: var(--ink); font-size: 20px; }
   #guide .slots { font-size: 16px; font-weight: 600; }
-  #qr { position: absolute; right: 0; top: 0; bottom: 0; width: var(--qr-w); display: flex; align-items: center; justify-content: center; }
+  #qr { position: absolute; right: 0; top: 0; bottom: 0; width: var(--qr-w); display: flex; align-items: center; justify-content: center; gap: 12px; }
   #qr img { height: 120px; width: 120px; display: block; border-radius: 6px; box-shadow: 0 2px 10px rgba(40,30,80,.12); }
+  /* P4 AL-3: QR 주소 경고. block = 폰에서 열 수 없는 주소(localhost): QR 대신 / note = HTTPS 아님: QR 옆에 작게 */
+  #qr [hidden] { display: none !important; } /* img의 display:block이 hidden을 이기지 않게 */
+  .qr-warn { box-sizing: border-box; font-weight: 600; color: #b3122f; }
+  .qr-warn.block { width: 330px; padding: 12px 14px; border: 3px solid #e0564b; border-radius: 10px; background: #fff3f1; font-size: 17px; line-height: 1.35; }
+  .qr-warn.note { width: 180px; font-size: 13px; line-height: 1.3; }
+  .qr-warn code { font: 700 16px ui-monospace, Consolas, monospace; background: #fff; padding: 0 4px; border-radius: 4px; }
 
   /* 상태 정보 (H): 그림 영역 위에 띄움 */
   .panel { position: absolute; background: rgba(255,255,255,.88); backdrop-filter: blur(10px);
@@ -114,7 +120,7 @@
       <p><strong>QR로 접속해 함께 그려요</strong> · Scan to paint together</p>
       <div class="slots" id="slots">지금 0 / 10명 그리는 중</div>
     </div>
-    <div id="qr"><img src="/qr.svg" alt="참여 QR 코드"></div>
+    <div id="qr"><div id="qr-warn" class="qr-warn" hidden></div><img id="qr-img" src="/qr.svg" alt="참여 QR 코드"></div>
   </div>
   <div id="hud" class="panel hidden">
     <div>모드 <span class="mode" id="hud-mode">기본</span></div>
