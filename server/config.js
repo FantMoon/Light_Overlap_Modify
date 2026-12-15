@@ -197,7 +197,7 @@ export const config = {
   // 카메라 추적 (P2, 실험 엔진 cam). 앞부분은 public/phone/camtrack-core.js의 CAM_DEFAULTS와 같아야 한다 (테스트가 확인).
   // 영상은 폰 안에서만 처리하고, 서버로는 조준점만 간다. 단위: 영상 px = 처리 해상도(짧은 변 procShort) 기준
   cam: {
-    procShort: num('CAM_PROC_SHORT', 480), // 처리 해상도 짧은 변. 폰 주소 ?campx=로 바꿔 볼 수 있음
+    procShort: num('CAM_PROC_SHORT', 480), // 처리 해상도 짧은 변 (자동 조절의 시작값). 폰 주소 ?campx=로 고정할 수 있음
     maxHamming: 0, // 비트 오류 허용 (0 = 사전과 정확히 같아야)
     ransacPx: 3, // 표식 2개 이상일 때 RANSAC 인라이어 재투영 오차
     ransacIters: 200,
@@ -217,6 +217,11 @@ export const config = {
     maxAimStdPx: 10, // 조준점 표준편차(그림 영역 px)가 이보다 크면 버림
     aimStdMaxMarkers: 6,
     // 폰(camtrack.js)만 쓰는 값
+    // 처리 해상도 자동 조절 (P3 AD-2). procShort에서 시작해 steps 사이를 한 칸씩 오간다. 폰 주소 ?campx=가 있으면 끈다.
+    //  최근 windowMs 동안의 결과로: 올리기 = (표식 한 칸 maxMarkerPx/8 < upCellPx 또는 인식률 < upOkRatio) 이고 처리 ms 중앙값 ≤ upMaxMs,
+    //  내리기 = 처리 ms 중앙값 > downMs. 바꾼 뒤 holdMs 동안은 다시 바꾸지 않는다. 카메라 영상의 짧은 변보다 크게는 올리지 않는다.
+    procAuto: true,
+    procAutoRule: { steps: [480, 640, 720], windowMs: 2000, holdMs: 3000, upCellPx: 3.5, upOkRatio: 0.7, upMaxMs: 35, downMs: 60 },
     lensDenylist: ['ultra', '초광각', 'tele', '망원', '0.5', 'depth'], // 이 말이 이름에 들어간 렌즈는 고르지 않음
     frontWords: ['front', '전면', 'facing front'],
     backWords: ['back', 'rear', '후면', 'environment', 'facing back'],

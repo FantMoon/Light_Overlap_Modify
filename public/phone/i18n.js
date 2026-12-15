@@ -79,6 +79,10 @@ export const STRINGS = {
     camPrivacy: '뒷면 카메라 영상은 이 폰 안에서 위치 계산에만 쓰이고 저장·전송되지 않아요.',
     camPosture: '사진 찍듯 폰 뒷면을 벽으로 향해 주세요',
     camLost: '벽의 표식이 보이게 폰을 들어 주세요',
+    // P3 AD-1: 카메라에서 내려갈 때 (센서에서 내려갈 때는 위의 fallbackAim·fallbackTouch 그대로)
+    camFallbackGyro: '카메라를 쓸 수 없어서 움직임 센서로 그려요.',
+    camFallbackAim: '카메라를 쓸 수 없어서 간단 모드로 그려요.',
+    camFallbackTouch: '카메라와 움직임 센서를 쓸 수 없어서 터치로 그려요.',
   },
   en: {
     tagline: 'A canvas completed only by overlapping',
@@ -159,6 +163,10 @@ export const STRINGS = {
     camPrivacy: "The back camera is used only on this phone to work out where you're pointing. Nothing is stored or sent.",
     camPosture: "Hold your phone like you're taking a photo, with the back facing the wall",
     camLost: 'Hold your phone so it can see the marks on the wall',
+    // P3 AD-1
+    camFallbackGyro: "The camera isn't available, so you'll draw with the motion sensor.",
+    camFallbackAim: "The camera isn't available, so you'll draw in simple mode.",
+    camFallbackTouch: "The camera and motion sensor aren't available, so you'll draw with touch.",
   },
 };
 

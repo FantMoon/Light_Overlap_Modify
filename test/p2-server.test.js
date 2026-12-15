@@ -224,7 +224,7 @@ test("cam 엔진: 과녁 기록에 engine 'cam'·src 'cam', 비교표에 cam 줄
   assert.deepEqual(await ask(admin, 'targetDistance', { m: 3 }), { ok: true, distanceM: 3 });
   await ask(admin, 'targetTest', { on: true });
   const { phone } = await joinPhone(connect, 'camtarget-01');
-  const camStats = { procShort: 480, worker: true, lens: 'Back Camera', msMedian: 6.2, msP90: 9.8, fps: 28.5, okRatio: 0.97, rmsMedian: 0.42, maxMarkerPxMedian: 31.5, lagMs: 48, lost: 1, extra: 'x' };
+  const camStats = { procShort: 640, procAuto: true, procChanges: 1, worker: true, lens: 'Back Camera', msMedian: 6.2, msP90: 9.8, fps: 28.5, okRatio: 0.97, rmsMedian: 0.42, maxMarkerPxMedian: 31.5, lagMs: 48, lost: 1, extra: 'x' };
   phone.emit('inputinfo', { engine: 'cam', fallbackFrom: null, fallbackReason: null, cam: camStats, recenter: 0, lost: 0 });
   const T = srv.gallery.target;
   phone.emit('pointer', { x: T.x / 1920, y: T.y / 800, down: true, src: 'cam', q: 0.92 });
@@ -251,6 +251,7 @@ test("cam 엔진: 과녁 기록에 engine 'cam'·src 'cam', 비교표에 cam 줄
   void extra;
   assert.deepEqual(rec.cam, expectCam, '이름·범위가 맞는 값만');
   assert.equal(rec.fallbackReason, null);
+  assert.deepEqual([rec.procShortFinal, rec.procChanges], [640, 1], 'P3 AD-2: 끝날 때 처리 해상도와 바꾼 횟수');
 });
 
 test("cam을 못 써서 내려간 폰: inputlog에 fallbackFrom 'cam'과 이유(40자까지). 카메라 수치가 없으면 null, 있으면 이름·범위가 맞는 값만", async (t) => {

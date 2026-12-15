@@ -309,7 +309,12 @@ async function prepareGyro() {
     preparing = false;
   }
 }
-async function runGyroCheck(permission) {
+/**
+ * @param {Promise<boolean>} permission
+ * @param {{ announce?: boolean }} [o] announce: 카메라에서 내려와 자이로가 통과했을 때 'cam → gyro' 안내를 띄운다 (P3 AD-1).
+ *   iOS처럼 점검을 보정 화면 첫 탭으로 미룬 경우에는 내려갈 때 이미 안내했으므로 다시 띄우지 않는다.
+ */
+async function runGyroCheck(permission, { announce = false } = {}) {
   const granted = await permission;
   if (granted) {
     gyro.start();
@@ -318,16 +323,19 @@ async function runGyroCheck(permission) {
     sensorQ = { hz: 0, noiseDegS: null, gravity: null, unit: 'unknown', ok: false, failReason: 'permission' };
   }
   const q = sensorQ;
+  const fromCam = fallbackFrom === 'cam';
   console.log(`[gyro] 센서 점검 ${q.ok ? '통과' : `실패 (${q.failReason})`}: ${q.hz}Hz, 정지 잡음 ${q.noiseDegS ?? '–'}°/s, 중력 ${q.gravity ?? '–'}m/s², 단위 ${q.unit}`);
   if (q.ok) {
     inputMode = pointEngine = 'gyro';
+    if (fromCam && announce) notice('camFallbackGyro');
   } else {
     gyro.stop();
     fallbackFrom = fallbackFrom || 'gyro'; // cam에서 내려온 것이면 'cam' 그대로
     const ok = (await aim.requestPermission()) && (await aim.probe());
     inputMode = ok ? 'aim' : 'touch';
     pointEngine = ok ? 'aim' : null;
-    notice(ok ? 'fallbackAim' : 'fallbackTouch');
+    // 카메라에서 내려온 것이면 카메라 문구 (AD-1), 아니면 P1 문구 그대로
+    notice(fromCam ? (ok ? 'camFallbackAim' : 'camFallbackTouch') : (ok ? 'fallbackAim' : 'fallbackTouch'));
     console.log(`[gyro] 최종 입력 방식: ${inputMode} (자이로 점검 실패: ${q.failReason})`);
   }
   return inputMode;
@@ -950,7 +958,8 @@ function camSummary() {
   const i = camTrack?.info || {};
   const spanS = cam.lastAt != null && cam.firstAt != null ? (cam.lastAt - cam.firstAt) / 1000 : 0;
   return {
-    procShort: i.procShort ?? null, worker: i.worker ?? null, lens: i.lens ?? null,
+    procShort: i.procShort ?? null, procAuto: i.procAuto ?? null, procChanges: i.procChanges ?? 0, // P3 AD-2: 끝날 때 해상도·자동 조절로 바꾼 횟수
+    worker: i.worker ?? null, lens: i.lens ?? null,
     msMedian: i.msMedian ?? null, msP90: i.msP90 ?? null,
     fps: spanS > 0 ? Math.round(((cam.n - 1) / spanS) * 10) / 10 : null,
     okRatio: Math.round((cam.ok / cam.n) * 1000) / 1000,
@@ -999,9 +1008,10 @@ async function camFallback(reason) {
   // iOS는 동작 센서 권한을 탭 안에서만 물을 수 있다 → 자이로 보정 화면의 첫 탭에서 권한·점검 (새로고침 뒤와 같은 길)
   if (typeof globalThis.DeviceMotionEvent?.requestPermission === 'function') {
     inputMode = pointEngine = 'gyro';
+    notice('camFallbackGyro'); // 점검이 실패하면 그때 runGyroCheck가 cam → aim·터치 문구로 바꾼다
     return inputMode;
   }
-  return runGyroCheck(gyro.requestPermission());
+  return runGyroCheck(gyro.requestPermission(), { announce: true });
 }
 /** 참여 중에 카메라를 (다시) 켜고 알맞은 화면으로: 대기 → 차례, 새로고침 뒤, 터치 → 겨누기 */
 async function resumeCam() {

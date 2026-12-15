@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { config, markerLayout } from '../server/config.js';
 import { createCamTracker, CAM_DEFAULTS, quantile } from '../public/phone/camtrack-core.js';
+import { createProcAuto, PROC_AUTO_RULE } from '../public/phone/camtrack.js';
 import { renderStage, cameraPose, renderFrame, randomScene, seededRandom, uniform, aimErrorPx } from './helpers/synth-cam.js';
 import { markerSvg, parseMarkerSvg } from '../public/display/markers.js';
 
@@ -70,6 +71,73 @@ test('Q4 비교 (4~5m, 띠에 닿는 어두운 획 위·아래 8개): 112/14 대
     });
     t.diagnostic(`Q4 ${name}: ${r.line}`);
   }
+});
+
+test('AD-2 처리 해상도 자동 조절 규칙: 2초 모은 뒤 판단, 느리면 내리고, 바꾼 뒤 3초는 그대로, 영상보다 크게는 안 올림', () => {
+  assert.deepEqual(config.cam.procAutoRule, PROC_AUTO_RULE, 'config.cam.procAutoRule = camtrack.js 기본값');
+  assert.equal(config.cam.procAuto, true);
+  // 작은 표식 (한 칸 2.5px), 빠름 (20ms): 2초가 지나야 올린다
+  const a = createProcAuto(PROC_AUTO_RULE, 480);
+  const small = (t, ms = 20) => a.push({ t, ok: true, maxMarkerPx: 20, ms });
+  for (let t = 0; t < 2000; t += 66) assert.equal(small(t), null, `${t}ms에는 아직 판단하지 않는다`);
+  assert.equal(small(2010), 640);
+  for (let t = 2076; t < 5010; t += 66) assert.equal(small(t, 80), null, '바꾼 뒤 3초는 느려도 그대로');
+  assert.equal(small(5076, 80), 480, '처리 ms 중앙값 > 60이면 내린다');
+  assert.equal(a.changes, 2);
+  // 크고 잘 보이는 표식이면 올리지 않는다
+  const b = createProcAuto(PROC_AUTO_RULE, 480);
+  for (let t = 0; t < 6000; t += 66) assert.equal(b.push({ t, ok: true, maxMarkerPx: 60, ms: 20 }), null);
+  // 인식률 < 70%면 표식이 커도 올린다. 빠르지 않으면(ms > 35) 안 올린다
+  const c = createProcAuto(PROC_AUTO_RULE, 480);
+  let up = null;
+  for (let t = 0; t < 2100 && !up; t += 66) up = c.push({ t, ok: t % 200 < 66, maxMarkerPx: 60, ms: 20 });
+  assert.equal(up, 640);
+  const d = createProcAuto(PROC_AUTO_RULE, 480);
+  for (let t = 0; t < 6000; t += 66) assert.equal(d.push({ t, ok: false, maxMarkerPx: 0, ms: 40 }), null, 'ms 40 > 35: 올리지 않는다');
+  // 카메라 영상 짧은 변(limit)이 480이면 더 올리지 않는다, 사다리에 없는 시작값(360)이면 자동 조절 안 함
+  const e = createProcAuto(PROC_AUTO_RULE, 480);
+  for (let t = 0; t < 6000; t += 66) assert.equal(e.push({ t, ok: true, maxMarkerPx: 20, ms: 20 }, 480), null);
+  assert.equal(createProcAuto(PROC_AUTO_RULE, 360).enabled, false);
+});
+
+test('AD-2 합성: 4~5m에서 자동 조절이 640 이상으로 올라가 인식률이 고정 480보다 높아진다', (t) => {
+  // 15fps로 4초. 처리 ms는 이 PC 값 대신 폰 모형(480에서 18ms, 화소 수에 비례)으로 넣는다 (npm test는 파일을 함께 돌려 이 PC ms가 흔들린다)
+  const N = 60, dt = 1000 / 15, seed = 41;
+  const msModel = (short) => 18 * (short / 480) ** 2;
+  const rnd = seededRandom(seed);
+  const stages = [0, 1].map((k) => renderStage({ stage, paint, markers, rnd: seededRandom(seed * 10 + k) }));
+  const scenes = Array.from({ length: N }, () => {
+    const sc = randomScene(rnd, 'clean');
+    sc.pose.d = uniform(rnd, 4, 5);
+    Object.assign(sc.quality, { blur: uniform(rnd, 0.8, 1.5), noise: uniform(rnd, 1, 4) });
+    return sc;
+  });
+  const frames = new Map(); // (프레임, 짧은 변) → 회색 영상 (두 번 돌릴 때 같은 것을 다시 만들지 않는다)
+  const frame = (i, short) => {
+    const key = `${i}|${short}`;
+    if (!frames.has(key)) {
+      const pose = cameraPose({ stage, paint, ...scenes[i].pose, short });
+      frames.set(key, { pose, g: renderFrame(stages[i % 2], stage, pose, { ...scenes[i].quality, rnd: seededRandom(seed * 100 + i) }) });
+    }
+    return frames.get(key);
+  };
+  const runSeq = (auto) => {
+    const tracker = createCamTracker({ markers, paint });
+    const pa = auto ? createProcAuto(config.cam.procAutoRule, 480) : null;
+    let short = 480, ok = 0, maxShort = 480;
+    for (let i = 0; i < N; i++) {
+      const { pose, g } = frame(i, short);
+      const r = tracker.process({ data: g, width: pose.w, height: pose.h });
+      if (r.ok) ok++;
+      const next = pa?.push({ t: i * dt, ok: r.ok, maxMarkerPx: r.maxMarkerPx, ms: msModel(short) });
+      if (next) { short = next; maxShort = Math.max(maxShort, short); tracker.reset(); }
+    }
+    return { rate: ok / N, maxShort, changes: pa?.changes ?? 0 };
+  };
+  const fixed = runSeq(false), auto = runSeq(true);
+  t.diagnostic(`4~5m ${N}프레임 (15fps): 고정 480 인식 ${(fixed.rate * 100).toFixed(1)}% · 자동 인식 ${(auto.rate * 100).toFixed(1)}% (최대 ${auto.maxShort}, 바꿈 ${auto.changes}번)`);
+  assert.ok(auto.maxShort >= 640, `자동 조절 최대 ${auto.maxShort}`);
+  assert.ok(auto.rate > fixed.rate, `자동 ${auto.rate} > 고정 ${fixed.rate}`);
 });
 
 /** 무대에 표식 하나를 (x, y)에 더 그린다 */

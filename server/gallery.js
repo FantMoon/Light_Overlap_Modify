@@ -35,6 +35,8 @@ function camStats(c) {
   if (!c || typeof c !== 'object') return null;
   return {
     procShort: intIn(c.procShort, 0, 4096),
+    procAuto: typeof c.procAuto === 'boolean' ? c.procAuto : null, // P3 AD-2: 처리 해상도 자동 조절을 썼는가
+    procChanges: intIn(c.procChanges, 0, 1e6) ?? 0, // P3 AD-2: 자동 조절로 바꾼 횟수
     worker: typeof c.worker === 'boolean' ? c.worker : null,
     lens: strMax(c.lens, 60),
     msMedian: numIn(c.msMedian, 0, 1e5),
@@ -743,6 +745,9 @@ export class Gallery {
       unitGuessed: input.unitGuessed === true,
       fallbackReason: input.fallbackReason ?? null,
       cam: input.cam ?? null,
+      // P3 AD-2: 끝날 때 처리 해상도(짧은 변)와 자동 조절로 바꾼 횟수. 카메라를 안 썼으면 null
+      procShortFinal: input.cam?.procShort ?? null,
+      procChanges: input.cam ? input.cam.procChanges ?? 0 : null,
     };
   }
 

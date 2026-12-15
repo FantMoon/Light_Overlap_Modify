@@ -123,7 +123,8 @@ test('inputlog: 참여가 끝나면 data/inputlog/YYYY-MM-DD.jsonl에 올바른 
   assert.equal(lines.length, 1);
   const rec = JSON.parse(lines[0]);
   assert.deepEqual(Object.keys(rec).sort(), ['durationMs', 'id', 'lang', 'latency', 'pointers', 'reason', 'src', 'strokes', 't', 'ua',
-    'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean', 'unitGuessed', 'fallbackReason', 'cam'].sort()); // P1에서 7개, P2에서 unitGuessed·fallbackReason·cam 추가
+    'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean', 'unitGuessed', 'fallbackReason', 'cam',
+    'procShortFinal', 'procChanges'].sort()); // P1에서 7개, P2에서 unitGuessed·fallbackReason·cam, P3 AD-2에서 procShortFinal·procChanges 추가
   assert.equal(rec.id, 'measure-');
   assert.equal(rec.reason, 'finished');
   assert.equal(rec.strokes, 1);

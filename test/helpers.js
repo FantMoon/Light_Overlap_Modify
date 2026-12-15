@@ -15,8 +15,9 @@ export const ADMIN_PASSWORD = 'admin-test-password';
  * extra.dataDir를 주면 그 폴더를 쓴다 (서버를 두 번 켜서 파일이 남는지 볼 때).
  */
 export function start(t, extra = {}) {
-  // 서버 안내문·로그를 끈다. 테스트 실행기는 자식 프로세스의 stdout으로 결과를 주고받는데,
-  // 로그가 많이 섞이면 Windows에서 가끔 'Unable to deserialize cloned data' 오류가 난다.
+  // 서버 안내문·로그를 끈다. `node --test <파일>`로 따로 돌릴 때 실행기는 자식 프로세스의 stdout으로
+  // 결과를 주고받는데, 한글로 시작하는 로그가 섞이면 Windows에서 가끔 'Unable to deserialize cloned data'
+  // 오류가 난다 (원인은 test/run-all.mjs 머리말. npm test는 한 프로세스에서 돌아서 이 문제가 없다).
   for (const m of ['log', 'warn']) t.mock.method(console, m, () => {});
   const dataDir = extra.dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'gyeopbit-auth-'));
   const srv = startServer(

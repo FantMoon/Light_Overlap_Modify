@@ -13,6 +13,59 @@
 //   requestVideoFrameCallback이 없으면 requestAnimationFrame으로 돌고, 도착 시각 − captureLagMs.
 
 const lower = (s) => String(s || '').toLowerCase();
+const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+/** 처리 해상도 자동 조절 기본값 (server/config.js cam.procAutoRule과 같다) */
+export const PROC_AUTO_RULE = { steps: [480, 640, 720], windowMs: 2000, holdMs: 3000, upCellPx: 3.5, upOkRatio: 0.7, upMaxMs: 35, downMs: 60 };
+
+/**
+ * 처리 해상도 자동 조절 (P3 AD-2, DOM 없음: Node 테스트가 같은 코드를 쓴다).
+ * 결과마다 push({ t(ms), ok, maxMarkerPx, ms }) → 해상도를 바꿀 때만 새 짧은 변, 아니면 null.
+ *  - 지금 해상도로 windowMs 넘게 모인 뒤, 마지막으로 바꾼 지 holdMs가 지났을 때만 판단한다 (왔다 갔다 방지).
+ *  - 내리기: 처리 ms 중앙값 > downMs. 올리기: (표식 한 칸 = maxMarkerPx 중앙값/8 < upCellPx 또는 인식률 < upOkRatio) 이고 ms 중앙값 ≤ upMaxMs.
+ *    표식을 하나도 못 찾은 프레임만 있으면 한 칸 = 0으로 본다. limit(카메라 영상 짧은 변)보다 크게는 올리지 않는다.
+ * @param {object} rule PROC_AUTO_RULE 꼴 @param {number} start 시작 짧은 변 (steps에 없으면 자동 조절 안 함)
+ */
+export function createProcAuto(rule = PROC_AUTO_RULE, start = rule.steps[0]) {
+  const r = { ...PROC_AUTO_RULE, ...rule };
+  let idx = r.steps.indexOf(start);
+  const enabled = idx >= 0;
+  if (!enabled) idx = 0;
+  let win = [];
+  let since = null; // 지금 해상도의 첫 결과 시각
+  let lastChange = -Infinity;
+  let changes = 0;
+  let last = null; // 마지막 판단 근거 (디버그)
+  return {
+    enabled,
+    get short() { return enabled ? r.steps[idx] : start; },
+    get changes() { return changes; },
+    get last() { return last; },
+    /** @param {{ t: number, ok: boolean, maxMarkerPx?: number, ms?: number }} e @param {number} [limit] */
+    push({ t, ok, maxMarkerPx = 0, ms = null }, limit = Infinity) {
+      if (!enabled || !Number.isFinite(t)) return null;
+      if (since == null) since = t;
+      win.push({ t, ok: !!ok, px: Number.isFinite(maxMarkerPx) ? maxMarkerPx : 0, ms: Number.isFinite(ms) ? ms : null });
+      while (win.length && win[0].t < t - r.windowMs) win.shift();
+      if (t - since < r.windowMs || t - lastChange < r.holdMs) return null;
+      const msMed = median(win.map((e) => e.ms).filter((v) => v != null));
+      const okRatio = win.filter((e) => e.ok).length / win.length;
+      const pxs = win.map((e) => e.px).filter((v) => v > 0);
+      const cell = pxs.length ? median(pxs) / 8 : 0;
+      last = { msMed, okRatio, cell, n: win.length };
+      let next = idx;
+      if (msMed != null && msMed > r.downMs && idx > 0) next = idx - 1;
+      else if (msMed != null && msMed <= r.upMaxMs && (cell < r.upCellPx || okRatio < r.upOkRatio) && idx < r.steps.length - 1 && r.steps[idx] < limit) next = idx + 1;
+      if (next === idx) return null;
+      idx = next;
+      changes++;
+      lastChange = t;
+      since = null;
+      win = [];
+      return r.steps[idx];
+    },
+  };
+}
 
 /**
  * @param {object} o
@@ -25,9 +78,12 @@ const lower = (s) => String(s || '').toLowerCase();
  * @param {(msg: string) => void} [o.log]
  */
 export function createCamTrack({ cam, markers, paint, now, onResult, procShort, debug = false, log = (m) => console.log(m), onStop = null }) {
-  const short = [360, 480, 640, 720].includes(Number(procShort)) ? Number(procShort) : cam.procShort;
+  // ?campx=가 있으면 그 해상도로 고정, 없으면 cam.procShort에서 시작해 자동 조절 (P3 AD-2, cam.procAuto)
+  const fixed = [360, 480, 640, 720].includes(Number(procShort));
+  let short = fixed ? Number(procShort) : cam.procShort;
+  const auto = !fixed && cam.procAuto !== false ? createProcAuto(cam.procAutoRule, short) : null;
   const info = {
-    procShort: short, worker: null, lens: null, lensCandidates: 0, facing: null,
+    procShort: short, procAuto: !!auto?.enabled, procChanges: 0, worker: null, lens: null, lensCandidates: 0, facing: null,
     w: 0, h: 0, videoW: 0, videoH: 0, fps: 0, msMedian: null, msP90: null, dropped: 0, frames: 0, rvfc: false, second: 0,
   };
   let stream = null;
@@ -122,7 +178,24 @@ export function createCamTrack({ cam, markers, paint, now, onResult, procShort, 
     info.frames++;
     if (stats) { info.msMedian = stats.msMedian; info.msP90 = stats.msP90; info.second = stats.second; }
     if (gray && grayWaiters.length) for (const f of grayWaiters.splice(0)) f(gray, w, h);
+    autoStep(res, t);
     if (running) onResult(res, info);
+  }
+
+  /** 처리 해상도 자동 조절 (P3 AD-2): 지금 해상도로 처리한 결과만 넣는다 (바꾸기 전에 보낸 프레임은 빼고) */
+  function autoStep(res, t) {
+    if (!auto?.enabled || !(res?.w > 0 && res?.h > 0)) return;
+    const videoShort = Math.min(info.videoW || Infinity, info.videoH || Infinity);
+    if (Math.min(res.w, res.h) !== Math.round(Math.min(short, videoShort))) return;
+    const next = auto.push({ t, ok: !!res.ok, maxMarkerPx: res.maxMarkerPx, ms: res.ms }, videoShort);
+    if (next == null) return;
+    const why = auto.last;
+    log(`[cam] 처리 해상도 ${short} → ${next} (최근 2초: ms 중앙값 ${why.msMed?.toFixed(1)}, 인식 ${Math.round(why.okRatio * 100)}%, 한 칸 ${why.cell.toFixed(1)}px)`);
+    short = next;
+    info.procShort = next;
+    info.procChanges = auto.changes;
+    worker?.postMessage({ type: 'reset' }); // 이전 영역(ROI)·처리 시간 기록은 해상도가 바뀌면 맞지 않는다
+    tracker?.reset();
   }
 
   // ── 프레임 ──
