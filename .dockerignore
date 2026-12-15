@@ -1,0 +1,22 @@
+node_modules
+data
+backups
+.git
+.github
+.claude
+.gitignore
+.gitattributes
+# (md 문서는 이미지에 필요 없음)
+*.md
+docs
+test
+test-results
+# 카메라 녹화·픽스처 대용량 파일
+test/fixtures
+# 현장 설정·비밀값
+config
+*.env
+*.local
+.env*
+npm-debug.log*
+package-lock.json.bak

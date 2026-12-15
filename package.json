@@ -14,7 +14,13 @@
     "test:load": "node scripts/loadtest.mjs --phones 5 --queue 0 --minutes 2",
     "timelapse": "node scripts/timelapse.mjs",
     "kiosk": "node scripts/display-kiosk.mjs",
-    "restore": "node scripts/restore.mjs"
+    "restore": "node scripts/restore.mjs",
+    "fly:deploy": "npm test && node scripts/fly.mjs deploy",
+    "fly:status": "node scripts/fly.mjs status",
+    "fly:logs": "node scripts/fly.mjs logs",
+    "fly:smoke": "node scripts/fly.mjs smoke",
+    "fly:backup": "node scripts/fly.mjs backup",
+    "fly:secrets": "node scripts/fly.mjs secrets"
   },
   "engines": {
     "node": ">=20"

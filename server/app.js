@@ -65,12 +65,21 @@ function requestOrigin(req) {
   return `${proto}://${first(h('x-forwarded-host')) || h('host') || 'localhost'}`;
 }
 
-/** 요청한 쪽 IP. 터널(cloudflared·ngrok)은 같은 PC에서 들어오므로 그때만 전달 헤더를 믿는다. */
-function clientIp(req) {
-  const remote = req.socket.remoteAddress || '';
+/**
+ * 요청한 쪽 IP (Express 요청·Socket.io handshake 모두).
+ * 운영 모드(Fly): 프록시가 붙이는 Fly-Client-IP를 우선 쓴다 (직접 들어오는 길이 없어 속일 수 없다).
+ * 그 밖에는 터널(cloudflared·ngrok)이 같은 PC에서 들어올 때만 전달 헤더를 믿는다.
+ */
+export function clientIp(req, env = process.env) {
+  const h = (k) => (typeof req.get === 'function' ? req.get(k) : req.headers?.[k]);
+  const remote = req.socket?.remoteAddress || req.conn?.remoteAddress || req.address || '';
+  if (env.NODE_ENV === 'production') {
+    const fly = h('fly-client-ip');
+    if (typeof fly === 'string' && fly.trim()) return fly.trim();
+  }
   const loopback = remote === '::1' || remote.startsWith('127.') || remote.startsWith('::ffff:127.');
   if (!loopback) return remote;
-  return req.get('cf-connecting-ip') || req.get('x-forwarded-for')?.split(',')[0].trim() || remote;
+  return h('cf-connecting-ip') || h('x-forwarded-for')?.split(',')[0].trim() || remote;
 }
 
 /**
@@ -98,6 +107,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   cfg = { ...cfg, displayToken: tokenInfo.token };
   const tls = loadTls(cfg.https);
   const app = express();
+  // P6 Fly: 운영 모드에서만 프록시 뒤라고 믿는다 (req.protocol·req.ip가 X-Forwarded-*를 따름). 개발은 그대로
+  if (process.env.NODE_ENV === 'production') app.set('trust proxy', true);
   // 이름은 http 그대로 (기존 코드·시험 호환). tls가 있으면 node:https 서버이고 Socket.io도 여기에 붙는다
   const http = tls ? createHttpsServer({ cert: tls.cert, key: tls.key }, app) : createServer(app);
   const scheme = tls ? 'https' : 'http';
@@ -938,6 +949,15 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   app.disable('x-powered-by');
   const pub = path.join(root, 'public');
   const page = (file) => (_req, res) => res.sendFile(path.join(pub, file));
+  // P6 F7: Fly 상태 확인·smoke용. 비밀값(토큰·비밀번호·주소)은 넣지 않는다. 인증 없음
+  app.get('/healthz', (_req, res) => {
+    const mem = process.memoryUsage();
+    const mb = (b) => Math.round((b / 1048576) * 10) / 10;
+    res.set('Cache-Control', 'no-store').json({
+      ok: true, uptimeS: Math.round(process.uptime()), strokes: canvas.head, rssMB: mb(mem.rss), heapMB: mb(mem.heapUsed),
+      displays: displays.sockets.size, phones: phones.sockets.size,
+    });
+  });
   app.get('/', page('phone/index.html'));
   app.get('/display', page('display/index.html'));
   app.get('/admin', page('admin/index.html'));
@@ -1083,11 +1103,13 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     redirect.listen(cfg.https.redirectPort, () => console.log(`  ℹ http://…:${redirect.address().port} 으로 들어오면 https로 넘깁니다 (HTTP_REDIRECT_PORT)`));
   }
 
-  http.listen(port, () => {
+  const onListening = () => {
     const actualPort = http.address().port;
     console.log(`겹빛 서버 실행 중 → ${scheme}://localhost:${actualPort}`);
     console.log(`  관객 폰:    /          운영자: /admin`);
-    console.log(`  표시 화면: ${scheme}://localhost:${actualPort}/display?token=${encodeURIComponent(cfg.displayToken)}`);
+    // 운영 모드는 로그가 서비스에 남으므로 토큰을 앞 2글자만 보인다 (P6)
+    const shownToken = process.env.NODE_ENV === 'production' ? `${cfg.displayToken.slice(0, 2)}…` : encodeURIComponent(cfg.displayToken);
+    console.log(`  표시 화면: ${scheme}://localhost:${actualPort}/display?token=${shownToken}`);
     if (tls) console.log(`  ℹ 직접 HTTPS: ${tls.certPath} (인증서 이름과 같은 주소로 열어야 폰이 경고 없이 엽니다. docs/현장_HTTPS.md)`);
     const tokenNote = {
       file: 'ℹ DISPLAY_TOKEN 미설정: data/.display-token의 토큰을 다시 씁니다',
@@ -1100,7 +1122,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     if (pub.source === 'env') console.log(`  ℹ 공개 주소(QR): ${pub.url} (환경변수 PUBLIC_URL)`);
     else if (pub.url) console.log(`  ℹ 공개 주소(QR): ${pub.url} (settings.json, 운영자가 넣음)`);
     else console.log('  ℹ 공개 주소 미설정: QR은 표시 화면을 연 주소를 따라갑니다. 폰 시험은 npm run dev:phone (터널 + QR 자동)');
-  });
+  };
+  if (cfg.host) http.listen(port, cfg.host, onListening);
+  else http.listen(port, onListening);
 
   return {
     http,
