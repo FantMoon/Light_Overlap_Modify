@@ -939,7 +939,17 @@ socket.on('connect', () => {
     if (current === 'gcalib' && gyro.running && calibStepSent != null) emitCalib(calibStepSent);
   });
 });
-socket.on('disconnect', () => ($('offline').hidden = false));
+// P5 AW: 오래 끊기면(터널을 다시 열어 주소가 바뀌었을 수 있음) QR을 다시 찍으라고 안내. 다시 붙으면 원래 문구로
+let lostLongTimer = null;
+socket.on('disconnect', () => {
+  $('offline').textContent = t('lostConnection');
+  $('offline').hidden = false;
+  clearTimeout(lostLongTimer);
+  configReady.then((c) => {
+    lostLongTimer = setTimeout(() => { if (!socket.connected) $('offline').textContent = t('lostConnectionLong'); }, c?.lostLongMs ?? 20000);
+  });
+});
+socket.on('connect', () => clearTimeout(lostLongTimer));
 socket.on('status', route);
 socket.on('ended', ({ reason }) => showDone(reason));
 // 운영자가 기본 엔진을 바꿈: 지금 참여는 그대로, 다음 참여부터

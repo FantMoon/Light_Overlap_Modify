@@ -22,6 +22,9 @@
 // 내보내기·불러오기 (P4 AQ): { kind: 'gyeopbit-settings', v: 1, exportedAt, settings: {aimEngine, targetDistanceM, camMode}, tuning: {…} }.
 //   불러오기는 하나라도 틀리면 아무것도 바꾸지 않고, 맞으면 settings 세 값과 tuning 전체를 그 파일대로 바꾼다.
 //   공개 주소·비밀번호·토큰은 넣지 않는다 (현장마다 다름, 비밀).
+// 투사 보정 warp (P5 AW): { corners: [[x,y]×4] | null, viewport: { w, h }, at } 표시 화면 C 키 네 모서리 (화면 px).
+//   표시 화면 브라우저 저장소(localStorage 'gyeopbit.warp')에 더해 여기에도 둔다 → 새 프로필(키오스크)·다른 브라우저에서 되살림.
+//   표시 화면이 바뀌면 보내고(by 'display'), 운영자 '투사 보정 불러오기'(by 'import'). 변경 이력에 남긴다.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ENGINE_CHOICES, CAM_MODES } from './config.js';
@@ -40,7 +43,18 @@ const VALID = {
   targetResetAt: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
   publicUrl: (v) => normalizePublicUrl(v) === v,
   publicUrlBy: (v) => v === 'admin' || v === 'tunnel',
+  warp: (v) => checkWarp(v) === null,
 };
+
+/** 투사 보정 값 확인. 맞으면 null, 아니면 이유 */
+export function checkWarp(v) {
+  if (!v || typeof v !== 'object') return 'not-object';
+  const num = (x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 100000;
+  if (v.corners !== null && !(Array.isArray(v.corners) && v.corners.length === 4 && v.corners.every((c) => Array.isArray(c) && c.length === 2 && c.every(num)))) return 'bad-corners';
+  if (v.viewport != null && !(num(v.viewport.w) && num(v.viewport.h) && v.viewport.w > 0 && v.viewport.h > 0)) return 'bad-viewport';
+  return null;
+}
+const cleanWarp = (v) => ({ corners: v.corners === null ? null : v.corners.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]), viewport: v.viewport ? { w: Math.round(v.viewport.w), h: Math.round(v.viewport.h) } : null, at: typeof v.at === 'string' ? v.at : null });
 
 /** 파일에서 읽은 값 중 올바른 것만 */
 function clean(obj) {
@@ -132,6 +146,7 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
     set(patch = {}, by = 'admin') {
       const ok = clean(patch);
       delete ok.tuning; // 고급 설정은 setTuning으로
+      delete ok.warp; // 투사 보정은 setWarp로
       if (!Object.keys(ok).length) return false;
       const changes = SETTING_KEYS.filter((k) => k in ok && !same(api.get(k), ok[k])).map((k) => [k, api.get(k), ok[k]]);
       Object.assign(saved, ok);
@@ -174,6 +189,23 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
       write();
       if (old !== norm) history([['publicUrl', old, norm]], by);
       return true;
+    },
+    /** 투사 보정 (P5 AW). 없으면 null */
+    get warp() { return saved.warp ? { ...saved.warp } : null; },
+    /**
+     * 투사 보정 저장. 네 모서리가 같으면 아무것도 하지 않는다.
+     * @returns {{ ok: true, changed: boolean } | { ok: false, error: string }}
+     */
+    setWarp(v, by = 'display') {
+      const bad = checkWarp(v);
+      if (bad) return { ok: false, error: bad };
+      const next = { ...cleanWarp(v), at: new Date(now()).toISOString() };
+      const old = saved.warp ?? null;
+      if (old && same(old.corners, next.corners) && same(old.viewport, next.viewport)) return { ok: true, changed: false };
+      saved.warp = next;
+      write();
+      history([['warp', old && { corners: old.corners, viewport: old.viewport }, { corners: next.corners, viewport: next.viewport }]], by);
+      return { ok: true, changed: true };
     },
     /** 고급 설정 (P4 AQ): 운영자가 바꾼 값만 { key: value } (복사본) */
     get tuning() { return { ...(saved.tuning || {}) }; },

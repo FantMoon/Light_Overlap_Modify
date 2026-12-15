@@ -90,6 +90,26 @@ export function mountTuning(ctx) {
         : `불러오지 못했습니다 (아무것도 바꾸지 않음): ${(r?.errors || ['?']).join(' / ')}`;
     });
   };
+  // P5 AW: 투사 보정 내보내기·불러오기 (불러오면 열린 표시 화면이 그 값으로 새로고침)
+  const warpText = (w) => (w?.corners ? `저장됨 (${w.viewport ? `${w.viewport.w}×${w.viewport.h} 화면` : '화면 크기 모름'}, ${w.at ? new Date(w.at).toLocaleString() : ''})` : '저장된 값 없음 (표시 화면에서 C 키로 맞추면 자동 저장)');
+  const showWarp = () => ctx.socket.emit('warp:get', null, (r) => { $('warp-msg').textContent = warpText(r?.warp); });
+  ctx.onSocket((sock) => sock.on('connect', showWarp)); // 소켓은 로그인 뒤에 생긴다
+  $('warp-export').onclick = () => ctx.socket.emit('warp:get', null, (r) => {
+    if (!r?.warp?.corners) { $('warp-msg').textContent = '내보낼 투사 보정 값이 없습니다'; return; }
+    download(`gyeopbit-warp-${stamp()}.json`, JSON.stringify({ kind: 'gyeopbit-warp', v: 1, exportedAt: new Date().toISOString(), warp: r.warp }, null, 2) + '\n', 'application/json');
+  });
+  $('warp-import').onclick = () => $('warp-file').click();
+  $('warp-file').onchange = async () => {
+    const file = $('warp-file').files?.[0];
+    $('warp-file').value = '';
+    if (!file) return;
+    let obj;
+    try { obj = JSON.parse(await file.text()); } catch { $('warp-msg').textContent = 'JSON 파일이 아닙니다'; return; }
+    if (!confirm(`${file.name}의 투사 보정으로 바꿀까요?\n열린 표시 화면이 새로고침됩니다 (그림은 그대로).`)) return;
+    ctx.socket.emit('warp:import', obj, (r) => {
+      $('warp-msg').textContent = r?.ok ? `불러왔습니다${r.changed ? '' : ' (같은 값)'} · ${warpText(r.warp)}` : `불러오지 못했습니다 (${r?.error ?? '?'})`;
+    });
+  };
   $('tu-history-btn').onclick = () => ctx.socket.emit('settingsHistory', null, (r) => {
     const list = r?.list || [];
     $('tu-history').hidden = false;

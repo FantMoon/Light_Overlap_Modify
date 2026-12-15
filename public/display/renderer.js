@@ -121,13 +121,14 @@ void main(){ o = vec4(texture(u_src, gl_FragCoord.xy / u_size).rgb, 1.); }`;
 const FLOATS_PER_VERTEX = 12;
 
 export class PaintRenderer {
-  constructor(canvas, { w, h, mixT = 0.5, glaze = 0.22 }) {
+  /** lutTexture: mixbox LUT 텍스처를 만드는 함수 (WebGL 컨텍스트를 되살린 뒤에는 새 mixbox 모듈의 것, P5 AW). 계산은 같다 */
+  constructor(canvas, { w, h, mixT = 0.5, glaze = 0.22, lutTexture = (gl) => mixbox.lutTexture(gl) }) {
     this.W = w; this.H = h; this.mixT = mixT; this.glaze = glaze;
     canvas.width = w; canvas.height = h;
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
     if (!gl) throw new Error('WebGL2를 지원하지 않는 브라우저입니다');
     this.gl = gl;
-    this.lut = mixbox.lutTexture(gl);
+    this.lut = lutTexture(gl);
 
     this.progMask = this.program(SEG_VS, MASK_FS);
     this.progDab = this.program(SEG_VS, DAB_FS);

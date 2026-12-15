@@ -61,13 +61,33 @@ function setupStage(c) {
   W = c.paint.w;
   H = c.paint.h;
   try {
-    renderer = new PaintRenderer($('paint'), { w: W, h: H, mixT: Number(q.get('mixT') ?? 0.5), glaze: Number(q.get('glaze') ?? 0.22) });
+    makeRenderer();
   } catch (e) {
     showError(`렌더러 초기화 실패: ${e.message}`);
     throw e;
   }
   snapCanvas.width = W;
   snapCanvas.height = H;
+  // P5 AW: WebGL 컨텍스트를 잃으면(그래픽 드라이버 재시작 등) 되살아날 때 렌더러를 새로 만들고 구운 층 + 나머지로 다시 그린다
+  $('paint').addEventListener('webglcontextlost', onGlLost);
+  $('paint').addEventListener('webglcontextrestored', onGlRestored);
+  restoreWarpFromServer(c.warp); // 브라우저 저장소가 비었으면(새 프로필·키오스크) 서버에 둔 투사 보정으로 (warp.js가 읽기 전에)
+  warp = createWarp($('stage'), c.stage.w, c.stage.h); // 투사 보정은 무대 전체(띠 포함)에 건다
+  warpSent = readWarpRaw();
+  markerBand = createMarkerBand({ markers: c.markers, paint: c.paint, bandTop: $('band-top'), bandBottom: $('band-bottom') });
+  calibDots = createCalibDots($('calib-dots'), c.calibDots, c.paint);
+  if (q.get('slots') === '1') drawMarkerSlots(c.markers);
+  requestAnimationFrame(frame);
+}
+
+/** 렌더러와 다시 그리기 도구를 만든다 (처음, 그리고 WebGL 컨텍스트를 되살린 뒤). lutTexture: 새 mixbox 모듈의 LUT */
+function makeRenderer(lutTexture) {
+  renderer = new PaintRenderer($('paint'), { w: W, h: H, mixT: Number(q.get('mixT') ?? 0.5), glaze: Number(q.get('glaze') ?? 0.22), ...(lutTexture && { lutTexture }) });
+  try {
+    const gl = renderer.gl;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    webglName = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  } catch { webglName = null; }
   loader = createCanvasLoader({
     renderer,
     token: () => displayToken,
@@ -79,12 +99,114 @@ function setupStage(c) {
     },
     onBakePoint: (target, n, ep) => queueBake(renderer.readTarget(target), n, ep),
   });
-  warp = createWarp($('stage'), c.stage.w, c.stage.h); // 투사 보정은 무대 전체(띠 포함)에 건다
-  markerBand = createMarkerBand({ markers: c.markers, paint: c.paint, bandTop: $('band-top'), bandBottom: $('band-bottom') });
-  calibDots = createCalibDots($('calib-dots'), c.calibDots, c.paint);
-  if (q.get('slots') === '1') drawMarkerSlots(c.markers);
-  requestAnimationFrame(frame);
 }
+
+// ── 자동 회복 (P5 AW) ──
+let webglName = null;
+let glLost = false, glLostAt = 0, glRestores = 0;
+let lastFrameAt = performance.now(), visibleSince = performance.now(), healthFrames = 0, healthT0 = performance.now();
+let stallForTest = false;
+const reloadsSoFar = (() => { try { return Number(sessionStorage.getItem('gyeopbit.reloads') || 0); } catch { return 0; } })();
+const lastReload = (() => { try { return sessionStorage.getItem('gyeopbit.lastReload'); } catch { return null; } })();
+function onGlLost(e) {
+  e.preventDefault(); // 이걸 해야 브라우저가 컨텍스트를 되살려 준다
+  if (glLost) return;
+  glLost = true;
+  glLostAt = performance.now();
+  loader?.abort();
+  bakeJobs.length = 0;
+  bakeWanted = null;
+  console.warn('[display] ⚠ WebGL 컨텍스트를 잃었습니다. 되살아나면 다시 그립니다');
+  sendHealth();
+}
+async function onGlRestored() {
+  try {
+    // mixbox는 LUT 텍스처를 모듈 안에 한 번만 만들어 두므로(잃은 컨텍스트의 것), 새 모듈 인스턴스에서 다시 받는다. 계산은 같다
+    const mb = (await import(`/vendor/mixbox/mixbox.esm.js?ctx=${Date.now()}`)).default;
+    makeRenderer((gl) => mb.lutTexture(gl));
+    glLost = false;
+    glRestores++;
+    baseN = 0;
+    needRebuildWet = true;
+    dirty = true;
+    socket.emit('canvas:sync'); // 구운 층 + 나머지로 다시 그림 (젖은 획도 서버가 다시 보냄)
+    console.info('[display] WebGL 컨텍스트를 되살려 다시 그립니다');
+  } catch (err) {
+    reloadSelf(`webgl-restore-failed: ${err.message}`);
+  }
+}
+/** 스스로 새로고침. 투사 보정은 브라우저 저장소·서버에, 전체 화면은 키오스크(scripts/display-kiosk.mjs)·F11이 유지 */
+function reloadSelf(reason) {
+  try {
+    sessionStorage.setItem('gyeopbit.reloads', String(reloadsSoFar + 1));
+    sessionStorage.setItem('gyeopbit.lastReload', `${new Date().toISOString()} ${reason}`);
+  } catch { /* 무시 */ }
+  console.warn(`[display] ⚠ 스스로 새로고침 (${reason})`);
+  location.reload();
+}
+// 멈춤 감시: 화면이 보이는데 프레임이 noFrameMs 넘게 없거나, 잃은 WebGL이 glRestoreWaitMs 안에 안 돌아오면 새로고침
+setInterval(() => {
+  if (!renderer) return;
+  const wd = config.watchdog || {};
+  const now = performance.now();
+  if (glLost && now - glLostAt > (wd.glRestoreWaitMs ?? 10000)) return reloadSelf('webgl-lost');
+  if (!glLost && document.visibilityState === 'visible' && now - Math.max(lastFrameAt, visibleSince) > (wd.noFrameMs ?? 10000)) reloadSelf('no-frames');
+}, 1000);
+// 화면 꺼짐 막기 (Wake Lock). 보안 연결(localhost·https)에서만 된다. 화면이 다시 보이면 다시 요청
+let wakeLock = null, wakeState = 'none';
+async function keepAwake() {
+  if (!('wakeLock' in navigator)) { wakeState = 'unsupported'; return; }
+  if (wakeLock && !wakeLock.released) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeState = 'on';
+    wakeLock.addEventListener('release', () => { wakeState = 'released'; });
+  } catch (e) {
+    wakeState = `error:${e.name}`;
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  visibleSince = performance.now();
+  keepAwake();
+});
+keepAwake();
+/** 서버에 상태 보고 (현장 점검·키오스크 감시) */
+function sendHealth() {
+  if (!socket.connected) return;
+  const now = performance.now();
+  const fps = (healthFrames / Math.max(1, now - healthT0)) * 1000;
+  healthFrames = 0;
+  healthT0 = now;
+  socket.emit('display:health', {
+    fps, glLost, glRestores, webgl: webglName, baseN, busy: !!loader?.busy, loads: loader?.stats.loads ?? 0, bakeFailed: bakeStats.failed,
+    sockDrops, wakeLock: wakeState, warp: !!readWarpRaw(), visible: document.visibilityState === 'visible', reloads: reloadsSoFar, lastReload,
+    heapMB: performance.memory ? performance.memory.usedJSHeapSize / 1e6 : null,
+  });
+}
+let healthTimer = null;
+
+// ── 투사 보정 서버 보관 (P5 AW): warp.js는 그대로 두고 같은 저장소 키를 읽고 쓴다 ──
+const WARP_KEY = 'gyeopbit.warp';
+let warpSent = null;
+const readWarpRaw = () => { try { return localStorage.getItem(WARP_KEY); } catch { return null; } };
+function restoreWarpFromServer(w) {
+  if (!w?.corners || readWarpRaw()) return;
+  try {
+    localStorage.setItem(WARP_KEY, JSON.stringify(w.corners));
+    console.info('[display] 투사 보정을 서버에 둔 값으로 되살림');
+  } catch { /* 저장소 없음 */ }
+}
+/** 저장소 값이 바뀌었으면 서버에 (C 키로 모서리를 옮기거나 R로 지움) */
+function syncWarp() {
+  const raw = readWarpRaw();
+  if (raw === warpSent || !socket.connected) return;
+  warpSent = raw;
+  let corners = null;
+  try { corners = raw ? JSON.parse(raw) : null; } catch { return; }
+  socket.emit('warp:save', { corners, viewport: { w: innerWidth, h: innerHeight } });
+}
+setInterval(syncWarp, 3000);
 
 /** 카메라 표식 자리를 점선 사각형과 ID로 보여 준다 (배치 확인용. 표식과 함께 켜도 됨) */
 function drawMarkerSlots(markers) {
@@ -283,7 +405,10 @@ onCanvas('strokes:commit', ({ ids, ns }) => {
 // ── 프레임 루프 ──
 function frame() {
   requestAnimationFrame(frame);
+  if (stallForTest || glLost) return;
   const t0 = performance.now();
+  lastFrameAt = t0;
+  healthFrames++;
   const pick = (ids) => ids.map((id) => strokes.get(id)).filter(Boolean);
   // P5 AU-3: 다시 그리는 중이면 이 프레임에 정한 시간만큼 (처음 열기는 길게, 화면이 보이는 동안 고치기는 짧게)
   if (loader?.busy) loader.step(loader.kind === 'full' ? (config.bake?.loadBudgetMs ?? 40) : (config.bake?.repairBudgetMs ?? 10));
@@ -348,7 +473,7 @@ let config = { brightnessIntervalMs: 5000, snapshotMs: 10000 };
 let lastSnapshot = 0;
 
 async function sample() {
-  if (!renderer) return;
+  if (!renderer || glLost) return;
   if (loader?.kind === 'full') return; // 처음부터 그리는 중에는 명도·스냅샷이 틀리므로 재지 않는다 (P5)
   const px = renderer.readPixels();
   const stats = measure(px);
@@ -397,6 +522,8 @@ socket.on('config', (c) => {
   setTimeout(sample, 1000);
   clearInterval(latencyTimer);
   latencyTimer = setInterval(reportLatency, c.latencyReportMs || 5000);
+  clearInterval(healthTimer);
+  healthTimer = setInterval(sendHealth, c.watchdog?.healthMs || 5000);
 });
 
 // ── QR (P4 AL): 서버가 정한 공개 주소. 바뀌면 서버가 config를 다시 보낸다 → QR 그림을 다시 받고 경고를 정한다 ──
@@ -575,6 +702,15 @@ socket.on('connect', () => {
   if (renderer) renderCalibs();
 });
 socket.on('disconnect', () => { sockDrops++; showError('서버 연결이 끊겼습니다. 다시 연결하는 중…'); });
+// 운영자 '투사 보정 불러오기': 저장소에 넣고 새로고침 (warp.js가 처음에 읽으므로)
+socket.on('warp', (w) => {
+  if (!w) return;
+  try {
+    if (w.corners) localStorage.setItem(WARP_KEY, JSON.stringify(w.corners));
+    else localStorage.removeItem(WARP_KEY);
+  } catch { return; }
+  if (readWarpRaw() !== warpSent) reloadSelf('warp-import');
+});
 // 운영자 토글 (P2): 카메라 모드·보정 점. 바뀌면 이 화면의 M·G 키 설정은 버리고 서버 값을 따른다
 socket.on('camMode', ({ camMode: m }) => {
   camMode = m === 'auto' ? 'auto' : 'off';
@@ -628,6 +764,10 @@ window.gyeopbit = {
   /** 시험용: 지난번 뒤로 그린 손 → 화면 지연 값들 (가져가면 비움) */
   drainLatency: () => latDrain.splice(0),
   socket: () => ({ connected: socket.connected, drops: sockDrops }),
+  /** 자동 회복 상태 (P5 AW 시험) */
+  recovery: () => ({ glLost, glRestores, reloads: reloadsSoFar, lastReload, wakeLock: wakeState, warp: readWarpRaw(), webgl: webglName }),
+  /** 시험용: 프레임을 멈춘 것처럼 (멈춤 감시가 새로고침하는지) */
+  stallFramesForTest: () => { stallForTest = true; },
   cursors: () => [...cursorEls].map(([id, c]) => ({ id, samples: c.track.samples.length, delay: c.track.delay() })),
   calibs: () => [...calibs].map(([id, c]) => ({ id, ...c })),
   measure: () => measure(renderer.readPixels()),

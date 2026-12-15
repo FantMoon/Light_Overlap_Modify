@@ -342,6 +342,13 @@ export const config = {
   //          표시 화면이 오래 굽지 못해도(꺼짐 등) 서버 메모리가 늘지 않게. 시작할 때도 fullMaxDry개만 올린다
   //  wetSaveMs: 그리는 중인 획 저장 간격 (강제 종료 때 이만큼만 잃음) · maxBytes: 구운 층 PNG 최대 크기
   //  loadBudgetMs·repairBudgetMs: 표시 화면이 한 프레임에 다시 그리는 데 쓰는 최대 시간 (처음 열기 / 삭제 뒤 고치기: 화면이 보이는 동안이라 짧게)
+  // 표시 화면 자동 회복 (P5 AW)
+  //  noFrameMs: 화면이 보이는데 이만큼 프레임이 없으면 스스로 새로고침 (투사 보정은 저장소·서버에, 전체 화면은 키오스크가 유지)
+  //  glRestoreWaitMs: WebGL 컨텍스트를 잃은 뒤 되살아나기를 기다리는 시간 (넘으면 새로고침) · healthMs: 서버에 상태 보고 간격
+  //  kioskStaleMs: scripts/display-kiosk.mjs가 이만큼 상태 보고가 없으면 브라우저를 다시 띄움
+  // 폰 (P5 AW): 서버 연결이 이만큼 넘게 끊기면 'QR 코드를 다시 찍어 주세요' (터널을 다시 열어 주소가 바뀌었을 수 있음)
+  phone: { lostLongMs: 20 * 1000 },
+  display: { watchdog: { noFrameMs: 10 * 1000, glRestoreWaitMs: 10 * 1000, healthMs: 5 * 1000, kioskStaleMs: 45 * 1000 } },
   bake: { every: 2000, retryMs: 30 * 1000, fullMaxDry: 2000, memMax: 6000, wetSaveMs: 10 * 1000, maxBytes: 40e6, loadBudgetMs: 40, repairBudgetMs: 10 },
   snapshotMs: num('SNAPSHOT_MS', 10 * 1000),
   // URL.pathname은 Windows에서 '/C:/...'가 되고 공백·한글이 %인코딩되므로 fileURLToPath로 바꾼다.

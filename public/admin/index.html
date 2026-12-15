@@ -222,6 +222,14 @@
           <button id="tu-reset-all">모두 기본값으로</button>
         </div>
         <p class="muted" id="tu-msg"></p>
+        <!-- P5 AW: 투사 보정(표시 화면 C 키 네 모서리)은 표시 화면 브라우저와 data/settings.json 둘 다에 있다 -->
+        <div class="row" id="warp-row">
+          <b>투사 보정 (표시 화면 C 키)</b>
+          <button id="warp-export">투사 보정 값 내보내기</button>
+          <button id="warp-import">투사 보정 값 불러오기</button>
+          <input type="file" id="warp-file" accept="application/json,.json" hidden>
+          <span class="muted" id="warp-msg"></span>
+        </div>
         <div class="scroll"><table>
           <thead><tr><th>항목</th><th>값</th><th>범위</th><th>기본값</th><th>적용</th><th></th></tr></thead>
           <tbody id="tu-table"></tbody>

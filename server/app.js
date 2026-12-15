@@ -287,6 +287,13 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   const srcNote = (k) => ({ file: 'settings.json', env: '환경변수', default: '기본값' })[settings.source(k)];
   console.log(`[settings] 엔진 ${gallery.aimEngine}(${srcNote('aimEngine')}) · 측정 거리 ${gallery.targetDistanceM}m(${srcNote('targetDistanceM')}) · 카메라 ${gallery.camMode}(${srcNote('camMode')})`);
   if (gallery.engineDemoted) console.log(`[settings] ⚠ 기본 엔진이 ${gallery.engineDemoted}인데 카메라 모드가 off라서 ${gallery.aimEngine}(으)로 시작합니다 (운영자 화면에서 카메라를 auto로 켜면 ${gallery.engineDemoted}을(를) 다시 고를 수 있음)`);
+  // 새 색이 생기면 2초 안에 한 번 저장 (여러 명이 한꺼번에 들어와도 한 번)
+  let saveSoonTimer = null;
+  function saveSoon() {
+    if (saveSoonTimer) return;
+    saveSoonTimer = setTimeout(() => { saveSoonTimer = null; save(); }, 2000);
+    saveSoonTimer.unref?.();
+  }
   // 저장 (P5 AU-3): 마른 획은 이미 기록 파일에 있다. 여기서는 작은 상태(번호·구운 층·색)와 그리는 중인 획만
   const save = () => {
     try {
@@ -448,7 +455,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
     socket.on('join', (msg, ack) => {
       if (!clientId) return;
+      const colorsBefore = gallery.colors.size;
       ack?.(gallery.join(clientId, msg || {}));
+      if (gallery.colors.size !== colorsBefore) saveSoon(); // 새 색: 강제 종료돼도 남게 (P5 AW, 2초 안에 상태 저장)
     });
 
     socket.on('pointer', (msg) => {
@@ -520,9 +529,23 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       publicUrl: pub.url, // P4 AL: QR이 가리키는 주소. 바뀌면 config를 다시 보낸다 (표시 화면이 QR을 새로 받고 경고를 정함)
       publicUrlSource: pub.source,
       bake: { loadBudgetMs: cfg.bake?.loadBudgetMs, repairBudgetMs: cfg.bake?.repairBudgetMs }, // P5 AU-3: 다시 그리기 프레임당 시간
+      warp: settings.warp, // P5 AW: 투사 보정 (브라우저 저장소가 비었을 때 되살림)
+      watchdog: cfg.display?.watchdog, // P5 AW: 멈춤 감시·WebGL 복구 기다림
       ...layoutConfig(),
     };
   };
+  // P5 AW: 표시 화면 상태 (socket.id → 마지막 보고)
+  const displayHealth = new Map();
+  const pickHealth = (m) => {
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    return {
+      fps: num(m.fps), frames: num(m.frames), glLost: !!m.glLost, glRestores: num(m.glRestores), webgl: typeof m.webgl === 'string' ? m.webgl.slice(0, 160) : null,
+      baseN: num(m.baseN), busy: !!m.busy, loads: num(m.loads), bakeFailed: num(m.bakeFailed), sockDrops: num(m.sockDrops), wakeLock: typeof m.wakeLock === 'string' ? m.wakeLock.slice(0, 20) : null,
+      warp: !!m.warp, visible: m.visible !== false, reloads: num(m.reloads), lastReload: typeof m.lastReload === 'string' ? m.lastReload.slice(0, 40) : null, heapMB: num(m.heapMB),
+    };
+  };
+  /** 지금 표시 화면들 (현장 점검·키오스크 감시) */
+  const displayHealthList = () => [...displayHealth.values()].map((h) => ({ ...h, ageMs: Date.now() - h.at }));
   function pushDisplayConfig() {
     for (const s of displays.sockets.values()) s.emit('config', displayConfig(s));
   }
@@ -540,7 +563,18 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     answerClock(socket);
     socket.on('brightness', (msg) => gallery.setBrightness(msg));
     socket.on('latency', (msg) => gallery.setDisplayLatency(socket.id, msg || {}));
-    socket.on('disconnect', () => gallery.dropDisplay(socket.id));
+    // P5 AW: 표시 화면 상태 (5초마다: 프레임 수·WebGL·다시 그리기·구운 층·화면 꺼짐 막기). 현장 점검과 키오스크 감시가 본다
+    socket.on('display:health', (msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      displayHealth.set(socket.id, { ...pickHealth(msg), at: Date.now(), since: displayHealth.get(socket.id)?.since ?? Date.now() });
+    });
+    // P5 AW: 투사 보정이 바뀜 (C 키 네 모서리) → settings.json에도
+    socket.on('warp:save', (msg) => {
+      const r = settings.setWarp({ corners: msg?.corners ?? null, viewport: msg?.viewport ?? null }, 'display');
+      if (!r.ok) console.warn(`[warp] 표시 화면이 보낸 투사 보정 값이 맞지 않아 버림 (${r.error})`);
+      else if (r.changed) console.log(`[warp] 투사 보정 저장 (settings.json)${msg?.corners ? '' : ' — 초기화'}`);
+    });
+    socket.on('disconnect', () => { gallery.dropDisplay(socket.id); displayHealth.delete(socket.id); });
   });
 
   // ─── 소켓: 운영자 ───
@@ -572,6 +606,16 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       ack?.({ archived: file });
     });
     socket.on('saveNow', (_, ack) => ack?.({ file: save() }));
+    // P5 AW: 투사 보정 내보내기·불러오기 (표시 화면 C 키 값. 불러오면 표시 화면이 저장소에 넣고 새로고침)
+    socket.on('warp:get', (_, ack) => ack?.({ warp: settings.warp, displays: displayHealthList().length }));
+    socket.on('warp:import', (msg, ack) => {
+      const v = msg?.kind === 'gyeopbit-warp' ? msg.warp : msg;
+      const r = settings.setWarp({ corners: v?.corners ?? null, viewport: v?.viewport ?? null }, 'import');
+      if (!r.ok) return ack?.({ ok: false, error: r.error });
+      displays.emit('warp', settings.warp);
+      log(`투사 보정 불러오기${r.changed ? '' : ' (같은 값)'}`);
+      ack?.({ ok: true, changed: r.changed, warp: settings.warp });
+    });
     // 과녁 테스트 (P0-2)
     socket.on('targetTest', (msg, ack) => {
       const st = gallery.setTargetTest(!!msg?.on);
@@ -788,6 +832,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       fusion: tuned.fusion, // P3: 융합·조준 상태·기기 등급 수치 (폰 fusion-core·capability). P4 AQ: 고급 설정 반영
       tuningVersion, // P4 AQ: 고급 설정 판 (바뀔 때마다 하나씩, 'tuning' 알림과 같은 수)
       devtest: { camMeasureMs: cfg.devtest.camMeasureMs }, // P4 AN: 폰 ?test=device 카메라 측정 시간
+      lostLongMs: cfg.phone?.lostLongMs, // P5 AW: 오래 끊기면 QR 다시 찍기 안내
       ...layoutConfig(),
     });
   });
@@ -858,6 +903,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       if (!closed) { console.warn(`[canvas] 기록 범위 보내기 실패 (${e.message})`); res.destroy(); }
     }
   });
+  // P5 AW: 표시 화면 상태 (scripts/display-kiosk.mjs가 멈춤을 알아챌 때). 표시 화면 토큰 필요
+  app.get('/api/display/health', displayOnly, (req, res) => res.set('Cache-Control', 'no-store').json({ now: Date.now(), displays: displayHealthList() }));
   app.post('/api/snapshot', displayOnly, express.raw({ type: 'image/jpeg', limit: '20mb' }), (req, res) => {
     if (!req.body?.length) return res.status(400).end();
     res.json({ file: store.saveSnapshot(req.body) });
@@ -923,6 +970,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     canvasOpened,
     /** 버린 pointer 수 등 (P5 AV) */
     counters,
+    /** 표시 화면 상태 (P5 AW) */
+    displayHealthList,
     /** canvas:full로 보내는 것 (scale-test가 크기를 잼) */
     fullState,
     /** P4 AO: 측정 시험 관리 (시험용) */
@@ -930,6 +979,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     /** 주기 작업을 멈추고 소켓·HTTP 서버를 닫는다. 저장은 하지 않는다 (필요하면 호출하는 쪽에서). */
     async close() {
       for (const t of timers) clearInterval(t);
+      clearTimeout(saveSoonTimer);
       timers.length = 0;
       measure.dispose(); // 진행 중인 측정 시험은 기록하지 않고 버린다
       await new Promise((resolve) => io.close(() => resolve())); // 모든 소켓을 끊고 http.close()까지 부른다
