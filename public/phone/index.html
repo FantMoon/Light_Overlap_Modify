@@ -41,6 +41,7 @@
         <div><b data-i18n="savedColorTitle"></b><p class="muted" data-i18n="savedColorDesc"></p></div></div>
     </div>
     <div class="actions">
+      <p class="muted small center join-privacy" data-i18n="camPrivacy" hidden></p>
       <button id="btn-start" class="primary" data-i18n="start"></button>
       <button id="btn-join-saved" class="primary" hidden data-i18n="joinWithSaved"></button>
       <button id="btn-login" class="ghost" hidden data-i18n="login"></button>
@@ -74,6 +75,7 @@
     </div>
     <p class="muted" data-i18n="colorDesc"></p>
     <div class="actions">
+      <p class="muted small center join-privacy" data-i18n="camPrivacy" hidden></p>
       <button id="btn-join" class="primary" data-i18n="join"></button>
     </div>
   </section>
@@ -95,6 +97,31 @@
       <div class="pulse"></div>
       <h2 data-i18n="prep"></h2>
       <p id="prep-note" class="small muted prep-note" hidden></p>
+    </div>
+  </section>
+
+  <!-- 4-3. 융합 시작 (P3 AG-2): 쥐는 자세 + 벽의 표식을 찾는 중. 보정 탭 없이 첫 LOCKED면 바로 그리기 -->
+  <section class="screen" data-screen="fstart" hidden>
+    <h2 data-i18n="camPosture"></h2>
+    <svg class="posture-figure" viewBox="0 0 260 150" aria-hidden="true">
+      <!-- 옆에서 본 모습: 왼쪽 사람(눈) → 폰 화면, 폰 뒷면 카메라 → 오른쪽 벽의 표식 -->
+      <rect x="214" y="8" width="16" height="134" rx="3" class="pf-wall"/>
+      <rect x="216" y="24" width="12" height="12" class="pf-mark"/>
+      <rect x="216" y="70" width="12" height="12" class="pf-mark"/>
+      <rect x="216" y="114" width="12" height="12" class="pf-mark"/>
+      <circle cx="28" cy="58" r="13" class="pf-head"/>
+      <path d="M44 60 L86 62" class="pf-gaze"/>
+      <rect x="90" y="30" width="12" height="74" rx="4" class="pf-phone"/>
+      <rect x="88" y="34" width="3" height="66" rx="1.5" class="pf-screen"/>
+      <rect x="101" y="38" width="5" height="9" rx="1.5" class="pf-lens"/>
+      <path d="M108 43 L212 43" class="pf-ray"/>
+      <path d="M74 118 q16 -10 22 -14" class="pf-hand"/>
+    </svg>
+    <p id="fstart-status" class="hint fstart-status" data-i18n="fusionStarting"></p>
+    <div class="actions">
+      <!-- 새로고침 뒤 (iOS): 동작 센서 권한을 탭 안에서 다시 받는다 -->
+      <button id="btn-fstart-resume" class="primary" data-i18n="start" hidden></button>
+      <button id="btn-nocam-start" class="ghost" data-i18n="noCamButton"></button>
     </div>
   </section>
 
@@ -164,6 +191,7 @@
       <div class="aim-actions">
         <button id="btn-recalib" class="ghost small-btn" data-i18n="recalib"></button>
         <button id="btn-find" class="ghost small-btn" data-i18n="findCursor"></button>
+        <button id="btn-nocam" class="ghost small-btn" data-i18n="noCamButton" hidden></button>
       </div>
     </div>
     <div id="touch-area" class="touch-area" hidden>
@@ -181,7 +209,10 @@
       <h2 id="done-title" data-i18n="doneTitle"></h2>
       <p class="muted" data-i18n="doneDesc"></p>
     </div>
-    <div class="actions"><button id="btn-again" class="primary" data-i18n="again"></button></div>
+    <div class="actions">
+      <p class="muted small center join-privacy" data-i18n="camPrivacy" hidden></p>
+      <button id="btn-again" class="primary" data-i18n="again"></button>
+    </div>
   </section>
 </main>
 

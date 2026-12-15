@@ -188,6 +188,7 @@ export function createFusionCore({ W = 1920, H = 800, cfg = {}, fovDeg = 50, gyr
   // 통계
   let results = 0, accepted = 0, outliers = 0, relocks = 0, recenters = 0;
   let streak = []; // 연속으로 버린 값 { r, tc, tArrive, q }
+  let lastResidual = null; // 마지막 결과의 Pcam − p(tc) (px) — 디버그
   // 지연
   let lagCap = null; // 촬영 시각이 있는 결과의 (도착 − 촬영) 지수 평균
   let lagEst = null; // 분산 최소로 추정한 값
@@ -592,6 +593,7 @@ export function createFusionCore({ W = 1920, H = 800, cfg = {}, fovDeg = 50, gyr
       const dt = (tc - tU) / 1000, qa = qaAt(tc);
       const px = kfPredicted(kfx, dt, qa), py = kfPredicted(kfy, dt, qa);
       const e = [r[0] - px.x[0], r[1] - py.x[0]];
+      lastResidual = { t: tArrive, e, outlier: Math.hypot(e[0], e[1]) > gate() }; // 카메라 − 융합 예측 (?debug=fusion 그래프)
       if (Math.hypot(e[0], e[1]) > gate()) {
         outliers++;
         const cur = { r, tc, tArrive, q };
@@ -713,6 +715,8 @@ export function createFusionCore({ W = 1920, H = 800, cfg = {}, fovDeg = 50, gyr
     get state() { return state; },
     get ready() { return !!frame; },
     get recentered() { return recentered; },
+    /** 마지막 카메라 결과와 그 촬영 시각의 융합 예측의 차이 { t, e: [x, y] px, outlier } (?debug=fusion) */
+    get lastResidual() { return lastResidual; },
     /** 디버그·입력 기록용 */
     get stats() {
       const span = firstResultAt != null && lastResultAt > firstResultAt ? (lastResultAt - firstResultAt) / 1000 : 0;
@@ -738,7 +742,7 @@ export function createFusionCore({ W = 1920, H = 800, cfg = {}, fovDeg = 50, gyr
       t0 = null; lastAcceptArrive = -Infinity; lastQ = 0; recentered = false; state = 'SEARCH'; stateSince = null; lastTick = null;
       for (const k of Object.keys(stateMs)) stateMs[k] = 0;
       slow = false; credit = 1; lastDueT = null; lastRetry = -Infinity; reacquireUntil = -Infinity;
-      firstResultAt = lastResultAt = null; results = accepted = outliers = relocks = recenters = 0; streak = [];
+      firstResultAt = lastResultAt = null; results = accepted = outliers = relocks = recenters = 0; streak = []; lastResidual = null;
       lagCap = lagEst = null; capSeen = false; kRows.length = 0; lastMoveAt = lastAccMoveAt = -Infinity; nisF = 1; drawing = false;
     },
   };
