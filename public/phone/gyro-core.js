@@ -51,6 +51,7 @@ const UNIT_MIN_AGE_MS = 500;
 const CALM_ACC = 0.5; // m/s². 판별 끝점은 가속도 크기와 저역 통과값이 이만큼 안에 있어야 (손을 휘두르는 순간 제외)
 const ACC_LP_MS = 100; // 가속도 저역 통과 시간 상수
 const RAW_KEEP_MS = 30_000; // 디버그 '기록'으로 내려받는 원시 샘플 (최근 30초)
+const LIN_ACC_MS = 150; // 선형 가속도(중력을 뺀 가속도 크기) 평균 시간 상수 (P3: 융합이 '걷는 중'을 알아챌 때 씀)
 
 // ───────────────────────── 벡터·쿼터니언 ─────────────────────────
 
@@ -350,6 +351,7 @@ export function createGyroCore(options = {}) {
     lastGapAt: null, // gapRecalibMs보다 긴 끊김이 있었던 샘플 시각
     // 디버그 통계
     dtMean: null, dtJitter: 0, omegaDegS: 0, gravErrDeg: null, corrOn: false,
+    linAcc: null, // 선형 가속도 크기 (m/s², LIN_ACC_MS 평균). 자세가 맞으면 가만히 있을 때 ≈ 0, 걷거나 폰을 옮기면 커진다
   };
   const unitScale = () => (st.unit === 'deg' ? D2R : 1);
 
@@ -534,6 +536,11 @@ export function createGyroCore(options = {}) {
         }
       }
       st.q = qnormalize(q);
+      if (accv) {
+        // 선형 가속도 = 측정 가속도(부호 보정) − 자세로 예측한 중력. 손목 회전·걷기·폰 옮기기 (P3 융합의 '걷는 중' 판단)
+        const lin = vlen(sub(scale(accv, st.sign), scale(qrot(qconj(st.q), [0, 0, 1]), o.gravity)));
+        st.linAcc = st.linAcc == null ? lin : st.linAcc + (lin - st.linAcc) * (dtMs / (LIN_ACC_MS + dtMs));
+      }
       updateOutput(t);
     },
     /** deviceorientation (중력 부호 판별과 폴백에만 씀. alpha는 쓰지 않는다) */
@@ -560,6 +567,10 @@ export function createGyroCore(options = {}) {
     },
     get direction() { return st.ready ? qrot(st.q, AIM_AXES[aimAxis]) : null; },
     get aimAxis() { return aimAxis; },
+    /** 지금 자세 (기기 → 세계 쿼터니언 [w, x, y, z]). 자세를 못 잡았으면 null (P3 융합이 벽 법선을 세계로 옮길 때) */
+    get quat() { return st.ready ? [...st.q] : null; },
+    /** 선형 가속도 크기 (m/s², 150ms 평균). 자세를 못 잡았으면 null */
+    get linAcc() { return st.ready ? st.linAcc : null; },
     /** 조준 축을 바꾼다 (P3 AE-1). 방향이 달라지므로 보정을 지운다. 바뀌었으면 true */
     setAimAxis(axis) {
       if (!AIM_AXES[axis] || axis === aimAxis) return false;
@@ -641,6 +652,7 @@ export function createGyroCore(options = {}) {
         biasDegS: scale(st.bias, R2D),
         gravErrDeg: st.gravErrDeg,
         gravityCorrection: st.corrOn,
+        linAcc: st.linAcc,
         still: st.still,
         drawing: st.drawing,
         lastT: st.lastT,

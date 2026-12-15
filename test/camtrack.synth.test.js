@@ -4,7 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { config, markerLayout } from '../server/config.js';
-import { createCamTracker, CAM_DEFAULTS, quantile } from '../public/phone/camtrack-core.js';
+import { createCamTracker, CAM_DEFAULTS, quantile, aimJacobian } from '../public/phone/camtrack-core.js';
+import { apply, invert } from '../public/shared/homography.js';
 import { createProcAuto, PROC_AUTO_RULE } from '../public/phone/camtrack.js';
 import { renderStage, cameraPose, renderFrame, randomScene, seededRandom, uniform, aimErrorPx } from './helpers/synth-cam.js';
 import { markerSvg, parseMarkerSvg } from '../public/display/markers.js';
@@ -218,4 +219,31 @@ test('ROI: 처리 시간이 roiSlowMs를 넘으면 이전 표식 영역부터 �
   assert.equal(out[6].ok, true);
   assert.ok(Math.abs(out[6].x - ref.x) < 1e-3 && Math.abs(out[6].y - ref.y) < 1e-3);
   assert.ok(slow.stats().msMedian != null && slow.stats().msP90 != null);
+});
+
+test('P3 AF-4 조준 자코비안 J: H⁻¹를 영상 점에서 해석 미분한 값 = 수치 미분 (1e-6), 결과에 J·homography·tCaptureLocal', () => {
+  const rnd = seededRandom(31);
+  const h = 1e-4;
+  for (let i = 0; i < 30; i++) {
+    const H = [0.6 + rnd(), rnd() * 0.4 - 0.2, 50 + rnd() * 400, rnd() * 0.4 - 0.2, 0.6 + rnd(), 30 + rnd() * 300, (rnd() - 0.5) * 2e-3, (rnd() - 0.5) * 2e-3, 1];
+    const Hi = invert(H);
+    const u = rnd() * 480, v = rnd() * 640;
+    const J = aimJacobian(Hi, u, v);
+    const du = [apply(Hi, u + h, v), apply(Hi, u - h, v)], dv = [apply(Hi, u, v + h), apply(Hi, u, v - h)];
+    const num = [[(du[0][0] - du[1][0]) / (2 * h), (dv[0][0] - dv[1][0]) / (2 * h)], [(du[0][1] - du[1][1]) / (2 * h), (dv[0][1] - dv[1][1]) / (2 * h)]];
+    for (const r of [0, 1]) for (const c of [0, 1]) assert.ok(Math.abs(J[r][c] - num[r][c]) < 1e-6, `${i}: J[${r}][${c}] ${J[r][c]} vs ${num[r][c]}`);
+  }
+  // 실제 처리 결과: J는 결과의 homography(무대 → 영상)를 영상 가운데에서 미분한 것, 촬영 시각(로컬)은 받은 대로
+  const img = renderStage({ stage, paint, markers, rnd: seededRandom(32) });
+  const pose = cameraPose({ stage, paint, d: 3, yaw: 12, pitch: -6, roll: 10, aim: [0.3, 0.6] });
+  const g = renderFrame(img, stage, pose, { blur: 0.8, noise: 1, rnd: seededRandom(33) });
+  const r = createCamTracker({ markers, paint }).process({ data: g, width: pose.w, height: pose.h }, { tCapture: 5000, tCaptureLocal: 1234.5 });
+  assert.equal(r.ok, true);
+  assert.equal(r.homography.length, 9);
+  assert.equal(r.tCaptureLocal, 1234.5);
+  const Hi = invert(r.homography), c = [(pose.w - 1) / 2, (pose.h - 1) / 2];
+  const s0 = apply(Hi, c[0], c[1]);
+  assert.ok(Math.abs((s0[0] - paint.x) / paint.w - r.rawX) < 1e-4 && Math.abs((s0[1] - paint.y) / paint.h - r.rawY) < 1e-4, '조준점');
+  const J = aimJacobian(Hi, c[0], c[1]);
+  for (const i of [0, 1]) for (const j of [0, 1]) assert.ok(Math.abs(J[i][j] - r.J[i][j]) < 1e-9);
 });

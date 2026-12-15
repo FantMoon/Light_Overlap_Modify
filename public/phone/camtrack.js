@@ -11,6 +11,9 @@
 // 워커가 처리 중이면 새 프레임은 버린다 (쌓지 않음). 모듈 워커가 없으면 메인 스레드에서 초당 mainThreadMaxFps 이하로.
 // 촬영 시각 tCapture (서버 시계 ms): requestVideoFrameCallback의 captureTime(없으면 expectedDisplayTime)을 서버 시계로 옮긴 값.
 //   requestVideoFrameCallback이 없으면 requestAnimationFrame으로 돌고, 도착 시각 − captureLagMs.
+//   tCaptureLocal (P3 AF-1): 같은 시각을 폰 단조 시계(performance.now, devicemotion event.timeStamp와 같은 기준)로. 융합은 이 값을 쓴다.
+//   captureTime이 없으면 null (융합이 지연을 추정한다). expectedDisplayTime·rAF 추정값은 촬영 시각이 아니므로 싣지 않는다.
+// 처리 거르기 gate(tLocal) (P3 AF-8): 주면 거짓인 프레임은 처리하지 않는다 (융합 중 초당 camHz 상한, FALLBACK 2초 간격).
 
 const lower = (s) => String(s || '').toLowerCase();
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -76,8 +79,9 @@ export function createProcAuto(rule = PROC_AUTO_RULE, start = rule.steps[0]) {
  * @param {number} [o.procShort] ?campx= 값 (없으면 cam.procShort)
  * @param {boolean} [o.debug] 결과에 표식 꼭짓점·H를 싣는다
  * @param {(msg: string) => void} [o.log]
+ * @param {(tLocal: number) => boolean} [o.gate] 이 프레임을 처리할까 (setGate로 나중에 바꿀 수 있다)
  */
-export function createCamTrack({ cam, markers, paint, now, onResult, procShort, debug = false, log = (m) => console.log(m), onStop = null }) {
+export function createCamTrack({ cam, markers, paint, now, onResult, procShort, debug = false, log = (m) => console.log(m), onStop = null, gate = null }) {
   // ?campx=가 있으면 그 해상도로 고정, 없으면 cam.procShort에서 시작해 자동 조절 (P3 AD-2, cam.procAuto)
   const fixed = [360, 480, 640, 720].includes(Number(procShort));
   let short = fixed ? Number(procShort) : cam.procShort;
@@ -85,6 +89,7 @@ export function createCamTrack({ cam, markers, paint, now, onResult, procShort, 
   const info = {
     procShort: short, procAuto: !!auto?.enabled, procChanges: 0, worker: null, lens: null, lensCandidates: 0, facing: null,
     w: 0, h: 0, videoW: 0, videoH: 0, fps: 0, msMedian: null, msP90: null, dropped: 0, frames: 0, rvfc: false, second: 0,
+    gated: 0, // gate가 거른 프레임 수 (P3)
   };
   let stream = null;
   let video = null;
@@ -199,11 +204,12 @@ export function createCamTrack({ cam, markers, paint, now, onResult, procShort, 
   }
 
   // ── 프레임 ──
-  function grab(tCapture) {
+  function grab(tCapture, tCaptureLocal, tLocal) {
     if (!running || !video || video.readyState < 2) return;
     const vw = video.videoWidth, vh = video.videoHeight;
     if (!vw || !vh) return;
     if (busy) { info.dropped++; return; }
+    if (gate && !gate(tLocal)) { info.gated++; return; }
     if (!worker) { // 메인 스레드: 초당 mainThreadMaxFps 이하
       const t = performance.now();
       if (t - lastMainAt < 1000 / cam.mainThreadMaxFps) return;
@@ -218,14 +224,14 @@ export function createCamTrack({ cam, markers, paint, now, onResult, procShort, 
     const wantGray = grayWaiters.length > 0;
     if (worker) {
       busy = true;
-      worker.postMessage({ type: 'frame', id: ++frameId, buf: img.data.buffer, w, h, tCapture, debug, wantGray }, [img.data.buffer]);
+      worker.postMessage({ type: 'frame', id: ++frameId, buf: img.data.buffer, w, h, tCapture, tCaptureLocal, debug, wantGray }, [img.data.buffer]);
     } else {
       busy = true;
       let res;
       try {
-        res = tracker.process({ data: img.data, width: w, height: h, format: 'rgba' }, { tCapture, debug });
+        res = tracker.process({ data: img.data, width: w, height: h, format: 'rgba' }, { tCapture, tCaptureLocal, debug });
       } catch (e) {
-        res = { ok: false, reason: `error: ${e.message}`, ids: [], n: 0, tCapture };
+        res = { ok: false, reason: `error: ${e.message}`, ids: [], n: 0, tCapture, tCaptureLocal };
       }
       const gray = wantGray ? tracker.lastGray().slice(0, w * h) : null;
       busy = false;
@@ -237,7 +243,7 @@ export function createCamTrack({ cam, markers, paint, now, onResult, procShort, 
     rvfcHandle = video.requestVideoFrameCallback((_now, meta) => {
       if (!running) return;
       const local = meta.captureTime ?? meta.expectedDisplayTime ?? performance.now() - cam.captureLagMs;
-      grab(now() - (performance.now() - local));
+      grab(now() - (performance.now() - local), Number.isFinite(meta.captureTime) ? meta.captureTime : null, local);
       loopRvfc();
     });
   }
@@ -246,7 +252,7 @@ export function createCamTrack({ cam, markers, paint, now, onResult, procShort, 
       if (!running) return;
       if (video.currentTime !== lastVideoTime) { // 같은 프레임을 두 번 처리하지 않게
         lastVideoTime = video.currentTime;
-        grab(now() - cam.captureLagMs);
+        grab(now() - cam.captureLagMs, null, performance.now() - cam.captureLagMs);
       }
       loopRaf();
     });
@@ -258,6 +264,8 @@ export function createCamTrack({ cam, markers, paint, now, onResult, procShort, 
     info,
     get running() { return running; },
     get video() { return video; },
+    /** 처리 거르기를 바꾼다 (null = 모든 프레임). 융합 엔진이 켜질 때·꺼질 때 (P3 AF-8) */
+    setGate(fn) { gate = typeof fn === 'function' ? fn : null; },
     /**
      * 카메라를 연다. 실패하면 Error(name: NotAllowedError, NotFoundError, NotReadableError, OverconstrainedError, SecurityError, TypeError …)
      * 처음 권한을 묻기 전에 안내 문구를 보여 주는 것은 부르는 쪽(phone.js) 몫.

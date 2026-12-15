@@ -227,12 +227,51 @@ export const config = {
     backWords: ['back', 'rear', '후면', 'environment', 'facing back'],
     mainThreadMaxFps: 8, // 모듈 워커가 없으면 메인 스레드에서 이 횟수 이하로
     captureLagMs: 60, // requestVideoFrameCallback이 없을 때 촬영 시각 = 도착 − 이 값
+    hfovDeg: 50, // 카메라 가로 시야각 기본값 (P3 융합 감도 초기화 f = (영상 가로/2)/tan(이 값/2)). ?debug=cam '시야각 측정' 값이 있으면 그것을 쓴다
     oneEuro: { minCutoff: 1.0, beta: 0.02, dCutoff: 1.0 }, // 그림 영역 px 단위
     lostMs: 500, // 표식을 이만큼 못 보면 보내기를 멈추고 안내 (그리는 중이면 획을 끝냄)
     recFps: 6, // 디버그 '10초 녹화' 프레임 수/초
     recSeconds: 10,
     bandingSeconds: 3, // 디버그 '줄무늬 검사' 시간
     bandingWarn: 0.12, // 행 평균 흔들림이 이 비율을 넘으면 '줄무늬 큼'
+  },
+
+  // 자이로 + 카메라 융합 (P3, public/phone/fusion-core.js FUSION_DEFAULTS와 같은 값. test/fusion.test.js가 확인)
+  // 출력 = 자이로 탄젠트 × 감도 + 카메라 보정값 o. 자세한 계산은 fusion-core.js 머리말.
+  fusion: {
+    camHz: 12, // T1(융합)에서 카메라 처리 상한 (배터리·발열)
+    minQ: 0.5, // 첫 결과(기준 잡기)에 필요한 카메라 q
+    outlierFrac: 0.08, // |r − o 예측| > 그림 가로 × 이 값이면 튀는 값으로 버림
+    relockCount: 3, // 서로 가까운 튀는 값이 이만큼 연속이면 즉시 다시 맞춤(relock)
+    measSigmaPx: 3, // q = 1일 때 카메라 조준점 잡음 (그림 영역 px). 측정 잡음 = (이 값 / q)²
+    accNoise: 9, // o의 가속 잡음 (px/s², 서 있을 때). q = 1·12Hz에서 정상상태 위치 게인 ≈ 0.3
+    accNoiseMoving: 500, // 걷는 중 (자리 이동을 따라감)
+    moveAcc: 0.35, // 선형 가속도(m/s², 150ms 평균)가 이보다 크면 걷는 중
+    moveHoldMs: 600,
+    moveNis: 4, // 카메라가 예측과 계속 어긋남(정규화한 잔차 제곱의 지수 평균 > 이 값)도 걷는 중으로 봄 (가속도가 작은 일정한 걷기). 0이면 끔
+    nisEma: 0.3,
+    nisMax: 10, // 결과 하나가 걷는 중 판단에 주는 몫의 상한 (튀는 값 하나로 걷는 중이 되지 않게)
+    huber: 3, // 정규화한 잔차가 이 배수(σ)를 넘는 결과는 무게를 줄임 (문턱 안의 튀는 값이 o를 끌고 가지 않게). 0이면 끔
+    smoothMs: 120, // 화면 o가 목표를 따라가는 시간 상수 (흐름 속도만큼은 미리 옮김)
+    smoothMovingMs: 30,
+    maxCorrDrawFrac: 0.04, // 그리는 중 화면 o 변화 속도 상한 (초당 그림 가로 × 이 값)
+    maxVelFrac: 1,
+    oneEuro: null, // 출력 p에 One Euro를 걸려면 { minCutoff, beta, dCutoff } (실기기 자이로 잡음이 크면). 기본은 끔: 그리는 중 늦어진다
+    heading: { gain: 0.1, maxDeg: 0.5 }, // 벽 법선 방향(자이로 수평 흐름) 거르기 게인, 기준을 옮기는 차이(도)
+    lag: { defaultMs: 60, maxMs: 200, stepMs: 10, windowMs: 3000, ema: 0.3, minMotionPx: 60, minResults: 8 }, // 촬영 시각이 없을 때 지연 추정
+    // 감도 K = ρ × 벽까지 거리(호모그래피, 결과마다 distGain으로 거름, 걷는 중 distGainMoving). ρ(가정한 시야각의 오차)는 최근 window개
+    // 결과 최소제곱을 칼만 필터로 모은다: 처음 불확실성 rhoSigma, 결과마다 rhoQ만큼만 다시 풀림. range 안, 한 번에 maxStep 이하.
+    // K가 refilterFrac보다 많이 바뀌면 창의 결과로 o 필터를 다시 돌린다
+    k: { window: 30, minRows: 8, minDg: 0.01, range: [0.5, 2], maxStep: 0.1, rhoSigma: 0.3, rhoQ: 0.0005, refilterFrac: 0.003, distGain: 0.1, distGainMoving: 0.5 },
+    states: { lockedMs: 300, coastMs: 1500, holdMs: 10000, retryMs: 2000 }, // LOCKED / COAST / HOLD / FALLBACK 경계, FALLBACK 재시도 간격
+    q: { coast: 0.7, fallback: 0.5 }, // pointer.q: COAST = 0.7 × 마지막 카메라 q, HOLD·FALLBACK = 0.5
+    slowMs: 100, // 처리 ms 중앙값(최근 10개)이 이보다 크면 FALLBACK
+    gyroKeepMs: 2000,
+    // 기기 등급 (capability.js): 인식 시험 tierFrames장의 처리 ms 중앙값 ≤ tierMaxMs면 카메라 가능. 시작 탭 뒤 최대 tierWaitMs
+    tierMaxMs: 100,
+    tierFrames: 10,
+    tierWaitMs: 2000,
+    aimstateMs: 1000, // 폰 → 서버 조준 상태 요약 간격 (aimstate)
   },
 
   // 저장

@@ -210,6 +210,22 @@ const sideMean = (c) => (Math.hypot(c[1].x - c[0].x, c[1].y - c[0].y) + Math.hyp
   + Math.hypot(c[3].x - c[2].x, c[3].y - c[2].y) + Math.hypot(c[0].x - c[3].x, c[0].y - c[3].y)) / 4;
 
 /**
+ * 영상 점 (u, v)에서 영상 px → 무대 px 자코비안 (P3 AF-4). Hi = 무대 ← 영상 호모그래피 (3×3 행 우선 9개).
+ * X = (h0·u + h1·v + h2)/w, w = h6·u + h7·v + h8 → ∂X/∂u = (h0·w − X·w·h6)/w² … (몫의 미분)
+ * @returns {number[][] | null} [[∂X/∂u, ∂X/∂v], [∂Y/∂u, ∂Y/∂v]]
+ */
+export function aimJacobian(Hi, u, v) {
+  if (!Hi) return null;
+  const w = Hi[6] * u + Hi[7] * v + Hi[8];
+  if (!(Math.abs(w) > 1e-12)) return null;
+  const X = (Hi[0] * u + Hi[1] * v + Hi[2]) / w, Y = (Hi[3] * u + Hi[4] * v + Hi[5]) / w;
+  return [
+    [(Hi[0] - X * Hi[6]) / w, (Hi[1] - X * Hi[7]) / w],
+    [(Hi[3] - Y * Hi[6]) / w, (Hi[4] - Y * Hi[7]) / w],
+  ];
+}
+
+/**
  * @param {{ markers: {dict, size, layout}, paint: {x, y, w, h}, cam?: object }} o
  *   markers.layout = [[id, x, y], ...] 무대 좌표 (표식 검은 정사각형 왼쪽 위), size = 한 변(px)
  */
@@ -312,10 +328,13 @@ export function createCamTracker({ markers, paint, cam = {} }) {
   /**
    * 프레임 하나 처리.
    * @param {{ data: Uint8Array|Uint8ClampedArray, width: number, height: number, format?: 'gray'|'rgba' }} frame
-   * @param {{ tCapture?: number, debug?: boolean }} [o]
-   * @returns {{ ok, x, y, outside, q, n, ids, rms, maxMarkerPx, ms, tCapture, reason?, roi, w, h, debug? }}
+   * @param {{ tCapture?: number, tCaptureLocal?: number, debug?: boolean }} [o]
+   *   tCaptureLocal (P3 AF-1): 같은 촬영 시각을 폰 단조 시계(performance.now)로. 주면 결과에 그대로 싣는다.
+   * @returns {{ ok, x, y, outside, q, n, ids, rms, maxMarkerPx, ms, tCapture, tCaptureLocal?, J?, reason?, roi, w, h, debug? }}
+   *   J (P3 AF-4, ok일 때): 영상 중심에서 영상 px → 무대 px 자코비안 [[∂X/∂u, ∂X/∂v], [∂Y/∂u, ∂Y/∂v]] (H⁻¹를 해석 미분)
+   *   homography (P3, ok일 때): 무대 px → 영상 px 호모그래피 (행 우선 9개, 정규화 그대로). 융합이 벽의 법선·거리를 구한다
    */
-  function process(frame, { tCapture = null, debug = false } = {}) {
+  function process(frame, { tCapture = null, tCaptureLocal = null, debug = false } = {}) {
     const t0 = now();
     const w = frame.width, h = frame.height;
     ensure(w, h);
@@ -348,6 +367,7 @@ export function createCamTracker({ markers, paint, cam = {} }) {
     for (const m of good) maxMarkerPx = Math.max(maxMarkerPx, sideMean(m.corners));
 
     const base = { ok: false, x: null, y: null, outside: false, q: 0, n: good.length, ids: good.map((m) => m.id), rms: null, maxMarkerPx: round(maxMarkerPx, 1), tCapture, roi: usedRoi, w, h, refined };
+    if (tCaptureLocal != null) base.tCaptureLocal = tCaptureLocal;
     const finish = (res) => {
       const ms = now() - t0;
       times.push(ms);
@@ -420,7 +440,8 @@ export function createCamTracker({ markers, paint, cam = {} }) {
     prevRoi = { x0: Math.max(0, Math.floor(x0 - mx)), y0: Math.max(0, Math.floor(y0 - my)), x1: Math.min(w, Math.ceil(x1 + mx)), y1: Math.min(h, Math.ceil(y1 + my)) };
     if (prevRoi.x1 - prevRoi.x0 < 16 || prevRoi.y1 - prevRoi.y0 < 16) prevRoi = null;
 
-    return finish({ ...res, ok: true, x: round(clamp01(px), 5), y: round(clamp01(py), 5), rawX: round(px, 5), rawY: round(py, 5), outside, q: round(q) });
+    const J = aimJacobian(invert(H), cxy[0], cxy[1]); // 감도 초기값(융합 P3 AF-4)용. 반올림하지 않는다
+    return finish({ ...res, ok: true, x: round(clamp01(px), 5), y: round(clamp01(py), 5), rawX: round(px, 5), rawY: round(py, 5), outside, q: round(q), ...(J && { J }), homography: Array.from(H) });
   }
 
   return {

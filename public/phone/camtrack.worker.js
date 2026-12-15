@@ -3,7 +3,7 @@
 //
 // 메시지 (메인 → 워커)
 //   { type: 'init', opts }                            → { type: 'ready' }
-//   { type: 'frame', id, buf, w, h, tCapture, debug, wantGray }
+//   { type: 'frame', id, buf, w, h, tCapture, tCaptureLocal, debug, wantGray }
 //                                                     → { type: 'result', id, res, stats, gray? }  (gray는 요청했을 때만, transfer)
 import { createCamTracker } from './camtrack-core.js';
 
@@ -24,9 +24,9 @@ self.onmessage = (e) => {
   if (m.type !== 'frame' || !tracker) return;
   let res;
   try {
-    res = tracker.process({ data: new Uint8ClampedArray(m.buf), width: m.w, height: m.h, format: 'rgba' }, { tCapture: m.tCapture, debug: m.debug });
+    res = tracker.process({ data: new Uint8ClampedArray(m.buf), width: m.w, height: m.h, format: 'rgba' }, { tCapture: m.tCapture, tCaptureLocal: m.tCaptureLocal, debug: m.debug });
   } catch (err) {
-    res = { ok: false, reason: `error: ${String(err?.message || err).slice(0, 80)}`, ms: null, tCapture: m.tCapture, ids: [], n: 0 };
+    res = { ok: false, reason: `error: ${String(err?.message || err).slice(0, 80)}`, ms: null, tCapture: m.tCapture, tCaptureLocal: m.tCaptureLocal, ids: [], n: 0 };
   }
   let gray = null;
   if (m.wantGray) gray = tracker.lastGray()?.slice(0, m.w * m.h) || null; // 작업 버퍼는 다음 프레임에 덮이므로 복사해서 넘긴다

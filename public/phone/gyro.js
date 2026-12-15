@@ -13,13 +13,20 @@ export function createGyro(options = {}) {
   // event.timeStamp: 페이지 시작 기준 ms (devicemotion의 event.interval은 쓰지 않는다).
   // 0이나 이상한 값을 주는 브라우저면 performance.now()로 대신한다.
   const stamp = (e) => (Number.isFinite(e.timeStamp) && e.timeStamp > 0 ? e.timeStamp : performance.now());
-  const onMotion = (e) => core.pushMotion({ t: stamp(e), rr: e.rotationRate, acc: e.accelerationIncludingGravity });
+  const sampleListeners = new Set(); // 샘플마다 (P3 융합: 조준 방향 기록)
+  const onMotion = (e) => {
+    const t = stamp(e);
+    core.pushMotion({ t, rr: e.rotationRate, acc: e.accelerationIncludingGravity });
+    for (const fn of sampleListeners) fn(t);
+  };
   // deviceorientation은 중력 부호 판별에만 쓴다 (beta·gamma. 나침반 기준일 수 있는 alpha는 쓰지 않는다)
   const onOrientation = (e) => core.pushOrientation({ beta: e.beta, gamma: e.gamma });
 
   return {
     core,
     get running() { return running; },
+    /** devicemotion 샘플마다 fn(t) (코어에 넣은 뒤). 돌려준 함수로 해제 */
+    onSample(fn) { sampleListeners.add(fn); return () => sampleListeners.delete(fn); },
 
     /**
      * iOS 13+: 사용자 탭 안에서 불러야 한다. DeviceMotionEvent와 DeviceOrientationEvent 권한을 await 없이 이어서 요청한다
