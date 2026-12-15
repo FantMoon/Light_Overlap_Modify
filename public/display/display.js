@@ -194,6 +194,8 @@ const clock = createClock(socket); // 접속·재접속마다 서버 시계와 �
 // 보고에는 최근 latencyWindowMs(기본 10초) 안에 그린 값만 쓴다. 아무도 안 그리면 n: 0 (운영자 화면은 '–').
 const latPending = [];
 const latRing = createRing(600); // [그린 시각(performance.now), 지연 ms]
+const latDrain = []; // 시험용 (scripts/loadtest.mjs가 가져가며 비움). 아무도 안 가져가면 2만 개에서 멈춤
+let sockDrops = 0; // 서버 연결이 끊긴 횟수 (시험·현장 점검)
 const noteT = (t) => Number.isFinite(t) && latPending.push(t);
 function recordLatency() {
   if (!latPending.length) return;
@@ -201,7 +203,10 @@ function recordLatency() {
     const now = clock.now();
     for (const t of latPending) {
       const d = now - t;
-      if (d >= 0 && d <= (config.latencyMaxMs || 5000)) latRing.push([performance.now(), d]);
+      if (d >= 0 && d <= (config.latencyMaxMs || 5000)) {
+        latRing.push([performance.now(), d]);
+        if (latDrain.length < 20000) latDrain.push(d);
+      }
     }
   }
   latPending.length = 0;
@@ -569,7 +574,7 @@ socket.on('connect', () => {
   calibs.clear(); // 보정 링도 서버가 곧 다시 보낸다
   if (renderer) renderCalibs();
 });
-socket.on('disconnect', () => showError('서버 연결이 끊겼습니다. 다시 연결하는 중…'));
+socket.on('disconnect', () => { sockDrops++; showError('서버 연결이 끊겼습니다. 다시 연결하는 중…'); });
 // 운영자 토글 (P2): 카메라 모드·보정 점. 바뀌면 이 화면의 M·G 키 설정은 버리고 서버 값을 따른다
 socket.on('camMode', ({ camMode: m }) => {
   camMode = m === 'auto' ? 'auto' : 'off';
@@ -620,6 +625,9 @@ window.gyeopbit = {
   },
   clock,
   latency: () => summarize(recentLatency()),
+  /** 시험용: 지난번 뒤로 그린 손 → 화면 지연 값들 (가져가면 비움) */
+  drainLatency: () => latDrain.splice(0),
+  socket: () => ({ connected: socket.connected, drops: sockDrops }),
   cursors: () => [...cursorEls].map(([id, c]) => ({ id, samples: c.track.samples.length, delay: c.track.delay() })),
   calibs: () => [...calibs].map(([id, c]) => ({ id, ...c })),
   measure: () => measure(renderer.readPixels()),

@@ -11,6 +11,7 @@
     "dev:phone": "node scripts/tunnel.mjs --serve",
     "tunnel": "node scripts/tunnel.mjs",
     "test": "node --test-reporter=spec test/run-all.mjs",
+    "test:load": "node scripts/loadtest.mjs --phones 5 --queue 0 --minutes 2",
     "timelapse": "node scripts/timelapse.mjs"
   },
   "engines": {

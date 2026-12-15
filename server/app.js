@@ -412,7 +412,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   const answerClock = (socket) => socket.on('clock', (_t0, ack) => typeof ack === 'function' && ack(gallery.now()));
 
   // 폰 한 대(소켓)당 pointer 상한: 토큰 버킷 (초당 perSec개, 한 번에 perSec개까지). 넘치는 것(플러딩)은 조용히 버린다.
-  // 정상 폰은 최대 30Hz + 누름/뗌이라 걸리지 않는다.
+  // 정상 폰은 최대 30Hz + 누름/뗌이라 걸리지 않는다. 버린 수는 counters.pointerDropped (부하 시험·현장 점검)
+  const counters = { pointerDropped: 0 };
   const pointerGate = () => {
     const perSec = cfg.pointerLimit?.perSec ?? 45;
     let tokens = perSec;
@@ -451,7 +452,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     });
 
     socket.on('pointer', (msg) => {
-      if (!allowPointer()) return;
+      if (!allowPointer()) { counters.pointerDropped++; return; }
       if (clientId) gallery.pointer(clientId, msg);
     });
     socket.on('finish', () => clientId && gallery.finish(clientId, 'finished'));
@@ -920,6 +921,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     /** P5 AU-3: 캔버스 기록 (시험·scale-test·현장 점검) */
     canvas,
     canvasOpened,
+    /** 버린 pointer 수 등 (P5 AV) */
+    counters,
     /** canvas:full로 보내는 것 (scale-test가 크기를 잼) */
     fullState,
     /** P4 AO: 측정 시험 관리 (시험용) */
