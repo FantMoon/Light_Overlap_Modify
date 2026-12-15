@@ -94,6 +94,8 @@ export const STRINGS = {
     noCamButton: '카메라 없이 그리기',
     // P5 AX-1: 원래 phone.js의 alert 글 (한국어 화면은 P4와 같게 두 언어 그대로)
     sensorUnavailable: '이 기기에서는 방향 센서를 쓸 수 없어요 / Motion sensor unavailable',
+    // P5 AY-2: 운영자 비상 스위치 '새 참여 멈춤' (작업 지시의 글)
+    joinPaused: '잠시 참여를 멈췄어요. 곧 다시 열려요.',
   },
   en: {
     tagline: 'A canvas completed only by overlapping',
@@ -187,6 +189,7 @@ export const STRINGS = {
     fusionRelocked: 'Found it again',
     noCamButton: 'Draw without the camera',
     sensorUnavailable: 'Motion sensor unavailable on this device',
+    joinPaused: 'Joining is paused for a moment. It will reopen soon.',
   },
   // P5 AX-1 일본어 (초안). 버튼 글은 docs/번역검토.md의 글자 수 안에서
   ja: {
@@ -276,6 +279,7 @@ export const STRINGS = {
     fusionRelocked: 'また見つかりました',
     noCamButton: 'カメラなしで描く',
     sensorUnavailable: 'この端末では動きセンサーが使えません',
+    joinPaused: 'ただいま参加を一時停止しています。まもなく再開します。',
   },
 };
 

@@ -133,6 +133,8 @@ export class Gallery {
     this.lastNonCamEngine = NEEDS_CAM.has(this.aimEngine) ? this.engineFallback : this.aimEngine; // 카메라를 끄면 돌아갈 엔진
     // 보정 점 9개 (P2 X-4): 녹화 시험용. 운영자 토글 (저장하지 않음, 서버를 켜면 꺼짐)
     this.calibDotsOn = false;
+    // P5 AY-2 비상 스위치 '새 참여 멈춤': 그리는 사람·이미 줄 선 사람은 그대로, 새 참여·새 줄서기만 받지 않는다
+    this.joinPaused = false;
     this.pulseCfg = { minIntervalMs: 2000, ...cfg.pulse };
     // 조준 상태 요약 (P3 AI-2): 폰 한 대당 aimstateMs(1초)에 1번만 받는다
     this.aimStateMinMs = cfg.fusion?.aimstateMs ?? 1000;
@@ -258,7 +260,18 @@ export class Gallery {
     const color = c ? { hue: c.hue, family: c.family } : {};
     const qi = this.queue.findIndex((q) => q.clientId === clientId);
     if (qi >= 0) return { state: 'queued', position: qi + 1, queueLength: this.queue.length, ...color };
-    return { state: 'idle', ...color };
+    // P5 AY-2: 새 참여를 멈췄으면 paused (폰은 '잠시 참여를 멈췄어요' 한 줄). 멈추지 않았으면 P4와 같은 모양
+    return { state: 'idle', ...color, ...(this.joinPaused && { paused: true }) };
+  }
+
+  /** P5 AY-2 비상 스위치: 새 참여 멈춤. 바뀌면 'joinPaused' 알림 (폰). @returns 바뀌었는가 */
+  setJoinPaused(on) {
+    on = !!on;
+    if (on === this.joinPaused) return false;
+    this.joinPaused = on;
+    this.emit('joinPaused', { paused: on });
+    this.emitState();
+    return true;
   }
 
   /** 이 사람의 색. 처음이면 msg로 정해 저장하고, 이미 있으면 msg를 무시한다. 거절하면 { error }. */
@@ -290,6 +303,7 @@ export class Gallery {
       Object.assign(existing, { hue, family, source, connected: true, disconnectedAt: null });
       return this.statusOf(clientId);
     }
+    if (this.joinPaused) return this.statusOf(clientId); // { state: 'idle', paused: true } (색은 정해 둠)
     const entry = { clientId, hue, family, source, connected: true, disconnectedAt: null };
     if (this.participants.size < this.cfg.maxActive) this.activate(entry);
     else this.queue.push(entry);
@@ -1069,6 +1083,7 @@ export class Gallery {
       aimEngine: this.aimEngine,
       camMode: this.camMode,
       calibDots: this.calibDotsOn,
+      joinPaused: this.joinPaused, // P5 AY-2
       target: {
         ...this.targetState(),
         summary: this.targetSummary(),

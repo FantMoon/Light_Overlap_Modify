@@ -5,6 +5,7 @@ import { mountDevtests } from './devtests.js';
 import { mountMeasure } from './measure.js';
 import { mountBoard } from './board.js';
 import { mountTuning } from './tuning.js';
+import { mountSiteCheck } from './sitecheck.js';
 const $ = (id) => document.getElementById(id);
 const short = (id) => id.slice(0, 8);
 const fmtMs = (ms) => (ms == null ? '∞ (작가)' : `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`);
@@ -44,7 +45,8 @@ mountDevtests(ctx);
 mountMeasure(ctx);
 mountTuning(ctx);
 const board = mountBoard(ctx);
-mountTabs((name) => board.shown(name === 'board'));
+const siteCheck = mountSiteCheck(ctx); // P5 AY: 현장 점검 탭·비상 스위치·지금 백업
+mountTabs((name) => { board.shown(name === 'board'); siteCheck.shown(name === 'sitecheck'); });
 
 $('login').onsubmit = (e) => { e.preventDefault(); connect($('pw').value); };
 const saved = sessionStorage.getItem('gyeopbit.admin');

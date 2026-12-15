@@ -330,6 +330,7 @@ export const config = {
     strokesPerPerson: num('SCALE_STROKES_PER_PERSON', 40),
     pointsPerStroke: num('SCALE_POINTS_PER_STROKE', 150),
     days: num('SCALE_DAYS', 5),
+    hoursPerDay: num('SCALE_HOURS_PER_DAY', 8), // 현장 점검 디스크 예상 (스냅샷 수)
   },
 
   // 저장
@@ -348,6 +349,9 @@ export const config = {
   //  kioskStaleMs: scripts/display-kiosk.mjs가 이만큼 상태 보고가 없으면 브라우저를 다시 띄움
   // 폰 (P5 AW): 서버 연결이 이만큼 넘게 끊기면 'QR 코드를 다시 찍어 주세요' (터널을 다시 열어 주소가 바뀌었을 수 있음)
   phone: { lostLongMs: 20 * 1000 },
+  // 백업 (P5 AY-3): BACKUP_DIR가 있으면 firstDelayMs 뒤 한 번, 그 뒤 everyMs마다 data/canvas·inputlog·measure·settings를
+  //  BACKUP_DIR/<날짜_시각>/로 (바뀐 파일만 복사, backup.json이 전체 목록). 되살리기: scripts/restore.mjs <폴더>
+  backup: { dir: env.BACKUP_DIR || '', everyMs: num('BACKUP_EVERY_MS', 60 * 60 * 1000), firstDelayMs: 60 * 1000 },
   // QR (P5 AX-2): 폰 주소에 openExternalBrowser=1을 붙인다 (LINE이 앱 안 브라우저 대신 바깥 브라우저로 엶. 다른 앱·카메라는 무시).
   //  QR_OPEN_EXTERNAL=0이면 P4처럼 공개 주소 + '/'만
   qr: { openExternalBrowser: env.QR_OPEN_EXTERNAL !== '0' },

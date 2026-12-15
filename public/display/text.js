@@ -13,6 +13,8 @@ export const DISPLAY_TEXT = {
     slotsQueue: (a, q) => `지금 ${a}명 그리는 중 · 대기 ${q}명`,
     qrAlt: '참여 QR 코드',
     // P5 AY-2 비상 스위치 '잠시 점검 중' (캔버스 위 반투명 안내)
+    maintMain: '잠시 점검 중이에요',
+    maintSub: 'Short maintenance — back in a moment',
   },
   ja: {
     guideMain: 'QRコードで参加して、いっしょに描こう',
@@ -20,6 +22,8 @@ export const DISPLAY_TEXT = {
     slots: (a, max) => `描いている人 ${a} / ${max} · Painting ${a} / ${max}`,
     slotsQueue: (a, q) => `描いている人 ${a}・待ち ${q} · Painting ${a} · Waiting ${q}`,
     qrAlt: '参加用QRコード / QR code to join',
+    maintMain: 'ただいま点検中です。まもなく再開します',
+    maintSub: 'Short maintenance — back in a moment',
   },
 };
 

@@ -25,6 +25,11 @@
 // 투사 보정 warp (P5 AW): { corners: [[x,y]×4] | null, viewport: { w, h }, at } 표시 화면 C 키 네 모서리 (화면 px).
 //   표시 화면 브라우저 저장소(localStorage 'gyeopbit.warp')에 더해 여기에도 둔다 → 새 프로필(키오스크)·다른 브라우저에서 되살림.
 //   표시 화면이 바뀌면 보내고(by 'display'), 운영자 '투사 보정 불러오기'(by 'import'). 변경 이력에 남긴다.
+// 비상 스위치 emergency (P5 AY-2): { joinPaused, touchOnly, maintenance, prevEngine } 운영자 화면 위쪽 스위치.
+//   서버를 다시 켜도 그대로 (켜 둔 채 꺼졌으면 켜진 채로 시작). 이력 키는 'emergency.<이름>', by 'emergency'.
+//   카메라 끄기는 camMode 'off'를 쓰고 (이력은 camMode 줄, by 'emergency'), camOff에는 '비상 스위치로 껐음' 표시만 남긴다
+//   (평소 설정으로 camMode가 off인 것과 구별해 운영자 화면이 늘 빨갛지 않게. 운영자가 카메라 모드를 바꾸면 지운다).
+//   touchOnly는 켜기 전 엔진(prevEngine)을 기억해 끌 때 되돌린다.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ENGINE_CHOICES, CAM_MODES } from './config.js';
@@ -44,7 +49,12 @@ const VALID = {
   publicUrl: (v) => normalizePublicUrl(v) === v,
   publicUrlBy: (v) => v === 'admin' || v === 'tunnel',
   warp: (v) => checkWarp(v) === null,
+  emergency: (v) => !!v && typeof v === 'object' && EMERGENCY_KEYS.every((k) => v[k] === undefined || typeof v[k] === 'boolean')
+    && (v.prevEngine == null || ENGINE_CHOICES.includes(v.prevEngine)),
 };
+
+/** 비상 스위치 (camMode 'off'는 따로) */
+export const EMERGENCY_KEYS = ['joinPaused', 'touchOnly', 'maintenance', 'camOff'];
 
 /** 투사 보정 값 확인. 맞으면 null, 아니면 이유 */
 export function checkWarp(v) {
@@ -147,6 +157,7 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
       const ok = clean(patch);
       delete ok.tuning; // 고급 설정은 setTuning으로
       delete ok.warp; // 투사 보정은 setWarp로
+      delete ok.emergency; // 비상 스위치는 setEmergency로
       if (!Object.keys(ok).length) return false;
       const changes = SETTING_KEYS.filter((k) => k in ok && !same(api.get(k), ok[k])).map((k) => [k, api.get(k), ok[k]]);
       Object.assign(saved, ok);
@@ -207,6 +218,28 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
       history([['warp', old && { corners: old.corners, viewport: old.viewport }, { corners: next.corners, viewport: next.viewport }]], by);
       return { ok: true, changed: true };
     },
+    /** 비상 스위치 (P5 AY-2). 없으면 모두 꺼짐 */
+    get emergency() {
+      const e = saved.emergency || {};
+      return { joinPaused: !!e.joinPaused, touchOnly: !!e.touchOnly, maintenance: !!e.maintenance, camOff: !!e.camOff, prevEngine: e.prevEngine ?? null };
+    },
+    /**
+     * 비상 스위치 하나를 켜거나 끈다. 같은 값이면 아무것도 하지 않는다. prevEngine은 touchOnly와 함께만.
+     * @returns {{ ok: true, changed: boolean } | { ok: false, error: string }}
+     */
+    setEmergency(key, on, { prevEngine, by = 'emergency' } = {}) {
+      if (!EMERGENCY_KEYS.includes(key) || typeof on !== 'boolean') return { ok: false, error: 'bad-switch' };
+      const cur = api.emergency;
+      if (cur[key] === on) return { ok: true, changed: false };
+      const next = { ...cur, [key]: on };
+      if (key === 'touchOnly') next.prevEngine = on ? (ENGINE_CHOICES.includes(prevEngine) ? prevEngine : null) : null;
+      saved.emergency = next;
+      write();
+      history([[`emergency.${key}`, cur[key], on]], by);
+      return { ok: true, changed: true };
+    },
+    /** 이력에만 남긴다 (비상 스위치가 기존 설정을 바꿀 때: by 'emergency') */
+    note(key, oldValue, newValue, by = 'emergency') { history([[key, oldValue, newValue]], by); },
     /** 고급 설정 (P4 AQ): 운영자가 바꾼 값만 { key: value } (복사본) */
     get tuning() { return { ...(saved.tuning || {}) }; },
     /**

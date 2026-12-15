@@ -17,6 +17,8 @@ import { sanitizeDeviceTest } from '../public/shared/devicetest.js';
 import { createMeasure, MEASURE_LABEL, measureText } from './measure.js';
 import { checkMeasureNote, noteText } from '../public/shared/measurefmt.js';
 import { phoneJoinUrl } from '../public/shared/publicurl.js';
+import { createBackup } from './backup.js';
+import { siteChecks, estimateDataBytes, DEFAULT_ADMIN_PASSWORD } from '../public/shared/sitecheck.js';
 import { effectiveTuning, describeTuning, tuningDefault } from './tuning.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -176,6 +178,10 @@ export function startServer(cfg, { port = cfg.port } = {}) {
         case 'calibDots': // 운영자 토글 (P2): 표시 화면에 보정 점 9개
           displays.emit('calibDots', payload);
           break;
+        case 'joinPaused': // P5 AY-2 비상 스위치: 폰은 '잠시 참여를 멈췄어요' 한 줄
+          phones.emit('joinPaused', payload);
+          stateDirty = true;
+          break;
         case 'mode':
           console.log(`[mode] ${payload.from} → ${payload.mode} (L*=${payload.value.toFixed(1)})`);
           stateDirty = true;
@@ -287,6 +293,13 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   }
   const srcNote = (k) => ({ file: 'settings.json', env: '환경변수', default: '기본값' })[settings.source(k)];
   console.log(`[settings] 엔진 ${gallery.aimEngine}(${srcNote('aimEngine')}) · 측정 거리 ${gallery.targetDistanceM}m(${srcNote('targetDistanceM')}) · 카메라 ${gallery.camMode}(${srcNote('camMode')})`);
+  // P5 AY-2: 켜 둔 비상 스위치는 다시 켜도 그대로 (touchOnly·카메라 끄기는 엔진·camMode로 이미 저장돼 있음)
+  {
+    const e = settings.emergency;
+    if (e.joinPaused) gallery.setJoinPaused(true);
+    const on = [e.joinPaused && '새 참여 멈춤', e.touchOnly && '터치 전용', e.maintenance && "표시 화면 '잠시 점검 중'"].filter(Boolean);
+    if (on.length) console.warn(`[emergency] ⚠ 켜진 비상 스위치: ${on.join(', ')} (운영자 화면 위쪽에서 끔)`);
+  }
   if (gallery.engineDemoted) console.log(`[settings] ⚠ 기본 엔진이 ${gallery.engineDemoted}인데 카메라 모드가 off라서 ${gallery.aimEngine}(으)로 시작합니다 (운영자 화면에서 카메라를 auto로 켜면 ${gallery.engineDemoted}을(를) 다시 고를 수 있음)`);
   // 새 색이 생기면 2초 안에 한 번 저장 (여러 명이 한꺼번에 들어와도 한 번)
   let saveSoonTimer = null;
@@ -380,7 +393,134 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   }
 
   // 운영자 화면 상태 = 규칙 엔진 상태 + 설정의 출처 (P2) + 공개 주소 (P4) + 측정 시험 (P4 AO)
-  const adminState = () => ({ ...gallery.adminState(), settings: settings.describe(), publicUrl: publicUrlState(), measure: measure.state(), tuning: { items: describeTuning(cfg, settings.tuning), version: tuningVersion } });
+  const adminState = () => ({
+    ...gallery.adminState(), settings: settings.describe(), publicUrl: publicUrlState(), measure: measure.state(), tuning: { items: describeTuning(cfg, settings.tuning), version: tuningVersion },
+    emergency: emergencyState(), backup: backup.status(), // P5 AY
+  });
+
+  // ─── P5 AY-2 비상 스위치 (운영자 화면 위쪽, 확인 창 1회). 모두 settings.json에 남고 변경 이력(by 'emergency')에 ───
+  const emergencyState = () => {
+    const e = settings.emergency;
+    // camOff: 지금 카메라가 꺼져 있나 (버튼 눌림). camOffBySwitch: 비상 스위치로 껐나 (경고 색) — 평소 설정 off는 경고가 아니다
+    return { joinPaused: e.joinPaused, touchOnly: e.touchOnly, camOff: gallery.camMode === 'off', camOffBySwitch: e.camOff && gallery.camMode === 'off', maintenance: e.maintenance };
+  };
+  /** 카메라 모드 바꾸기 (운영자 토글·비상 스위치 공통, P2·P3 규칙 그대로) */
+  function applyCamMode(mode, by = 'admin') {
+    const before = gallery.aimEngine;
+    const engineIsDefault = settings.source('aimEngine') === 'default'; // 파일·환경변수 어디에도 엔진이 없다
+    const ok = gallery.setCamMode(mode);
+    if (ok) {
+      try { settings.set({ camMode: gallery.camMode }, by); } catch (e) { console.warn(`[settings] 저장 실패 (${e.message}). 이번 실행 동안만 적용됩니다`); }
+      // P3: 엔진을 아무도 정하지 않았으면 기본값을 따른다 = 카메라 auto면 '자동 (등급 판단)', off면 원래 기본값 (저장하지 않음)
+      if (engineIsDefault) gallery.setAimEngine(settings.get('aimEngine'));
+      // 정한 엔진이 카메라 엔진이었는데 카메라를 끄면 그 전 엔진으로 내려간다 (그것도 저장, P2)
+      else if (gallery.aimEngine !== before) { try { settings.set({ aimEngine: gallery.aimEngine }, by); } catch { /* 위와 같음 */ } }
+      // 운영자가 카메라 모드를 직접 정하면 '비상 스위치로 껐음' 표시는 지운다 (이제 평소 설정)
+      if (by !== 'emergency' && settings.emergency.camOff) { try { settings.setEmergency('camOff', false, { by }); } catch { /* 위와 같음 */ } }
+    }
+    return { ok, before };
+  }
+  /** @returns {{ ok: boolean, error?: string, changed?: boolean }} */
+  function setEmergencySwitch(key, on, log) {
+    if (typeof on !== 'boolean') return { ok: false, error: 'bad-value' };
+    try {
+      if (key === 'joinPaused' || key === 'maintenance') {
+        const r = settings.setEmergency(key, on);
+        if (!r.ok) return r;
+        if (key === 'joinPaused') gallery.setJoinPaused(on);
+        else displays.emit('maintenance', { on });
+        if (r.changed) log(`비상 스위치 ${key === 'joinPaused' ? '새 참여 멈춤' : "표시 화면 '잠시 점검 중'"} ${on ? '켬' : '끔'}`);
+        stateDirty = true;
+        return r;
+      }
+      if (key === 'touchOnly') {
+        const cur = settings.emergency;
+        if (cur.touchOnly === on) return { ok: true, changed: false };
+        if (on) {
+          // 켜기 전 엔진: 운영자가 정한 것(파일)이면 기억해 끌 때 되돌리고, 기본값·환경변수였으면 끌 때 그쪽으로
+          const prev = settings.source('aimEngine') === 'file' ? gallery.aimEngine : null;
+          settings.setEmergency('touchOnly', true, { prevEngine: prev });
+          gallery.setAimEngine('touch');
+          settings.set({ aimEngine: 'touch' }, 'emergency');
+        } else {
+          const prev = cur.prevEngine;
+          settings.setEmergency('touchOnly', false);
+          if (prev && gallery.setAimEngine(prev)) settings.set({ aimEngine: gallery.aimEngine }, 'emergency');
+          else { settings.revert(['aimEngine']); gallery.setAimEngine(settings.get('aimEngine')); }
+        }
+        log(`비상 스위치 터치 전용 ${on ? '켬' : '끔'} (새 참여부터 엔진 ${gallery.aimEngine})`);
+        stateDirty = true;
+        return { ok: true, changed: true };
+      }
+      if (key === 'camOff') {
+        const want = on ? 'off' : 'auto';
+        if (gallery.camMode === want) {
+          if (!on) settings.setEmergency('camOff', false); // 이미 켜져 있으면 표시만 정리
+          return { ok: true, changed: false };
+        }
+        const { ok, before } = applyCamMode(want, 'emergency');
+        if (ok) settings.setEmergency('camOff', on);
+        if (ok) log(`비상 스위치 카메라 ${on ? '끄기' : '다시 켜기'}${gallery.aimEngine !== before ? ` · 기본 입력 엔진 ${before} → ${gallery.aimEngine}` : ''}`);
+        stateDirty = true;
+        return { ok, changed: ok };
+      }
+    } catch (e) {
+      console.warn(`[emergency] ⚠ 비상 스위치 저장 실패 (${e.message}). 이번 실행 동안은 적용됨`);
+      stateDirty = true;
+      return { ok: true, changed: true, warning: 'save-failed' };
+    }
+    return { ok: false, error: 'bad-switch' };
+  }
+
+  // ─── P5 AY-3 백업: BACKUP_DIR가 있으면 firstDelayMs 뒤 한 번, 그 뒤 everyMs마다 ───
+  const backup = createBackup(cfg);
+  async function runBackup(reason) {
+    const r = await backup.run(reason);
+    stateDirty = true;
+    return r;
+  }
+  if (backup.enabled) {
+    timers.push(setTimeout(() => runBackup('start'), cfg.backup?.firstDelayMs ?? 60000));
+    timers.push(setInterval(() => runBackup('timer'), cfg.backup?.everyMs ?? 3600e3));
+  }
+
+  // ─── P5 AY-1 현장 점검: 값을 모아 shared/sitecheck.js로 판정 ───
+  /** 시간대의 UTC 차이 (분) */
+  const tzOffsetMin = (timeZone, t) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      .formatToParts(new Date(t)).map((x) => [x.type, Number(x.value)]));
+    return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(t / 1000) * 1000) / 60000);
+  };
+  const dataDirBytes = (dir) => {
+    let n = 0;
+    let list = [];
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return 0; }
+    for (const e of list) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) n += dataDirBytes(f);
+      else { try { n += fs.statSync(f).size; } catch { /* 지워짐 */ } }
+    }
+    return n;
+  };
+  function siteCheckInputs(browser = {}) {
+    const now = Date.now();
+    let disk = null;
+    try { const s = fs.statfsSync(cfg.dataDir); disk = { free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch { /* 모름 */ }
+    let snapshotBytes = 300e3;
+    try { snapshotBytes = fs.statSync(store.latestSnapshotPath()).size || snapshotBytes; } catch { /* 아직 없음 */ }
+    return {
+      now, publicUrl: publicUrlState(), displays: displayHealthList(), warp: settings.warp,
+      camMode: gallery.camMode, aimEngine: gallery.aimEngine, markersShown: tuned.markers !== false, physicalWidthM: tuned.physicalWidthM,
+      physicalWidthTuned: 'physicalWidthM' in settings.tuning || !!process.env.PHYSICAL_WIDTH_M,
+      adminPasswordDefault: cfg.adminPassword === DEFAULT_ADMIN_PASSWORD, adminPasswordLength: String(cfg.adminPassword || '').length,
+      displayTokenSource: tokenInfo.how === 'env' ? 'env' : 'generated', displayTokenLength: cfg.displayToken.length,
+      disk, need: estimateDataBytes({ scale: cfg.scale, bakeEvery: cfg.bake?.every, snapshotMs: cfg.snapshotMs, snapshotBytes }), dataBytes: dataDirBytes(cfg.dataDir),
+      canvas: canvas.status(), autosaveMs: cfg.autosaveMs,
+      timezone: cfg.timezone, serverTime: store.localStamp(now), serverOffsetMin: tzOffsetMin(cfg.timezone, now),
+      browserOffsetMin: Number.isFinite(browser.offsetMin) ? browser.offsetMin : null, clockDiffMs: Number.isFinite(browser.now) ? now - browser.now : 0,
+      latency: gallery.latencySummary(), backup: backup.status(), backupEveryMs: cfg.backup?.everyMs,
+    };
+  }
 
   // 상태 요약은 최대 4회/초로 묶어서 보낸다.
   timers.push(setInterval(() => {
@@ -531,6 +671,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       publicUrlSource: pub.source,
       bake: { loadBudgetMs: cfg.bake?.loadBudgetMs, repairBudgetMs: cfg.bake?.repairBudgetMs }, // P5 AU-3: 다시 그리기 프레임당 시간
       warp: settings.warp, // P5 AW: 투사 보정 (브라우저 저장소가 비었을 때 되살림)
+      maintenance: settings.emergency.maintenance, // P5 AY-2: '잠시 점검 중' 안내. 바뀌면 'maintenance' 이벤트
       watchdog: cfg.display?.watchdog, // P5 AW: 멈춤 감시·WebGL 복구 기다림
       ...layoutConfig(),
     };
@@ -596,6 +737,23 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       ack?.({ deleted: total, ...(r?.invalidated?.length && { rebake: r.invalidated.length }) });
     });
     socket.on('endSession', ({ clientId }) => gallery.finish(clientId, 'admin'));
+    // P5 AY-2 비상 스위치 { key: 'joinPaused'|'touchOnly'|'camOff'|'maintenance', on }
+    socket.on('emergency', (msg, ack) => {
+      const r = setEmergencySwitch(String(msg?.key || ''), msg?.on, log);
+      ack?.({ ...r, emergency: emergencyState(), engine: gallery.aimEngine, camMode: gallery.camMode });
+    });
+    // P5 AY-3 '지금 백업'
+    socket.on('backupNow', async (_, ack) => {
+      if (!backup.enabled) return ack?.({ ok: false, error: 'disabled', backup: backup.status() });
+      log('지금 백업');
+      const r = await runBackup('admin');
+      ack?.({ ok: !r.error && !r.lastError, error: r.error || r.lastError || null, backup: backup.status() });
+    });
+    // P5 AY-1 현장 점검 { now, offsetMin } (운영자 기기 시계·시간대와 비교)
+    socket.on('siteCheck', (msg, ack) => {
+      const x = siteCheckInputs(msg || {});
+      ack?.({ at: store.localStamp(x.now), checks: siteChecks(x) });
+    });
     socket.on('setArtist', ({ clientId, on }) => gallery.setArtist(clientId, on));
     socket.on('resetCanvas', (_, ack) => {
       save();
@@ -650,17 +808,8 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     });
     // P2: 카메라 모드 'off' | 'auto'
     socket.on('setCamMode', (msg, ack) => {
-      const before = gallery.aimEngine;
-      const engineIsDefault = settings.source('aimEngine') === 'default'; // 파일·환경변수 어디에도 엔진이 없다
-      const ok = gallery.setCamMode(msg?.camMode);
-      if (ok) {
-        persist({ camMode: gallery.camMode });
-        // P3: 엔진을 아무도 정하지 않았으면 기본값을 따른다 = 카메라 auto면 '자동 (등급 판단)', off면 원래 기본값 (저장하지 않음)
-        if (engineIsDefault) gallery.setAimEngine(settings.get('aimEngine'));
-        // 정한 엔진이 카메라 엔진이었는데 카메라를 끄면 그 전 엔진으로 내려간다 (그것도 저장, P2)
-        else if (gallery.aimEngine !== before) persist({ aimEngine: gallery.aimEngine });
-        log(`카메라 모드 ${gallery.camMode}${gallery.aimEngine !== before ? ` · 기본 입력 엔진 ${before} → ${gallery.aimEngine}` : ''}`);
-      }
+      const { ok, before } = applyCamMode(msg?.camMode, 'admin'); // 규칙은 applyCamMode (비상 스위치 '카메라 끄기'와 같음)
+      if (ok) log(`카메라 모드 ${gallery.camMode}${gallery.aimEngine !== before ? ` · 기본 입력 엔진 ${before} → ${gallery.aimEngine}` : ''}`);
       ack?.({ ok, camMode: gallery.camMode, engine: gallery.aimEngine });
     });
     // P2: 보정 점 9개 (녹화 시험용, 저장하지 않음)

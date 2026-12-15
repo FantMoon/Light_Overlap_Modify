@@ -313,6 +313,9 @@ const DLANG = displayLang(location.search);
 const DT = DISPLAY_TEXT[DLANG];
 function applyDisplayText() {
   $('guide').lang = DLANG;
+  $('maint').lang = DLANG;
+  $('maint-main').textContent = DT.maintMain;
+  $('maint-sub').textContent = DT.maintSub;
   $('guide-main').textContent = DT.guideMain;
   $('guide-sub').textContent = DT.guideSub;
   $('qr-img').alt = DT.qrAlt;
@@ -536,6 +539,7 @@ socket.on('config', (c) => {
   latencyTimer = setInterval(reportLatency, c.latencyReportMs || 5000);
   clearInterval(healthTimer);
   healthTimer = setInterval(sendHealth, c.watchdog?.healthMs || 5000);
+  $('maint').hidden = !c.maintenance; // P5 AY-2
 });
 
 // ── QR (P4 AL): 서버가 정한 공개 주소. 바뀌면 서버가 config를 다시 보낸다 → QR 그림을 다시 받고 경고를 정한다 ──
@@ -714,6 +718,8 @@ socket.on('connect', () => {
   if (renderer) renderCalibs();
 });
 socket.on('disconnect', () => { sockDrops++; showError('서버 연결이 끊겼습니다. 다시 연결하는 중…'); });
+// P5 AY-2 비상 스위치 '잠시 점검 중' (캔버스·그리기는 그대로)
+socket.on('maintenance', ({ on } = {}) => { $('maint').hidden = !on; });
 // 운영자 '투사 보정 불러오기': 저장소에 넣고 새로고침 (warp.js가 처음에 읽으므로)
 socket.on('warp', (w) => {
   if (!w) return;
@@ -778,6 +784,8 @@ window.gyeopbit = {
   socket: () => ({ connected: socket.connected, drops: sockDrops }),
   /** 자동 회복 상태 (P5 AW 시험) */
   recovery: () => ({ glLost, glRestores, reloads: reloadsSoFar, lastReload, wakeLock: wakeState, warp: readWarpRaw(), webgl: webglName }),
+  /** 관객 글 (P5 AX·AY): 언어, '잠시 점검 중'이 보이는가 */
+  text: () => ({ lang: DLANG, guide: $('guide-main').textContent, slots: $('slots').textContent, maintenance: !$('maint').hidden }),
   /** 시험용: 프레임을 멈춘 것처럼 (멈춤 감시가 새로고침하는지) */
   stallFramesForTest: () => { stallForTest = true; },
   cursors: () => [...cursorEls].map(([id, c]) => ({ id, samples: c.track.samples.length, delay: c.track.delay() })),

@@ -441,6 +441,7 @@ async function join() {
     // 색상 직접 지정(?hue)은 서버가 디버그 토큰을 확인한다
     const msg = myColor?.source === 'test' ? { ...myColor, debugToken } : myColor;
     const status = await new Promise((r) => socket.emit('join', msg, r));
+    if (status?.paused) notice('joinPaused'); // 새 참여 멈춤: 지금 화면 그대로 (띠는 route가)
     if (status?.error) {
       // 서버가 이 색을 받지 않음 (토큰 없는 색 직접 지정 등) → 저장된 색을 버리고 처음부터
       myColor = null;
@@ -480,9 +481,16 @@ function syncColor(status) {
 }
 
 let sessionActive = false; // 서버가 참여 중(active)이라고 했다 (융합 첫 LOCKED에 그리기 화면으로 가도 되는지)
+// P5 AY-2: 운영자가 새 참여를 멈춤 → 맨 위 띠 '잠시 참여를 멈췄어요' (그리는 중·대기 중이면 안 보임)
+let joinPausedNow = false, lastState = 'idle';
+function renderPaused() { $('paused').hidden = !joinPausedNow || lastState !== 'idle'; }
+
 function route(status) {
   if (!status) return;
   syncColor(status);
+  lastState = status.state;
+  if (status.state === 'idle') joinPausedNow = !!status.paused;
+  renderPaused();
   sessionActive = status.state === 'active';
   if (status.state === 'active') {
     myHex = status.color;
@@ -967,6 +975,7 @@ socket.on('disconnect', () => {
 });
 socket.on('connect', () => clearTimeout(lostLongTimer));
 socket.on('status', route);
+socket.on('joinPaused', ({ paused } = {}) => { joinPausedNow = !!paused; renderPaused(); }); // P5 AY-2
 socket.on('ended', ({ reason }) => showDone(reason));
 // 운영자가 기본 엔진을 바꿈: 지금 참여는 그대로, 다음 참여부터
 socket.on('engine', ({ engine } = {}) => { if (isEngineChoice(engine)) serverEngine = engine; renderJoinPrivacy(); });

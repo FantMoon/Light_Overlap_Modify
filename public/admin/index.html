@@ -37,6 +37,19 @@
   button { font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
   button.danger { color: #fff; background: var(--pink); border-color: var(--pink); }
   button:disabled { opacity: .5; cursor: default; }
+  /* P5 AY */
+  .emergency { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--card); font-size: 13px; position: sticky; top: 61px; z-index: 2; }
+  .emergency.active { background: #fff3f1; border-bottom-color: #e0564b; }
+  .emergency button.em.on { color: #fff; background: #e0564b; border-color: #e0564b; font-weight: 700; }
+  .emergency button.em.plain { background: #e9e7f1; border-color: #b9b5c9; font-weight: 700; }
+  .sc-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+  .sc-table th, .sc-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .sc-table td:first-child { white-space: nowrap; font-weight: 600; }
+  .sc-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 700; border: 1px solid var(--line); white-space: nowrap; }
+  .sc-badge.sc-pass { background: #e6f7ec; color: #1a8f47; border-color: #22b45a; }
+  .sc-badge.sc-warn { background: #fff8e1; color: #8a6d00; border-color: #f2c230; }
+  .sc-badge.sc-fail { background: #fff3f1; color: #c23d33; border-color: #e0564b; }
+  .copy-out { width: 100%; margin-top: 10px; font: 12px ui-monospace, Consolas, monospace; }
   a.btn-link { font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-decoration: none; }
   .scroll { overflow-x: auto; }
   .muted { color: var(--muted); }
@@ -114,12 +127,16 @@
       <button data-tab="devtests">기기 시험</button>
       <button data-tab="measure">측정 시험</button>
       <button data-tab="board">결정 보드</button>
+      <button data-tab="sitecheck">현장 점검</button>
     </nav>
     <span class="spacer"></span>
     <a id="link-poster" class="btn-link" href="/admin/poster" target="_blank" rel="noopener">참여 포스터</a>
     <button id="btn-save">지금 저장</button>
+    <button id="btn-backup" title="">지금 백업</button>
     <button id="btn-reset" class="danger">캔버스 비우기 (보관 후 새로 시작)</button>
   </header>
+  <!-- P5 AY-2 비상 스위치 (확인 창 1회, 모두 설정 변경 이력에) -->
+  <div id="emergency" class="emergency"></div>
   <main data-tab="ops">
     <section class="wide">
       <div class="kpis">
@@ -330,6 +347,26 @@
   </main>
 
   <!-- P4 AP: 결정 보드 (1/6 결정용, 참고) -->
+  <!-- P5 AY-1 현장 점검: 개장 전에 모두 통과(또는 주의 확인)까지 -->
+  <main data-tab="sitecheck" hidden>
+    <section class="wide">
+      <h2>현장 점검 <small>개장 전에 '실패'가 없을 때까지 (docs/일일운영.md). 이 탭이 열려 있으면 10초마다 다시 점검</small></h2>
+      <div class="row">
+        <span id="sc-overall" class="sc-badge">–</span>
+        <span id="sc-at" class="muted"></span>
+        <span class="spacer"></span>
+        <button id="sc-run">다시 점검</button>
+        <button id="sc-copy">점검 결과 복사</button>
+      </div>
+      <table class="sc-table"><thead><tr><th>항목</th><th>판정</th><th>내용</th></tr></thead><tbody id="sc-table"></tbody></table>
+      <textarea id="sc-out" class="copy-out" rows="8" hidden readonly></textarea>
+      <div class="row" style="margin-top:14px">
+        <button id="sc-backup">지금 백업</button>
+        <span id="sc-backup-info" class="muted"></span>
+      </div>
+    </section>
+  </main>
+
   <main data-tab="board" hidden>
     <section class="wide">
       <h2>결정 보드 <small>통과 기준 config.criteria = 계획서 P1-7·P3-6 · 과녁은 거리마다 최근 20회 (적으면 데이터 부족) · 측정 시험은 다 채운 최근 기록 · 지연은 최근 참여 1회</small></h2>
