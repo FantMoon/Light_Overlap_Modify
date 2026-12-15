@@ -98,6 +98,12 @@ test('서버 시작: 기본 엔진이 카메라 엔진(fused·auto)인데 카메
   assert.equal(config.fusion.tierMaxMs, 100);
 });
 
+test('/api/config: 폰이 쓰는 융합 수치(config.fusion)를 함께 보낸다', async (t) => {
+  const { base } = start(t, { camMode: 'auto' });
+  const body = await fetch(`${base}/api/config`).then((r) => r.json());
+  assert.deepEqual(body.fusion, JSON.parse(JSON.stringify(config.fusion)));
+});
+
 // ── AI: 조준 상태 알림(aimstate)·등급·입력 기록 ──
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function joinPhone(connect, clientId) {

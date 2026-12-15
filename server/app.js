@@ -423,6 +423,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       gyro: cfg.gyro,
       camMode: gallery.camMode, // P2: 'off' | 'auto'
       cam: cfg.cam, // P2: 카메라 추적 수치
+      fusion: cfg.fusion, // P3: 융합·조준 상태·기기 등급 수치 (폰 fusion-core·capability)
       ...layoutConfig(),
     });
   });
