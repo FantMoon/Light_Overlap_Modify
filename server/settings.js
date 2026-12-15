@@ -9,13 +9,13 @@
 // 저장은 임시 파일에 쓴 뒤 이름을 바꾸는 방식(원자적 쓰기). 깨진 파일은 settings.broken-<시각>.json으로 남기고 무시한다.
 import fs from 'node:fs';
 import path from 'node:path';
-import { ENGINES, CAM_MODES } from './config.js';
+import { ENGINE_CHOICES, CAM_MODES } from './config.js';
 
 /** 운영자가 바꿀 수 있는 설정 키 (되돌리기 대상) */
 export const SETTING_KEYS = ['aimEngine', 'targetDistanceM', 'camMode'];
 
 const VALID = {
-  aimEngine: (v) => ENGINES.includes(v),
+  aimEngine: (v) => ENGINE_CHOICES.includes(v),
   targetDistanceM: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0.1 && v <= 100,
   camMode: (v) => CAM_MODES.includes(v),
   targetResetAt: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
@@ -44,6 +44,8 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
   const baseSource = { aimEngine: 'default', targetDistanceM: 'default', camMode: 'default', ...cfg.settingSources };
   let saved = {}; // 파일에 있는 값
   let updatedAt = null;
+  /** 기본값 (P3): 엔진은 파일·환경변수 어디에도 없고 카메라 모드가 auto면 'auto'(기기 등급 판단) */
+  const baseOf = (key) => (key === 'aimEngine' && baseSource.aimEngine === 'default' && api.get('camMode') === 'auto' ? 'auto' : base[key]);
 
   function write() {
     fs.mkdirSync(cfg.dataDir, { recursive: true });
@@ -74,10 +76,10 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
     /** 지금 적용할 값 (파일 → 환경변수 → 기본값) */
     values() {
       const v = {};
-      for (const k of SETTING_KEYS) v[k] = k in saved ? saved[k] : base[k];
+      for (const k of SETTING_KEYS) v[k] = api.get(k);
       return v;
     },
-    get(key) { return key in saved ? saved[key] : base[key]; },
+    get(key) { return key in saved ? saved[key] : baseOf(key); },
     /** 값의 출처: 'file' | 'env' | 'default' */
     source(key) { return key in saved ? 'file' : baseSource[key] ?? 'default'; },
     /** 바뀐 값을 파일에 남긴다. 잘못된 값은 무시. @returns 저장했는가 */
@@ -98,7 +100,7 @@ export function createSettings(cfg, { now = Date.now, log = (m) => console.warn(
     /** 운영자 화면용: 값마다 { value, source, base } + updatedAt */
     describe() {
       const out = { updatedAt };
-      for (const k of SETTING_KEYS) out[k] = { value: api.get(k), source: api.source(k), base: base[k], baseSource: baseSource[k] };
+      for (const k of SETTING_KEYS) out[k] = { value: api.get(k), source: api.source(k), base: baseOf(k), baseSource: baseSource[k] };
       return out;
     },
   };

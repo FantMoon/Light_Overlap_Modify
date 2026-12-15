@@ -4,11 +4,15 @@ import { fileURLToPath } from 'node:url';
 
 const env = process.env;
 const num = (key, fallback) => (env[key] !== undefined && env[key] !== '' ? Number(env[key]) : fallback);
-/** 폰 입력 엔진 이름 (pointer.src와 같은 이름). cam(P2 실험)은 camMode가 auto일 때만 고를 수 있다 */
-export const ENGINES = ['aim', 'gyro', 'touch', 'cam'];
+/** 폰 입력 엔진 이름 (pointer.src와 같은 이름). cam(P2 실험)·fused(P3 융합)는 camMode가 auto일 때만 고를 수 있다 */
+export const ENGINES = ['aim', 'gyro', 'touch', 'cam', 'fused'];
+/** 운영자가 고를 수 있는 기본 엔진 (P3): 엔진 + 'auto' (폰마다 기기 등급 판단, public/phone/capability.js) */
+export const ENGINE_CHOICES = [...ENGINES, 'auto'];
+/** 카메라 모드 auto일 때만 고를 수 있는 것 */
+export const CAM_ONLY_ENGINES = ['cam', 'fused', 'auto'];
 /** 카메라 모드 (P2): 'off' = 표식 없음·cam 엔진 불가, 'auto' = 표식을 띄우고 cam 엔진 허용 (등급 자동 판단은 P3) */
 export const CAM_MODES = ['off', 'auto'];
-const envAimEngine = ENGINES.includes(env.AIM_ENGINE) ? env.AIM_ENGINE : null;
+const envAimEngine = ENGINE_CHOICES.includes(env.AIM_ENGINE) ? env.AIM_ENGINE : null;
 const envCamMode = CAM_MODES.includes(env.CAM_MODE) ? env.CAM_MODE : null;
 
 // ── 화면 구조 (P0-3) ──
@@ -135,6 +139,8 @@ export const config = {
   // 입력 엔진: 'aim'(기존 방향 센서) | 'gyro'(자이로 적분) | 'touch'.
   // 폰 주소 ?engine= → 이 값(AIM_ENGINE, 운영자 토글) 순서로 정한다. 운영자 토글은 새로 시작하는 참여부터 적용.
   // 개선 전(aim) 과녁 기준 측정이 끝날 때까지 기본은 'aim' (P1 결정 Q0 = 나). 끝나면 AIM_ENGINE=gyro로 바꾼다.
+  // P3: 'fused'(융합)·'auto'(기기 등급 판단)도 고를 수 있다 (camMode auto일 때만). 파일·환경변수 어디에도 엔진이 없고
+  // camMode가 auto면 기본은 'auto' (server/settings.js). 운영자가 카메라를 auto로 켜면 엔진도 'auto'가 된다.
   aimEngine: envAimEngine || 'aim',
   // 카메라 모드 (P2, CAM_MODE): 'off'(기본) | 'auto'. 운영자 화면에서 바꾸면 data/settings.json에 남는다.
   camMode: envCamMode || 'off',

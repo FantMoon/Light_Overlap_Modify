@@ -26,6 +26,9 @@ const median = (arr) => {
 const SRC_LIST = ['aim', 'gyro', 'touch', 'cam'];
 const SRC = new Set(SRC_LIST);
 const srcCounts = () => ({ aim: 0, touch: 0, gyro: 0, cam: 0 });
+/** 운영자가 고를 수 있는 기본 엔진 (P3): 입력 방식 + 'auto'(폰마다 기기 등급 판단). cam·fused·auto는 camMode auto일 때만 */
+const ENGINE_CHOICES = new Set(['aim', 'gyro', 'touch', 'cam', 'fused', 'auto']);
+const NEEDS_CAM = new Set(['cam', 'fused', 'auto']);
 /** 범위 안의 유한한 수면 그 값, 아니면 null */
 const numIn = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : null);
 const intIn = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
@@ -81,12 +84,12 @@ export class Gallery {
     // 카메라 모드 (P2): 'off' | 'auto'. auto면 표시 화면이 표식을 띄우고 cam 엔진을 고를 수 있다.
     this.camMode = cfg.camMode === 'auto' ? 'auto' : 'off';
     // 입력 엔진 (P1): 폰이 새로 참여할 때 쓰는 기본 엔진. 운영자 토글로 바뀐다 (그리는 중인 사람에겐 적용하지 않음).
-    // cam(P2)은 camMode가 auto일 때만. 아니면 cam이 아닌 기본 엔진(engineFallback: 환경변수·기본값)으로 내려간다.
-    this.engineFallback = SRC.has(cfg.engineFallback) && cfg.engineFallback !== 'cam' ? cfg.engineFallback : 'aim';
-    this.aimEngine = SRC.has(cfg.aimEngine) ? cfg.aimEngine : 'aim';
-    this.engineDemoted = null; // camMode off라 cam 대신 쓰는 중이면 'cam' (시작 안내용)
-    if (this.aimEngine === 'cam' && this.camMode !== 'auto') { this.engineDemoted = 'cam'; this.aimEngine = this.engineFallback; }
-    this.lastNonCamEngine = this.aimEngine === 'cam' ? this.engineFallback : this.aimEngine; // cam을 끄면 돌아갈 엔진
+    // cam(P2)·fused·auto(P3)는 camMode가 auto일 때만. 아니면 카메라 없는 기본 엔진(engineFallback: 환경변수·기본값)으로 내려간다.
+    this.engineFallback = ENGINE_CHOICES.has(cfg.engineFallback) && !NEEDS_CAM.has(cfg.engineFallback) ? cfg.engineFallback : 'aim';
+    this.aimEngine = ENGINE_CHOICES.has(cfg.aimEngine) ? cfg.aimEngine : 'aim';
+    this.engineDemoted = null; // camMode off라 카메라 엔진 대신 쓰는 중이면 그 엔진 (시작 안내용)
+    if (NEEDS_CAM.has(this.aimEngine) && this.camMode !== 'auto') { this.engineDemoted = this.aimEngine; this.aimEngine = this.engineFallback; }
+    this.lastNonCamEngine = NEEDS_CAM.has(this.aimEngine) ? this.engineFallback : this.aimEngine; // 카메라를 끄면 돌아갈 엔진
     // 보정 점 9개 (P2 X-4): 녹화 시험용. 운영자 토글 (저장하지 않음, 서버를 켜면 꺼짐)
     this.calibDotsOn = false;
     this.pulseCfg = { minIntervalMs: 2000, ...cfg.pulse };
@@ -565,11 +568,14 @@ export class Gallery {
 
   // ───────────────────────── 겨누기 입력 (P1) ─────────────────────────
 
-  /** 운영자 토글: 새로 시작하는 참여부터 이 엔진을 쓴다. 폰에는 'engine' 알림으로 알린다. cam은 camMode auto일 때만 */
+  /**
+   * 운영자 토글: 새로 시작하는 참여부터 이 엔진을 쓴다. 폰에는 'engine' 알림으로 알린다.
+   * cam·fused·auto(P3: 폰마다 기기 등급 판단)는 camMode auto일 때만
+   */
   setAimEngine(engine) {
-    if (!SRC.has(engine)) return false;
-    if (engine === 'cam' && this.camMode !== 'auto') return false;
-    if (engine !== 'cam') this.lastNonCamEngine = engine;
+    if (!ENGINE_CHOICES.has(engine)) return false;
+    if (NEEDS_CAM.has(engine) && this.camMode !== 'auto') return false;
+    if (!NEEDS_CAM.has(engine)) this.lastNonCamEngine = engine;
     this.engineDemoted = null;
     if (engine !== this.aimEngine) {
       this.aimEngine = engine;
@@ -585,8 +591,9 @@ export class Gallery {
     if (mode !== this.camMode) {
       this.camMode = mode;
       this.emit('camMode', { camMode: mode });
-      // 카메라를 끄면 기본 엔진 cam은 쓸 수 없다: cam을 고르기 전 엔진으로 (새로 시작하는 참여부터)
-      if (mode === 'off' && this.aimEngine === 'cam') this.setAimEngine(this.lastNonCamEngine || this.engineFallback);
+      // 카메라를 끄면 카메라 엔진(cam·fused·auto)은 쓸 수 없다: 그 전 엔진으로 (새로 시작하는 참여부터)
+      // (P3: 엔진을 아무도 정하지 않았으면 카메라 auto의 기본은 'auto' — 설정 출처를 아는 app.js가 정한다)
+      if (mode === 'off' && NEEDS_CAM.has(this.aimEngine)) this.setAimEngine(this.lastNonCamEngine || this.engineFallback);
       this.emitState();
     }
     return true;

@@ -100,6 +100,9 @@
       <h2>입력 엔진 <small>새로 시작하는 참여부터 적용 · 지금 그리는 관객은 그대로 · 주소의 ?engine=이 있으면 그쪽이 먼저</small></h2>
       <div class="row">
         <div class="seg" id="engine-seg">
+          <!-- P3: 자동(등급 판단)·fused는 카메라 표식 auto일 때만 보인다 (off면 P2와 같은 버튼) -->
+          <button data-engine="auto" title="폰마다 카메라 속도·자이로 센서를 보고 T1 융합 · T2 카메라 · T3 자이로 · T4 터치" hidden>자동 (등급 판단)</button>
+          <button data-engine="fused" title="자이로 + 카메라 융합 (강제)" hidden>fused (융합)</button>
           <button data-engine="aim">aim (방향 센서)</button>
           <button data-engine="gyro">gyro (자이로)</button>
           <button data-engine="touch">touch (터치)</button>

@@ -154,7 +154,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   }
   const srcNote = (k) => ({ file: 'settings.json', env: '환경변수', default: '기본값' })[settings.source(k)];
   console.log(`[settings] 엔진 ${gallery.aimEngine}(${srcNote('aimEngine')}) · 측정 거리 ${gallery.targetDistanceM}m(${srcNote('targetDistanceM')}) · 카메라 ${gallery.camMode}(${srcNote('camMode')})`);
-  if (gallery.engineDemoted === 'cam') console.log(`[settings] ⚠ 기본 엔진이 cam인데 카메라 모드가 off라서 ${gallery.aimEngine}(으)로 시작합니다 (운영자 화면에서 카메라를 auto로 켜면 cam을 다시 고를 수 있음)`);
+  if (gallery.engineDemoted) console.log(`[settings] ⚠ 기본 엔진이 ${gallery.engineDemoted}인데 카메라 모드가 off라서 ${gallery.aimEngine}(으)로 시작합니다 (운영자 화면에서 카메라를 auto로 켜면 ${gallery.engineDemoted}을(를) 다시 고를 수 있음)`);
   const save = () => {
     try {
       return store.save(gallery.serialize());
@@ -345,17 +345,21 @@ export function startServer(cfg, { port = cfg.port } = {}) {
         persist({ aimEngine: gallery.aimEngine });
         log(`기본 입력 엔진 ${gallery.aimEngine}`);
       }
-      // cam은 카메라 모드 auto일 때만 (P2)
-      ack?.({ ok, engine: gallery.aimEngine, ...(!ok && msg?.engine === 'cam' && { reason: 'camMode' }) });
+      // cam(P2)·fused·auto(P3)는 카메라 모드 auto일 때만
+      ack?.({ ok, engine: gallery.aimEngine, ...(!ok && ['cam', 'fused', 'auto'].includes(msg?.engine) && { reason: 'camMode' }) });
     });
     // P2: 카메라 모드 'off' | 'auto'
     socket.on('setCamMode', (msg, ack) => {
       const before = gallery.aimEngine;
+      const engineIsDefault = settings.source('aimEngine') === 'default'; // 파일·환경변수 어디에도 엔진이 없다
       const ok = gallery.setCamMode(msg?.camMode);
       if (ok) {
-        // 카메라를 끄면 기본 엔진 cam도 내려간다 (그것도 저장)
-        persist(gallery.aimEngine !== before ? { camMode: gallery.camMode, aimEngine: gallery.aimEngine } : { camMode: gallery.camMode });
-        log(`카메라 모드 ${gallery.camMode}${gallery.aimEngine !== before ? ` · 기본 입력 엔진 cam → ${gallery.aimEngine}` : ''}`);
+        persist({ camMode: gallery.camMode });
+        // P3: 엔진을 아무도 정하지 않았으면 기본값을 따른다 = 카메라 auto면 '자동 (등급 판단)', off면 원래 기본값 (저장하지 않음)
+        if (engineIsDefault) gallery.setAimEngine(settings.get('aimEngine'));
+        // 정한 엔진이 카메라 엔진이었는데 카메라를 끄면 그 전 엔진으로 내려간다 (그것도 저장, P2)
+        else if (gallery.aimEngine !== before) persist({ aimEngine: gallery.aimEngine });
+        log(`카메라 모드 ${gallery.camMode}${gallery.aimEngine !== before ? ` · 기본 입력 엔진 ${before} → ${gallery.aimEngine}` : ''}`);
       }
       ack?.({ ok, camMode: gallery.camMode, engine: gallery.aimEngine });
     });

@@ -69,20 +69,29 @@ $('target-distance').onchange = () => {
 $('engine-seg').onclick = (e) => {
   const b = e.target.closest('button[data-engine]');
   if (!b || b.classList.contains('on')) return;
-  const cam = b.dataset.engine === 'cam'
-    ? '\n\ncam(실험): 폰 뒷면 카메라로 벽의 표식을 읽습니다. 보정 단계가 없고, 카메라를 열 수 없는 폰은 자이로 → aim → 터치로 내려갑니다.'
-    : '';
-  if (!confirm(`기본 입력 엔진을 ${b.dataset.engine}(으)로 바꿀까요?\n지금 그리는 관객은 그대로이고, 새로 시작하는 참여부터 적용됩니다.${cam}`)) return;
-  socket.emit('setEngine', { engine: b.dataset.engine }, (r) => {
-    if (!r?.ok) alert(r?.reason === 'camMode' ? 'cam은 카메라 표식이 auto일 때만 고를 수 있습니다' : '바꾸지 못했습니다');
+  const eng = b.dataset.engine;
+  const more = {
+    cam: '\n\ncam(실험): 폰 뒷면 카메라로 벽의 표식을 읽습니다. 보정 단계가 없고, 카메라를 열 수 없는 폰은 자이로 → aim → 터치로 내려갑니다.',
+    fused: '\n\nfused(강제): 자이로 + 카메라 융합. 카메라를 열 수 없는 폰은 자이로 → aim → 터치, 자이로가 안 되는 폰은 카메라 단독으로 내려갑니다.',
+    auto: '\n\n자동: 폰마다 참여할 때 카메라 처리 속도와 자이로 센서를 확인해 T1 융합 · T2 카메라 · T3 자이로 · T4 터치 중에서 고릅니다.',
+  }[eng] || '';
+  if (!confirm(`기본 입력 엔진을 ${ENGINE_LABEL[eng] || eng}(으)로 바꿀까요?\n지금 그리는 관객은 그대로이고, 새로 시작하는 참여부터 적용됩니다.${more}`)) return;
+  socket.emit('setEngine', { engine: eng }, (r) => {
+    if (!r?.ok) alert(r?.reason === 'camMode' ? `${ENGINE_LABEL[eng] || eng}은(는) 카메라 표식이 auto일 때만 고를 수 있습니다` : '바꾸지 못했습니다');
   });
 };
+const ENGINE_LABEL = { auto: '자동 (등급 판단)', fused: 'fused (융합)' };
+const NEEDS_CAM = ['cam', 'fused', 'auto'];
 function renderEngine(engine, camMode) {
   document.querySelectorAll('#engine-seg button').forEach((b) => {
-    b.classList.toggle('on', b.dataset.engine === engine);
-    if (b.dataset.engine === 'cam') b.disabled = camMode !== 'auto' && engine !== 'cam';
+    const e = b.dataset.engine;
+    b.classList.toggle('on', e === engine);
+    if (NEEDS_CAM.includes(e)) b.disabled = camMode !== 'auto' && engine !== e;
+    if (e === 'auto' || e === 'fused') b.hidden = camMode !== 'auto' && engine !== e; // off면 P2와 같은 버튼만
   });
-  $('engine-note').textContent = engine ? `지금 기본값: ${engine}${camMode !== 'auto' ? ' · cam은 카메라 표식 auto일 때만' : ''}` : '';
+  $('engine-note').textContent = engine
+    ? `지금 기본값: ${ENGINE_LABEL[engine] || engine}${camMode !== 'auto' ? ' · cam은 카메라 표식 auto일 때만' : engine === 'auto' ? ' · 폰마다 T1 융합 · T2 카메라 · T3 자이로 · T4 터치' : ' · 강제 (등급 판단 안 함)'}`
+    : '';
 }
 
 // ── 카메라 (P2): 표식 off/auto (settings.json에 남음), 보정 점 9개 (녹화 시험용, 저장 안 함) ──

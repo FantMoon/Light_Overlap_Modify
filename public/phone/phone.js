@@ -10,6 +10,7 @@ import { createClock } from '/shared/clock.js';
 import * as account from './account.js';
 import { createCamTrack } from './camtrack.js';
 import { createFusionCore, FUSION_DEFAULTS } from './fusion-core.js';
+import { ENGINES, CAM_ENGINES, engineAllowed as engineAllowedIn, pickEngine as pickEngineIn, decideTier, tierOf } from './capability.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -27,13 +28,12 @@ store.set('clientId', clientId);
 let myColor = store.get('color'); // { hue, family, source } — 서버가 기억하는 색이 기준
 let myHex = null; // 서버가 정해 준 실제 색 (명도 포함)
 // 입력 방식 (= pointer.src): 'aim'(방향 센서, aim.js) | 'gyro'(자이로 엔진, P1) | 'touch' | 'cam'(뒷면 카메라, P2 실험)
-//   | 'fused'(자이로 + 카메라 융합, P3 T1)
+//   | 'fused'(자이로 + 카메라 융합, P3 T1). 'auto' = 기기 등급 판단으로 정한다 (P3 AH, capability.js)
 // 참여할 때 고르는 순서: 주소 ?engine= (예전 ?input=도 받음) → 이 기기에서 터치를 고른 적이 있으면 터치
-//   → 서버 기본 엔진(aimEngine: AIM_ENGINE 환경 변수, 운영자 화면 전환. 새로 시작하는 참여부터) → aim
-// cam·fused는 카메라 모드(camMode)가 auto일 때만. 아니면 없는 것으로 보고 다음 순서로 내려간다.
-const ENGINES = ['aim', 'gyro', 'touch', 'cam', 'fused'];
-const CAM_ENGINES = ['cam', 'fused']; // 뒷면 카메라를 쓰는 엔진
-const urlEngine = [params.get('engine'), params.get('input')].find((v) => ENGINES.includes(v)) || null;
+//   → 서버 기본 엔진(aimEngine: AIM_ENGINE 환경 변수, 운영자 화면 전환. 새로 시작하는 참여부터. camMode auto면 기본 'auto') → aim
+// cam·fused·auto는 카메라 모드(camMode)가 auto일 때만. 아니면 없는 것으로 보고 다음 순서로 내려간다.
+const isEngineChoice = (v) => ENGINES.includes(v) || v === 'auto';
+const urlEngine = [params.get('engine'), params.get('input')].find(isEngineChoice) || null;
 let serverEngine = null; // hello 응답·'engine' 이벤트·/api/config로 받는다
 let inputMode = null; // 이번 참여의 입력 방식
 let pointEngine = null; // 이번 참여에서 겨누기에 쓰는 엔진 ('aim' | 'gyro'). 터치로 바꿨다가 돌아올 때 쓴다
@@ -71,7 +71,7 @@ configReady.then((cfg) => {
     gyro.core.configure(cfg.gyro);
     if (oeParam) gyro.core.configure(oeParam);
   }
-  if (!serverEngine && ENGINES.includes(cfg?.aimEngine)) serverEngine = cfg.aimEngine;
+  if (!serverEngine && isEngineChoice(cfg?.aimEngine)) serverEngine = cfg.aimEngine;
   if (camMode == null && (cfg?.camMode === 'off' || cfg?.camMode === 'auto')) camMode = cfg.camMode;
   renderJoinPrivacy();
   if (cfg?.cam) ccfg = { ...ccfg, ...cfg.cam };
@@ -178,7 +178,8 @@ function renderIntro() {
  * 첫 화면은 저장된 색으로 바로 참여할 때만 (처음이면 얼굴 화면이 먼저다).
  */
 function renderJoinPrivacy() {
-  const on = CAM_ENGINES.includes(pickEngine(true));
+  const e = pickEngine(true);
+  const on = e === 'auto' || CAM_ENGINES.includes(e);
   document.querySelectorAll('.join-privacy').forEach((el) => {
     el.hidden = !on || (el.closest('[data-screen="intro"]') && !myColor);
   });
@@ -283,14 +284,13 @@ function setColor(c) {
 $('btn-join').onclick = () => join();
 
 // ── 참여 ──
-/** cam·fused는 카메라 모드 auto일 때만 고를 수 있다 */
-function engineAllowed(e) { return ENGINES.includes(e) && (!CAM_ENGINES.includes(e) || camMode === 'auto'); }
+/** cam·fused·auto는 카메라 모드 auto일 때만 고를 수 있다 (규칙은 capability.js) */
+function engineAllowed(e) { return engineAllowedIn(e, camMode); }
 /** @param {boolean} [quiet] 화면 문구용으로 미리 볼 때: 로그를 남기지 않는다 */
 function pickEngine(quiet = false) {
-  if (urlEngine && engineAllowed(urlEngine)) return urlEngine;
-  if (CAM_ENGINES.includes(urlEngine) && !quiet) console.log(`[cam] ?engine=${urlEngine}이지만 카메라 모드가 off라서 기본 엔진으로`);
-  if (store.get('inputMode') === 'touch') return 'touch'; // 이 기기에서 터치를 고른 적이 있다
-  return engineAllowed(serverEngine) ? serverEngine : 'aim';
+  if (urlEngine && !engineAllowed(urlEngine) && !quiet) console.log(`[cam] ?engine=${urlEngine}이지만 카메라 모드가 off라서 기본 엔진으로`);
+  // 이 기기에서 터치를 고른 적이 있으면 터치
+  return pickEngineIn({ urlEngine, touchPref: store.get('inputMode') === 'touch', serverEngine, camMode });
 }
 
 /** 참여할 때 입력 방식을 정한다. 버튼 탭 안에서 불러야 한다 (iOS 센서 권한은 첫 await 전에 요청). */
@@ -304,9 +304,11 @@ async function decideInputMode() {
   calibInfo = null; recenterCount = 0; lostCount = 0; lostActive = false; unitGuessed = false;
   gyro.core.clearCalibration();
   fusedResetParticipation(); // 융합 기록·'카메라 없이 그리기'도 참여 단위
+  tierInfo = null;
   joinCamMode = camMode;
   applyPosture(engine);
-  if (engine === 'fused') return prepareFused(); // 첫 await 전에 동작 센서·카메라 권한을 함께 요청한다
+  // 등급 판단(auto)·융합 강제(fused): 첫 await 전에 동작 센서·카메라 권한을 함께 요청한다
+  if (engine === 'auto' || engine === 'fused') return prepareCamEngines(engine);
   if (engine === 'gyro') return prepareGyro();
   if (engine === 'cam') return prepareCam();
   if (engine === 'touch') { inputMode = 'touch'; pointEngine = null; return; }
@@ -450,7 +452,9 @@ function route(status) {
     endAt = status.remainingMs == null ? null : Date.now() + status.remainingMs;
     if (!inputMode) {
       // 새로고침 뒤 이어서 그리기: 이 기기에 저장한 방식으로. 자이로는 보정 화면의 첫 탭에서 센서를 다시 켠다 (iOS 권한)
-      inputMode = urlEngine || store.get('inputMode') || serverEngine || 'aim';
+      // 'auto'(등급 판단)는 엔진이 아니다: 이 기기에서 정해진 엔진(저장값)으로, 그것도 없으면 융합(못 하면 폴백 순서)
+      inputMode = [urlEngine, store.get('inputMode'), serverEngine].find((v) => v && v !== 'auto')
+        || ([urlEngine, serverEngine].includes('auto') && camMode === 'auto' ? 'fused' : 'aim');
       pointEngine = inputMode === 'touch' ? null : inputMode;
     }
     sendInputInfo();
@@ -643,6 +647,9 @@ function sendInputInfo() {
     fallbackReason, // P2: cam을 못 쓴 이유
     cam: camSummary(), // P2: 카메라 엔진 처리 수치 (영상 없음). 카메라를 켠 적이 없으면 null
     posture, // P3: 'back'(사진 자세) | 'top'(P1 윗변) | null(터치)
+    tier: tierOf(inputMode), // P3 AH: 지금 엔진의 등급 T1~T4
+    tierReasons: tierInfo?.reasons ?? null, // 등급 판단을 했으면 그 이유 (카메라 처리 ms, 자이로 점검…). 강제 엔진이면 null
+    tierCamMs: tierInfo?.camMs ?? null, // 등급 판단 때 카메라 처리 ms 중앙값
     userOptOut: fz.optOut, // P3 AG-3: '카메라 없이 그리기'를 눌렀다
     fusion: fusionSummary(), // P3: 조준 상태 시간·조준 유지 비율·relock·지연·감도 (융합을 쓴 적이 없으면 null)
   });
@@ -678,9 +685,10 @@ $('btn-mode').onclick = async () => {
   }
   // 터치 → 겨누기: 이번 참여의 겨누기 엔진으로 (자이로가 켜져 있고 보정도 살아 있으면 바로 그리기)
   // '카메라 없이 그리기'를 골랐으면 이번 참여 동안 카메라 엔진으로 돌아가지 않는다
-  const engine = pointEngine || [urlEngine, serverEngine].find((e) => e && e !== 'touch' && engineAllowed(e) && !(fz.optOut && CAM_ENGINES.includes(e))) || 'aim';
+  const engine = pointEngine || [urlEngine, serverEngine].find((e) => e && e !== 'touch' && engineAllowed(e) && !(fz.optOut && (e === 'auto' || CAM_ENGINES.includes(e)))) || 'aim';
   if (engine === 'cam') { await resumeCam(); return; }
   if (engine === 'fused') { await resumeFused({ tap: true }); return; }
+  if (engine === 'auto') { await prepareCamEngines('auto'); sendInputInfo(); showAfterPrepare(); return; } // 이번 참여에서 아직 겨눈 적 없음
   if (engine === 'gyro') {
     if (gyro.running && sensorQ?.ok) { inputMode = 'gyro'; show(gyro.core.calibration ? 'draw' : 'gcalib'); sendInputInfo(); return; }
     await resumePointing(); // 권한 → 점검 → (실패하면 간단 모드·터치)
@@ -894,7 +902,7 @@ socket.on('connect', () => {
   $('offline').hidden = true;
   // ua는 입력 기록(inputlog)에서 기기별 정확도·지연을 나눠 보려고 보낸다 (160자까지)
   socket.emit('hello', { clientId, lang: getLang(), ua: navigator.userAgent.slice(0, 160) }, ({ status, engine, camMode: camModeIn } = {}) => {
-    if (ENGINES.includes(engine)) serverEngine = engine; // 서버 기본 엔진 (새로 시작하는 참여에 쓴다)
+    if (isEngineChoice(engine)) serverEngine = engine; // 서버 기본 엔진 (새로 시작하는 참여에 쓴다)
     if (camModeIn === 'off' || camModeIn === 'auto') camMode = camModeIn;
     renderJoinPrivacy();
     // 새로고침·재접속: 진행 중이던 상태로 복귀. idle도 넘겨야 그리던 화면이 멈추지 않는다.
@@ -907,7 +915,7 @@ socket.on('disconnect', () => ($('offline').hidden = false));
 socket.on('status', route);
 socket.on('ended', ({ reason }) => showDone(reason));
 // 운영자가 기본 엔진을 바꿈: 지금 참여는 그대로, 다음 참여부터
-socket.on('engine', ({ engine } = {}) => { if (ENGINES.includes(engine)) serverEngine = engine; renderJoinPrivacy(); });
+socket.on('engine', ({ engine } = {}) => { if (isEngineChoice(engine)) serverEngine = engine; renderJoinPrivacy(); });
 // 운영자가 카메라 모드를 바꿈 (P2): off면 cam으로 그리던 폰은 자이로 → aim → 터치로.
 // 그리기 화면일 때만 바로 바꾼다. 대기 중인 폰은 차례가 오면 prepareCam이 camMode를 보고 폴백하고,
 // 완료 화면의 폰은 다음 참여에서 엔진을 새로 고른다 (완료 화면을 떠나게 하지 않는다).
@@ -1162,6 +1170,7 @@ async function switchFromCam(reason) {
 // 영상은 이 폰 안에서만 처리한다. 서버로는 조준점(pointer, src 'fused')과 처리 수치(inputinfo)만 간다.
 const fz = {
   core: null, unsub: null,
+  optOutNow: null, // 등급 판단·융합 시작 중 '카메라 없이 그리기'를 받는 함수
   optOut: false, // 이번 참여에서 '카메라 없이 그리기'를 눌렀다
   firstLock: false, // 이번 시작에서 처음 LOCKED(또는 FALLBACK)가 됐다 → 그리기 화면
   waitTap: false, // 새로고침 뒤 (iOS): 동작 센서 권한을 다시 받을 탭을 기다린다
@@ -1295,16 +1304,33 @@ function renderFusionUi() {
 function renderFstart() {
   $('btn-fstart-resume').hidden = !fz.waitTap;
   $('fstart-status').hidden = fz.waitTap;
-  $('btn-nocam-start').disabled = preparing;
 }
 
 const named = (name, msg) => Object.assign(new Error(msg), { name });
+let tierInfo = null; // 등급 판단 결과 (P3 AH) { tier, reasons, camMs, camFrames, ms }. 판단하지 않았으면(강제 엔진) null
+/** 카메라 속도 시험 (AH): 카메라가 열린 뒤 결과 n장의 처리 ms (waitMs 안에 모인 만큼. 표식이 안 보여도 센다) */
+function camSpeedTest(n, waitMs) {
+  return new Promise((resolve) => {
+    const ms = [];
+    let timer = null;
+    const off = camSubscribe((res) => {
+      if (Number.isFinite(res?.ms)) ms.push(res.ms);
+      if (ms.length >= n) done();
+    });
+    function done() { off(); clearTimeout(timer); resolve(ms); }
+    timer = setTimeout(done, waitMs);
+  });
+}
 /**
- * 융합 엔진 준비. 버튼 탭 안에서 불러야 한다 (첫 await 전에 동작 센서 두 권한 → 카메라를 연달아 요청).
- * 카메라를 못 열면 P1 폴백 순서 (자이로 → aim → 터치, AD-1 문구), 카메라는 되고 자이로 점검이 실패하면 카메라 단독 (T2, 'cam').
+ * 카메라 엔진 준비 (P3): mode 'auto' = 기기 등급 판단 (AH, capability.js), 'fused' = 융합 강제 (?engine=fused·운영자, 속도 시험 없이).
+ * 버튼 탭 안에서 불러야 한다: 첫 await 전에 동작 센서 두 권한 → 카메라를 연달아 요청한다 (AG-2).
+ * 그동안 자세 안내 화면 (camMode auto면 모든 등급이 사진 자세, Q1). 판단 중에도 '카메라 없이 그리기'를 누를 수 있다.
+ *   T1 fused: 융합 시작 (첫 LOCKED면 그리기) / T2 cam: 카메라 단독 / 카메라를 못 씀: 자이로 → aim → 터치 + AD-1 문구
+ * 강제 fused가 융합이 못 되면 fallbackFrom 'fused' + 이유. 등급 판단은 폴백이 아니라서 fallbackFrom 없이 tierReasons에 남는다.
+ * @param {'auto'|'fused'} mode
  * @returns {Promise<string>} 정해진 inputMode
  */
-async function prepareFused() {
+async function prepareCamEngines(mode) {
   const needCheck = !(gyro.running && sensorQ?.ok); // 대기에서 올라옴 등: 이미 점검을 통과해 켜져 있으면 다시 하지 않는다
   const permission = needCheck ? gyro.requestPermission() : Promise.resolve(true);
   let camOpen;
@@ -1317,44 +1343,84 @@ async function prepareFused() {
   fz.waitTap = false;
   show('fstart');
   renderFstart();
+  let optOutNow;
+  const optedOut = new Promise((r) => { optOutNow = () => r('optout'); });
+  fz.optOutNow = optOutNow;
   try {
-    const [, c] = await Promise.allSettled([permission, camOpen]);
-    if (camMode !== 'auto') throw named('camMode-off', '카메라 모드 off');
-    if (c.status === 'rejected') throw c.reason;
-    if (needCheck) {
-      if (await permission) {
+    const decision = decideTier({
+      cfg: fcfg,
+      cameraTest: async () => {
+        await camOpen;
+        if (camMode !== 'auto') throw named('camMode-off', '카메라 모드 off');
+        return mode === 'auto' ? camSpeedTest(fcfg.tierFrames, fcfg.tierWaitMs) : null;
+      },
+      sensorCheck: async () => {
+        if (!needCheck) return sensorQ;
+        if (!(await permission)) return { hz: 0, noiseDegS: null, gravity: null, unit: 'unknown', ok: false, failReason: 'permission' };
         gyro.start();
-        sensorQ = await gyro.check();
-      } else {
-        sensorQ = { hz: 0, noiseDegS: null, gravity: null, unit: 'unknown', ok: false, failReason: 'permission' };
-      }
-      const q = sensorQ;
-      console.log(`[fusion] 자이로 점검 ${q.ok ? '통과' : `실패 (${q.failReason})`}: ${q.hz}Hz, 정지 잡음 ${q.noiseDegS ?? '–'}°/s`);
-    }
-    if (camMode !== 'auto') throw named('camMode-off', '카메라 모드 off'); // 점검하는 사이 운영자가 끔
-    camRestart();
-    if (!sensorQ.ok) {
-      // 카메라는 되고 자이로가 안 됨 → 카메라 단독 (T2)
-      gyro.stop();
-      fallbackFrom = 'fused';
-      fallbackReason = `gyro:${sensorQ.failReason}`;
-      inputMode = pointEngine = 'cam';
-      applyPosture('cam');
-      console.log(`[fusion] 자이로를 쓸 수 없어 카메라 단독 (${sensorQ.failReason})`);
+        return gyro.check();
+      },
+      aimProbe: async () => (await aim.requestPermission()) && (await aim.probe()),
+      now: () => performance.now(),
+    });
+    const r = await Promise.race([decision, optedOut]);
+    if (r === 'optout') {
+      // 판단 중에 '카메라 없이 그리기': 카메라는 열리는 중이었으면 열린 뒤에 끈다
+      console.log('[fusion] 카메라 없이 그리기 (판단 중) → 자이로 → aim → 터치 (이번 참여 동안)');
+      camOpen.then(() => camTrack?.stop('optout'), () => {});
+      show('prep');
+      await runGyroCheck(permission);
       return inputMode;
     }
+    await applyTier(r, mode, { camOpen, permission });
+  } finally {
+    preparing = false;
+    fz.optOutNow = null;
+    renderFstart();
+  }
+  return inputMode;
+}
+/** 판단 결과를 적용한다 */
+async function applyTier(r, mode, { camOpen, permission }) {
+  sensorQ = r.sensorQ;
+  const q = sensorQ;
+  console.log(`[fusion] 자이로 점검 ${q.ok ? '통과' : `실패 (${q.failReason})`}: ${q.hz ?? '–'}Hz, 정지 잡음 ${q.noiseDegS ?? '–'}°/s`);
+  if (mode === 'auto') {
+    tierInfo = { tier: r.tier, reasons: r.reasons, camMs: r.camMs, camFrames: r.camFrames, ms: r.ms };
+    console.log(`[tier] ${r.tier} → ${r.engine} (${r.reasons.join(', ')}; 카메라 ${r.camMs ?? '–'}ms ${r.camFrames}장, ${r.ms}ms)`, { tier: r.tier, reasons: r.reasons, camMs: r.camMs, sensorQ: q });
+  }
+  const engine = r.engine;
+  // 판단하는 사이 운영자가 카메라 모드를 껐다: 카메라 엔진은 쓸 수 없다
+  if (CAM_ENGINES.includes(engine) && camMode !== 'auto') { await camFallback('camMode-off', { from: engine, permission }); return; }
+  if (engine === 'fused') {
+    camRestart();
     inputMode = pointEngine = 'fused';
     applyPosture('fused');
     startFusion();
     const i = camTrack?.info || {};
     console.log(`[fusion] 융합 시작: 렌즈 "${i.lens}", 처리 ${i.procShort}, 워커 ${i.worker}, 시야각 ${fusionFovDeg()}°`);
-  } catch (e) {
-    await camFallback(camErrorName(e), { from: 'fused', permission });
-  } finally {
-    preparing = false;
-    renderFstart();
+    return;
   }
-  return inputMode;
+  if (engine === 'cam') {
+    // 카메라는 되고 자이로가 안 됨 → 카메라 단독 (T2)
+    camRestart();
+    gyro.stop();
+    inputMode = pointEngine = 'cam';
+    applyPosture('cam');
+    if (mode === 'fused') { fallbackFrom = 'fused'; fallbackReason = `gyro:${q.failReason}`; }
+    console.log(`[fusion] 자이로를 쓸 수 없어 카메라 단독 (${q.failReason})`);
+    return;
+  }
+  // 카메라를 쓸 수 없음 (권한·없음·느림) → 자이로 → aim → 터치. 카메라 문구 (AD-1)
+  camOpen.then(() => camTrack?.stop('tier'), () => {});
+  if (engine !== 'gyro') gyro.stop();
+  inputMode = engine;
+  pointEngine = engine === 'touch' ? null : engine;
+  applyPosture(inputMode);
+  fallbackReason = r.camError || (r.camMs != null ? 'slow' : 'no-frames');
+  if (mode === 'fused') fallbackFrom = 'fused';
+  console.log(`[cam] 카메라를 쓸 수 없음 (${fallbackReason}) → ${engine}`);
+  notice(engine === 'gyro' ? 'camFallbackGyro' : engine === 'aim' ? 'camFallbackAim' : 'camFallbackTouch');
 }
 /** 준비가 끝난 뒤 알맞은 화면으로 */
 function showAfterPrepare() {
@@ -1365,7 +1431,7 @@ function showAfterPrepare() {
 }
 const needsMotionTap = () => typeof globalThis.DeviceMotionEvent?.requestPermission === 'function' && !gyro.running;
 /**
- * 참여 중에 융합을 다시 켠다: 대기 → 차례, 새로고침 뒤, 터치 → 겨누기.
+ * 참여 중에 융합을 다시 켠다: 대기 → 차례, 새로고침 뒤, 터치 → 겨누기. 등급은 다시 판단하지 않는다 (fused 그대로).
  * iOS에서 동작 센서가 꺼져 있으면(새로고침 뒤) 권한을 탭 안에서 다시 받아야 하므로 시작 화면의 '시작하기'를 기다린다.
  * @param {{ tap?: boolean }} [o] tap: 버튼 탭 안에서 불렀다
  */
@@ -1377,7 +1443,7 @@ async function resumeFused({ tap = false } = {}) {
     renderFstart();
     return;
   }
-  await prepareFused();
+  await prepareCamEngines('fused');
   sendInputInfo();
   showAfterPrepare();
 }
@@ -1385,7 +1451,11 @@ $('btn-fstart-resume').onclick = () => resumeFused({ tap: true });
 
 /** '카메라 없이 그리기' (AG-3): 카메라를 끄고 이번 참여 동안 자이로 (T3, 사진 자세) → aim → 터치 */
 async function optOutCamera() {
-  if (preparing) return;
+  if (preparing) {
+    // 등급 판단·융합 시작 중이면 그쪽이 받아서 처리한다 (권한 창이 떠 있어도 빠져나갈 수 있게)
+    if (fz.optOutNow) { fz.optOut = true; fz.optOutNow(); }
+    return;
+  }
   fz.optOut = true;
   console.log('[fusion] 카메라 없이 그리기 → 자이로 → aim → 터치 (이번 참여 동안)');
   if (CAM_ENGINES.includes(inputMode)) endStroke(inputMode, inputMode === 'cam' ? cam.q : fz.read?.q ?? 0);
@@ -1449,6 +1519,6 @@ window.gyeopbit = {
   aim, gyro, socket, clock,
   get cam() { return camTrack; },
   get clientId() { return clientId; },
-  get state() { return { current, inputMode, myHex, myColor, pointEngine, serverEngine, fallbackFrom, fallbackReason, camMode, posture, aimAxis: gyro.core.aimAxis, sensorQ, calib: calibInfo, chip, lost: lostCount, recenter: recenterCount, gcalStep: gcal.step, cam: { firstOk: cam.firstOk, lost: cam.lost, lostCount: cam.lostCount, n: cam.n, ok: cam.ok, pos: cam.pos, summary: camSummary() }, fused: { on: !!fz.core, state: fz.core?.state ?? null, firstLock: fz.firstLock, recentered: fz.core?.recentered ?? false, waitTap: fz.waitTap, optOut: fz.optOut, read: fz.read && { x: fz.read.x, y: fz.read.y, q: fz.read.q, state: fz.read.state, canStart: fz.read.canStart }, summary: fusionSummary() } }; },
+  get state() { return { current, inputMode, tier: tierOf(inputMode), tierInfo, myHex, myColor, pointEngine, serverEngine, fallbackFrom, fallbackReason, camMode, posture, aimAxis: gyro.core.aimAxis, sensorQ, calib: calibInfo, chip, lost: lostCount, recenter: recenterCount, gcalStep: gcal.step, cam: { firstOk: cam.firstOk, lost: cam.lost, lostCount: cam.lostCount, n: cam.n, ok: cam.ok, pos: cam.pos, summary: camSummary() }, fused: { on: !!fz.core, state: fz.core?.state ?? null, firstLock: fz.firstLock, recentered: fz.core?.recentered ?? false, waitTap: fz.waitTap, optOut: fz.optOut, read: fz.read && { x: fz.read.x, y: fz.read.y, q: fz.read.q, state: fz.read.state, canStart: fz.read.canStart }, summary: fusionSummary() } }; },
   get fusion() { return fz.core; },
 };
