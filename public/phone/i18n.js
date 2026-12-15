@@ -83,6 +83,8 @@ export const STRINGS = {
     camFallbackGyro: '카메라를 쓸 수 없어서 움직임 센서로 그려요.',
     camFallbackAim: '카메라를 쓸 수 없어서 간단 모드로 그려요.',
     camFallbackTouch: '카메라와 움직임 센서를 쓸 수 없어서 터치로 그려요.',
+    // P4 AR-1: 카메라 auto에서 자이로 점검 실패로 간단 모드(aim)가 된 폰 (다른 폰은 뒷면을 벽으로)
+    aimTopPosture: '이 폰은 폰 윗부분으로 벽을 가리켜 주세요.',
     // P3 AG-3: 자이로 + 카메라 융합 (HOLD는 위의 camLost)
     fusionStarting: '벽의 표식을 찾는 중…',
     fusionFallback: '카메라가 벽을 찾지 못해 센서로 이어 그려요. 화면 가운데를 가리키고 탭하세요.',
@@ -172,6 +174,8 @@ export const STRINGS = {
     camFallbackGyro: "The camera isn't available, so you'll draw with the motion sensor.",
     camFallbackAim: "The camera isn't available, so you'll draw in simple mode.",
     camFallbackTouch: "The camera and motion sensor aren't available, so you'll draw with touch.",
+    // P4 AR-1
+    aimTopPosture: 'On this phone, point the top edge of the phone at the wall.',
     // P3 AG-3
     fusionStarting: 'Looking for the marks on the wall…',
     fusionFallback: "The camera can't find the wall, so you'll keep drawing with the motion sensor. Point at the center of the canvas and tap.",

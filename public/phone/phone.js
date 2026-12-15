@@ -1076,11 +1076,21 @@ function camLostNow() {
   sendInputInfo();
 }
 /** 그리기 화면 안내: 쥐는 자세 / 놓쳤을 때. 처음 결과 전에는 그리기 버튼을 잠근다 */
+/**
+ * P4 AR-1: 카메라 auto에서 자이로 점검이 실패해 aim(T3)이 된 폰. 이 행사에서 다른 폰은 '뒷면을 벽으로'(사진 찍듯) 쥐지만
+ * aim은 폰 윗부분이 가리키는 곳을 쓰므로, 그리기 화면에 한 줄로 알려 준다.
+ */
+const aimTopHint = () => inputMode === 'aim' && (joinCamMode ?? camMode) === 'auto' && sensorQ?.ok === false;
 function renderCamHint() {
   const el = $('cam-hint');
   const on = inputMode === 'cam';
   el.hidden = !on;
   hold.disabled = on && !cam.firstOk;
+  if (!on && aimTopHint()) {
+    el.hidden = false;
+    el.textContent = t('aimTopPosture');
+    el.classList.remove('lost');
+  }
   if (!on) return;
   el.textContent = t(cam.lost ? 'camLost' : 'camPosture');
   el.classList.toggle('lost', cam.lost);

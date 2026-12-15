@@ -40,6 +40,7 @@
   .scroll { overflow-x: auto; }
   .muted { color: var(--muted); }
   #chart { width: 100%; height: 180px; display: block; }
+  .preview-empty { margin: 0; min-height: 80px; display: grid; place-items: center; background: var(--bg); border-radius: 8px; }
   #preview { width: 100%; height: auto; min-height: 80px; background: #ddd; border-radius: 8px; display: block; } /* 그림 영역 비율 그대로 */
   #login { max-width: 360px; margin: 18vh auto; background: var(--card); padding: 24px; border-radius: 14px; border: 1px solid var(--line); display: grid; gap: 10px; }
   #login input { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
@@ -133,7 +134,9 @@
 
     <section>
       <h2>현재 캔버스 <small>마지막 스냅샷</small></h2>
-      <img id="preview" alt="캔버스 스냅샷">
+      <img id="preview" alt="캔버스 스냅샷" hidden>
+      <!-- P4 AR-2: 스냅샷이 아직 없으면(표시 화면이 한 번도 안 붙음) 깨진 그림 대신 -->
+      <p id="preview-empty" class="preview-empty muted">표시 화면이 연결되면 나타나요</p>
     </section>
 
     <section class="wide">

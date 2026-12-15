@@ -270,6 +270,9 @@ function drawChart(log, th) {
 }
 
 // 스냅샷 미리보기 (10초마다). 운영자 비밀번호를 key로 붙여야 받을 수 있다.
+// P4 AR-2: 스냅샷이 없으면(404) 깨진 그림 대신 '표시 화면이 연결되면 나타나요'
+$('preview').onload = () => { $('preview').hidden = false; $('preview-empty').hidden = true; };
+$('preview').onerror = () => { $('preview').hidden = true; $('preview-empty').hidden = false; };
 const refreshPreview = () => {
   const key = sessionStorage.getItem('gyeopbit.admin');
   if (!key) return; // 아직 로그인 전
