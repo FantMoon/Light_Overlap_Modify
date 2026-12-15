@@ -653,7 +653,30 @@ function sendInputInfo() {
     userOptOut: fz.optOut, // P3 AG-3: '카메라 없이 그리기'를 눌렀다
     fusion: fusionSummary(), // P3: 조준 상태 시간·조준 유지 비율·relock·지연·감도 (융합을 쓴 적이 없으면 null)
   });
+  sendAimState(); // 엔진·등급이 바뀌었으면 조준 상태도 바로 (1초 제한 안에서)
 }
+
+// P3 AI: 조준 상태 알림 (aimstate {tier, state, lockRatio}) — 바뀔 때 보내되 1초에 1번까지, 마지막 값은 늦게라도 보낸다
+const aimSend = { key: null, at: -Infinity, timer: null };
+function aimStatePayload() {
+  const sum = fz.core || fz.acc ? fusionSummary() : null;
+  return { tier: tierOf(inputMode), state: inputMode === 'fused' ? fz.core?.state ?? null : null, lockRatio: sum?.lockRatio ?? null };
+}
+function sendAimState() {
+  if (!inputMode || !sessionActive || !socket.connected) return;
+  const msg = aimStatePayload();
+  const key = `${msg.tier}|${msg.state}|${msg.lockRatio == null ? '' : Math.round(msg.lockRatio * 100)}`; // 비율은 1% 단위로만 바뀜을 본다
+  if (key === aimSend.key) return;
+  const wait = (fcfg.aimstateMs ?? 1000) - (performance.now() - aimSend.at);
+  if (wait > 0) {
+    if (!aimSend.timer) aimSend.timer = setTimeout(() => { aimSend.timer = null; sendAimState(); }, wait);
+    return;
+  }
+  aimSend.key = key;
+  aimSend.at = performance.now();
+  socket.emit('aimstate', msg);
+}
+setInterval(sendAimState, 1000);
 
 // ── 그리기 ──
 function enterDraw() {
@@ -1503,28 +1526,6 @@ function fusionSummary() {
     fovDeg: s.fovDeg, wallAnchored: s.wallAnchored, reanchors: s.reanchors,
   };
 }
-
-// P3 AI: 조준 상태 알림 (aimstate {tier, state, lockRatio}) — 바뀔 때 보내되 1초에 1번까지, 마지막 값은 늦게라도 보낸다
-const aimSend = { key: null, at: -Infinity, timer: null };
-function aimStatePayload() {
-  const sum = fz.core || fz.acc ? fusionSummary() : null;
-  return { tier: tierOf(inputMode), state: inputMode === 'fused' ? fz.core?.state ?? null : null, lockRatio: sum?.lockRatio ?? null };
-}
-function sendAimState() {
-  if (!inputMode || !sessionActive || !socket.connected) return;
-  const msg = aimStatePayload();
-  const key = `${msg.tier}|${msg.state}|${msg.lockRatio == null ? '' : Math.round(msg.lockRatio * 100)}`; // 비율은 1% 단위로만 바뀜을 본다
-  if (key === aimSend.key) return;
-  const wait = (fcfg.aimstateMs ?? 1000) - (performance.now() - aimSend.at);
-  if (wait > 0) {
-    if (!aimSend.timer) aimSend.timer = setTimeout(() => { aimSend.timer = null; sendAimState(); }, wait);
-    return;
-  }
-  aimSend.key = key;
-  aimSend.at = performance.now();
-  socket.emit('aimstate', msg);
-}
-setInterval(sendAimState, 1000);
 
 // ?debug=fusion: 융합 디버그 오버레이 (AG-4). 화면에만 그린다
 if (params.get('debug') === 'fusion') {

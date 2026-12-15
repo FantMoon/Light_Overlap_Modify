@@ -144,7 +144,7 @@ test('aimstate: 등급·조준 상태·조준 유지 비율을 운영자 화면 
   assert.equal(srv.gallery.participants.has('p3-aim-02'), false);
 });
 
-test('등급 분포: aimstate가 없으면 inputinfo의 tier, 그것도 없으면 엔진으로 (fused T1 · cam T2 · gyro·aim T3 · touch T4)', async (t) => {
+test('등급 분포: aimstate와 inputinfo의 tier 중 나중 값, 둘 다 없으면 엔진으로 (fused T1 · cam T2 · gyro·aim T3 · touch T4)', async (t) => {
   const { connect, srv } = start(t, { camMode: 'auto' });
   const phones = [];
   for (const [id, info] of [['tier-a', { engine: 'fused', tier: 'T1' }], ['tier-b', { engine: 'cam' }], ['tier-c', { engine: 'gyro' }], ['tier-d', { engine: 'aim' }], ['tier-e', { engine: 'touch' }], ['tier-f', null]]) {
@@ -158,6 +158,11 @@ test('등급 분포: aimstate가 없으면 inputinfo의 tier, 그것도 없으�
   phones[1].emit('aimstate', { tier: 'T3', state: null, lockRatio: null });
   await sleep(60);
   assert.deepEqual(srv.gallery.tierCounts(), { T1: 1, T2: 0, T3: 3, T4: 1, none: 1 });
+  // 나중에 온 inputinfo가 앞선 aimstate보다 먼저 (예: '카메라 없이 그리기'로 엔진이 바뀐 직후)
+  await sleep(5);
+  phones[0].emit('inputinfo', { engine: 'gyro', tier: 'T3', userOptOut: true });
+  await sleep(60);
+  assert.deepEqual(srv.gallery.tierCounts(), { T1: 0, T2: 0, T3: 4, T4: 1, none: 1 });
 });
 
 test("fused: 과녁 기록 src 'fused'·비교표 fused 줄, 입력 기록에 등급·자세·조준 상태 시간·조준 유지 비율·relock·지연·감도·카메라 Hz", async (t) => {

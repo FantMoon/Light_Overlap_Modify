@@ -754,9 +754,11 @@ export class Gallery {
     return true;
   }
 
-  /** 이 사람의 지금 등급: aimstate → inputinfo → 엔진 */
+  /** 이 사람의 지금 등급: aimstate와 inputinfo 중 나중 값 → 엔진 */
   tierOf(p) {
-    return p?.aim?.tier ?? p?.input?.tier ?? TIER_OF[p?.input?.engine] ?? null;
+    const a = p?.aim?.tier, i = p?.input?.tier;
+    if (a && (!i || p.aim.at >= (p.inputAt ?? 0))) return a;
+    return i ?? a ?? TIER_OF[p?.input?.engine] ?? null;
   }
   /** 조준 유지 비율: aimstate와 inputinfo 중 나중 값 */
   lockRatioOf(p) {
