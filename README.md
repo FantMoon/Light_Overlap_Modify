@@ -251,6 +251,33 @@ aim과 gyro(그리고 cam)를 비교할 때는 같은 사람·같은 폰·같은
 - 기종 이름은 그 폰에서 `?test=device`를 한 번 하면 폰에 기억되고, 이후 참여 기록·과녁 시도·측정 시험에 함께 남아 결정 보드에서 기종으로 거를 수 있습니다.
 - 기기 시험·측정 시험 기록에는 숫자와 짧은 글자만 들어갑니다. 사진·영상·얼굴 정보, 좌표 표본은 남기지 않습니다.
 
+## 도쿄 운영 도구 (P5)
+
+전시 5일을 코드 없이 버티기 위한 도구. 설치 순서는 [`docs/현장설치.md`](docs/현장설치.md), 매일 여닫기는 [`docs/일일운영.md`](docs/일일운영.md), 문제가 생기면 [`docs/현장대처.md`](docs/현장대처.md).
+
+| 도구 | 어디서 | 하는 일 |
+|---|---|---|
+| 현장 점검 | 운영자 '현장 점검' 탭 (`/admin#sitecheck`) | HTTPS·표시 화면·투사 보정·카메라·비밀번호·디스크·저장·시계·지연·백업 10항목을 통과 / 주의 / 실패로 (열려 있으면 10초마다). **점검 결과 복사**는 마크다운 표 |
+| 비상 스위치 | 운영자 화면 맨 위 | **새 참여 멈춤**(폰에 '잠시 참여를 멈췄어요. 곧 다시 열려요.'), **터치 전용**, **카메라 끄기**, **표시 화면 '잠시 점검 중'**. 확인 창 1번, 서버를 다시 켜도 그대로, 변경 이력에 `by: emergency` |
+| 백업 | `BACKUP_DIR` + 운영자 맨 위 **지금 백업** | 1시간마다 바뀐 파일만 `BACKUP_DIR/<날짜_시각>/`에 (`backup.json`이 그 시각 전체 목록). 실패해도 경고만 |
+| 되살리기 | `npm run restore -- <백업 폴더> [--config config/tokyo.env] [--dry-run]` | 서버가 꺼져 있을 때만. 지금 data를 `data/archive/<시각>_before-restore/`로 옮긴 뒤 복사 (지우지 않음) |
+| 참여 포스터 | 운영자 맨 위 **참여 포스터** (`/admin/poster?size=a4\|a3`) | QR(A4 9cm·A3 12.7cm), 3단계 일·영·한, '기본 카메라 앱으로', 카메라 모드에 맞는 쥐는 자세 그림, 개인정보·촬영 안내. QR이 localhost·http면 인쇄 막힘 |
+| 키오스크 | `npm run kiosk -- --screen 2 [--config config/tokyo.env]` | 크롬(없으면 엣지)을 따로 둔 프로필로 전체 화면, 번역·복원 팝업 끔, 꺼지면 다시 띄움, 표시 화면 상태 보고가 끊기면 다시 띄움. `--list-screens`, `--dry-run` |
+| 언어 | 폰 오른쪽 위 `한 · 日 · EN`, 표시 화면 `?lang=ko` | 폰은 브라우저 언어로 처음 고름(없으면 영어), 표시 화면 안내는 기본 일본어 + 영어. 글은 [`docs/번역검토.md`](docs/번역검토.md) (일본어는 초안) |
+| 앱 안 브라우저 | QR 주소 `/?openExternalBrowser=1` | LINE에서 열면 바깥 브라우저로 (LINE 문서). 그래도 앱 안이면 일본어 안내와 'Safari・Chromeで開く' |
+
+표시 화면은 스스로 복구한다: WebGL을 잃으면 다시 그리고(10초 안에 안 돌아오면 새로고침), 프레임이 10초 멈추면 새로고침, 서버가 끊기면 화면을 그대로 두고 다시 붙는다. 투사 보정은 서버 `data/settings.json`에도 저장되어 새 프로필에서 되살아난다 (운영자 '고급 설정'에서 내보내기·불러오기).
+
+### 규모·부하·장시간 시험 (P5, `npm test`와 따로)
+
+표시 화면까지 재려면 Playwright가 필요하다 (아래 '테스트'처럼 프로젝트 밖에 설치하고 `--playwright <경로>` 또는 환경변수 `PLAYWRIGHT_MODULE`).
+
+| 명령 | 재는 것 | 합격 |
+|---|---|---|
+| `node scripts/scale-test.mjs --playwright <경로>` | 5일 규모(하루 300명 × 40획 × 150점 × 5일, `config.scale`)의 0.1·0.3·1× 합성 캔버스로 저장 막힘·불러오기·메모리·canvas:full·새로고침·삭제·fps·픽셀 차이 | 계획서 'P5 구현 기준' 표 |
+| `npm run test:load` (= `node scripts/loadtest.mjs --phones 5 --queue 0 --minutes 2`, 지시의 짧은 판) | 실제 폰 프로토콜의 가상 폰 5대 + GPU 표시 화면. 30분 판은 `--phones 10 --queue 3 --minutes 30` (그림 10 + 대기 3) | 오류 0, 손 → 화면 p95 < 200ms, 60fps (구간마다 57 이상). 합격이면 종료 코드 0 |
+| `node scripts/soak.mjs --minutes 30 --playwright <경로>` | 부하 시험을 오래 걸며 5분마다 `data/soak/soak-<시각>.jsonl`, 시작 15분 뒤 서버 시간대의 자정을 넘김 | 부하 시험 기준 + 8시간 추정 서버 메모리 증가 < 200MB + 자정에 날짜 파일이 나뉘고 캔버스가 이어짐 |
+
 ## 운영자 설정 저장 (`data/settings.json`)
 
 운영자 화면에서 바꾼 **기본 입력 엔진, 과녁 측정 거리, 카메라 모드**는 `data/settings.json`에 저장되어 서버를 다시 켜도 남습니다 (임시 파일에 쓴 뒤 이름을 바꾸는 방식). 우선순위는 **파일 → 환경변수 → 기본값**입니다 (P2 결정 Q2).
@@ -291,6 +318,10 @@ aim과 gyro(그리고 cam)를 비교할 때는 같은 사람·같은 폰·같은
 | `CLOUDFLARED` | (PATH에서 찾음) | (P4) `npm run dev:phone`·`npm run tunnel`이 쓸 cloudflared 실행 파일 경로 |
 | `DATA_DIR` | `./data` | 저장 위치 |
 | `TZ_NAME` | `Asia/Seoul` | 날짜별 파일(daily, snapshots, inputlog, targettest)의 기준 시간대 |
+| `BACKUP_DIR` | (없음) | (P5) 백업 폴더 (USB 등 다른 디스크). 비우면 백업 꺼짐 |
+| `BACKUP_EVERY_MS` | 3600000 | (P5) 백업 주기 (1시간). 서버를 켜고 1분 뒤 한 번 |
+| `QR_OPEN_EXTERNAL` | `1` | (P5) `0`이면 QR 주소에 `?openExternalBrowser=1`을 붙이지 않음 (P4 QR과 같음) |
+| `SCALE_PEOPLE_PER_DAY` 등 | 300 / 40 / 150 / 5 / 8 | (P5) 규모 가정 `SCALE_PEOPLE_PER_DAY`·`SCALE_STROKES_PER_PERSON`·`SCALE_POINTS_PER_STROKE`·`SCALE_DAYS`·`SCALE_HOURS_PER_DAY` (규모 시험·디스크 예상) |
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` | (없음) | 넣으면 소셜 로그인으로 색 저장 기능이 켜짐 |
 
 ### 설정 파일 (`--config`, P4·P5)
@@ -403,7 +434,15 @@ P4 E2E(`test/e2e/p4-field.e2e.mjs`)도 같은 방법으로 돌립니다. 폰 `?t
 node <프로젝트 경로>/test/e2e/p4-field.e2e.mjs --playwright node_modules/playwright/index.mjs
 ```
 
+P5 E2E(`test/e2e/p5-tokyo.e2e.mjs`)도 같은 방법으로 돌립니다 (`--only W|X|Y`로 한 구역만). 실제 GPU 표시 화면으로 W 장애 복구(WebGL 잃음·안 돌아옴, 서버 35초 꺼짐, 프레임 멈춤, 새 프로필의 투사 보정), X 일본어 폰(360px 폭 모든 화면 넘침 없음, 한·日·EN 전환, LINE·인스타그램 앱 안 브라우저)과 참여 포스터(localhost면 인쇄 막힘, A4·A3 QR 8cm 이상·PDF 한 장), Y 비상 스위치(폰 띠·표시 화면 '잠시 점검 중'·이력)와 현장 점검 탭을 확인합니다. 끝나면 `phone-ja.png`, `poster.png`, `site-check.png`를 찍습니다 (`--update-screenshots`면 docs/screenshots에).
+
+```bash
+node <프로젝트 경로>/test/e2e/p5-tokyo.e2e.mjs --playwright node_modules/playwright/index.mjs
+```
+
 P4 시험 (`npm test`에 들어 있음): `p4-tunnel`(가짜 cloudflared로 주소 찾기·재시작·설치 안내), `p4-publicurl`, `p4-https`(자체 서명 인증서로 https·wss·넘기기), `p4-devtest`, `p4-measure`, `p4-board`(계획서 표와 `criteria` 비교 포함), `p4-tuning`(폰이 받는 키 목록 고정, 설정 파일).
+
+P5 시험 (`npm test`에 들어 있음): `p5-at`(기종 이름·보드 자세 열·`--config`), `p5-au`(추가 기록·구운 층·이전·되돌리기), `p5-av`(부하 시험 도구·자정 판정, 짧은 서버 부하), `p5-aw`(강제 종료·공유기·투사 보정 서버 보관·표시 화면 상태·키오스크 명령줄), `p5-ax`(세 언어 키·앱 안 브라우저·QR·포스터 글), `p5-ay`(현장 점검 판정·비상 스위치·백업·되살리기). 규모·부하·장시간 시험은 위 '도쿄 운영 도구 (P5)'.
 
 융합 시험 (`npm test`에 들어 있음): `fusion.test.js`가 `test/helpers/synth-motion.js`(벽 3m, 자이로 60Hz + 바이어스·잡음, 카메라 결과 + 지연·놓침·튀는 값)로 수렴·흐름·끊김·튀는 값·자리 이동·재잠금·지연 추정·떨림·그리는 중 제한·상태 경계·축을 시드 고정으로 확인하고 결과 값을 출력합니다. `capability.test.js`는 등급 조합, `p3-server.test.js`는 운영자 엔진·aimstate·등급 분포·입력 기록입니다.
 
