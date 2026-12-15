@@ -2,7 +2,7 @@
 import { t, applyI18n, setLang, getLang } from './i18n.js';
 import { createAim } from './aim.js';
 import { createGyro, parseOneEuro, mountGyroDebug } from './gyro.js';
-import { solveTwoPoint, quickCalibration, GYRO_DEFAULTS, OneEuro } from './gyro-core.js';
+import { solveTwoPoint, quickCalibration, GYRO_DEFAULTS, OneEuro, postureFor } from './gyro-core.js';
 import { randomColor } from './face-color.js';
 import { lchToHex } from '/shared/color.js';
 import { logoSvg } from '/shared/logo.js';
@@ -37,6 +37,10 @@ let pointEngine = null; // 이번 참여에서 겨누기에 쓰는 엔진 ('aim'
 let fallbackFrom = null; // 처음 고른 엔진을 못 써서 다른 방식으로 바뀌었으면 그 엔진: 'gyro'(센서 점검 실패) | 'cam'(카메라를 못 엶)
 let fallbackReason = null; // (P2) cam을 못 쓴 이유: NotAllowedError·NotFoundError·NotSupportedError·insecure·camMode-off 등
 let camMode = null; // (P2) 'off' | 'auto' (/api/config, hello, 'camMode' 이벤트)
+// (P3 AE-2) 쥐는 자세: 참여를 시작할 때의 camMode로 정하고(postureFor) 그 참여 동안 유지한다.
+// 운영자가 참여 중에 camMode를 바꿔도 다음 참여부터 (카메라를 끄면 지금 참여는 같은 자세로 자이로에 내려간다).
+let joinCamMode = null;
+let posture = null; // 'back'(사진 자세, 뒷면 카메라가 벽) | 'top'(P1 윗변) | null(터치)
 let sensorQ = null; // 자이로 센서 점검 결과 { hz, noiseDegS, gravity, unit, ok, failReason }
 let current = 'intro';
 let endAt = null;
@@ -279,6 +283,8 @@ async function decideInputMode() {
   // 입력 기록은 참여 단위. 자이로 기준은 시간이 지나면 수평 방향이 흐르므로 새 참여마다 다시 맞춘다 (aim은 P0처럼 유지)
   calibInfo = null; recenterCount = 0; lostCount = 0; lostActive = false; unitGuessed = false;
   gyro.core.clearCalibration();
+  joinCamMode = camMode;
+  applyPosture(engine);
   if (engine === 'gyro') return prepareGyro();
   if (engine === 'cam') return prepareCam();
   if (engine === 'touch') { inputMode = 'touch'; pointEngine = null; return; }
@@ -291,6 +297,18 @@ async function decideInputMode() {
   const ok = (await aim.requestPermission()) && (await aim.probe());
   inputMode = ok ? 'aim' : 'touch';
   pointEngine = ok ? 'aim' : null;
+  applyPosture(inputMode);
+}
+
+/**
+ * 쓰는 엔진에 맞춰 자세를 정하고 자이로 조준 축을 맞춘다 (P3 AE-2). 자세 규칙은 gyro-core.js postureFor 하나에 있다.
+ * 축이 바뀌면 자이로 보정이 지워진다 (보정 화면에서 다시 맞춘다).
+ */
+function applyPosture(engine) {
+  const p = postureFor(joinCamMode ?? camMode, null, engine);
+  posture = p.posture;
+  if (p.aimAxis && engine === 'gyro') gyro.core.setAimAxis(p.aimAxis);
+  return p;
 }
 
 let preparing = false; // 센서 점검 중에는 서버 상태가 와도 화면을 바꾸지 않는다 (끝나면 부른 쪽이 정한다)
@@ -327,6 +345,7 @@ async function runGyroCheck(permission, { announce = false } = {}) {
   console.log(`[gyro] 센서 점검 ${q.ok ? '통과' : `실패 (${q.failReason})`}: ${q.hz}Hz, 정지 잡음 ${q.noiseDegS ?? '–'}°/s, 중력 ${q.gravity ?? '–'}m/s², 단위 ${q.unit}`);
   if (q.ok) {
     inputMode = pointEngine = 'gyro';
+    applyPosture('gyro');
     if (fromCam && announce) notice('camFallbackGyro');
   } else {
     gyro.stop();
@@ -334,6 +353,7 @@ async function runGyroCheck(permission, { announce = false } = {}) {
     const ok = (await aim.requestPermission()) && (await aim.probe());
     inputMode = ok ? 'aim' : 'touch';
     pointEngine = ok ? 'aim' : null;
+    applyPosture(inputMode);
     // 카메라에서 내려온 것이면 카메라 문구 (AD-1), 아니면 P1 문구 그대로
     notice(fromCam ? (ok ? 'camFallbackAim' : 'camFallbackTouch') : (ok ? 'fallbackAim' : 'fallbackTouch'));
     console.log(`[gyro] 최종 입력 방식: ${inputMode} (자이로 점검 실패: ${q.failReason})`);
@@ -480,7 +500,9 @@ function renderGcalib() {
     b.textContent = bold;
     prompt.append(pre, b, post);
   }
-  $('gcal-desc').hidden = !quick;
+  // 사진 자세(P3 AE-2)면 두 점 보정에서도 쥐는 법을 보인다. 윗변 자세의 '빨리 시작' 설명은 P1 그대로
+  $('gcal-desc').textContent = t(posture === 'back' ? 'camPosture' : 'calibDesc');
+  $('gcal-desc').hidden = !quick && posture !== 'back';
   $('gcal-quick').hidden = quick;
   $('gcal-retry').hidden = !gcal.retry;
 }
@@ -619,6 +641,7 @@ $('btn-mode').onclick = async () => {
   const ok = (await aim.requestPermission()) && (await aim.probe());
   if (!ok) { alert('이 기기에서는 방향 센서를 쓸 수 없어요 / Motion sensor unavailable'); return; }
   inputMode = pointEngine = 'aim';
+  applyPosture('aim');
   show('calib');
   sendInputInfo();
 };
@@ -989,6 +1012,7 @@ async function prepareCam() {
     if (camMode !== 'auto') throw Object.assign(new Error('카메라 모드 off'), { name: 'camMode-off' }); // 여는 사이 운영자가 끔
     camRestart();
     inputMode = pointEngine = 'cam';
+    applyPosture('cam');
     const i = track.info;
     console.log(`[cam] 카메라 엔진: 렌즈 "${i.lens}", 처리 ${i.procShort}, 워커 ${i.worker}`);
   } catch (e) {
@@ -1047,5 +1071,5 @@ window.gyeopbit = {
   aim, gyro, socket, clock,
   get cam() { return camTrack; },
   get clientId() { return clientId; },
-  get state() { return { current, inputMode, myHex, myColor, pointEngine, serverEngine, fallbackFrom, fallbackReason, camMode, sensorQ, calib: calibInfo, chip, lost: lostCount, recenter: recenterCount, gcalStep: gcal.step, cam: { firstOk: cam.firstOk, lost: cam.lost, lostCount: cam.lostCount, n: cam.n, ok: cam.ok, pos: cam.pos, summary: camSummary() } }; },
+  get state() { return { current, inputMode, myHex, myColor, pointEngine, serverEngine, fallbackFrom, fallbackReason, camMode, posture, aimAxis: gyro.core.aimAxis, sensorQ, calib: calibInfo, chip, lost: lostCount, recenter: recenterCount, gcalStep: gcal.step, cam: { firstOk: cam.firstOk, lost: cam.lost, lostCount: cam.lostCount, n: cam.n, ok: cam.ok, pos: cam.pos, summary: camSummary() } }; },
 };

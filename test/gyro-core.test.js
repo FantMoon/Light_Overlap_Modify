@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createGyroCore, solveTwoPoint, quickCalibration, defaultK, frameFrom, evaluateSensorCheck, createLostDetector,
-  qmul, qconj, qrot, qlen, qnormalize, qFromAxisAngle, normalize, angleDeg, GYRO_DEFAULTS,
+  qmul, qconj, qrot, qlen, qnormalize, qFromAxisAngle, normalize, angleDeg, GYRO_DEFAULTS, AIM_AXES, postureFor,
 } from '../public/phone/gyro-core.js';
 import { config } from '../server/config.js';
 
@@ -40,11 +40,11 @@ function slerp(a, b, k) {
  *  unit: 'deg' | 'rad' (rotationRate 단위), sign: 가속도 부호 (+1 = W3C 표준, −1 = 반대로 주는 브라우저),
  *  biasDegS: 기기 x·y·z축 자이로 바이어스(deg/s), noiseDegS: 회전 속도 잡음 표준편차, orientation: deviceorientation도 보내는가
  */
-function makePhone(core, { hz = 60, unit = 'deg', sign = 1, biasDegS = [0, 0, 0], noiseDegS = 0, orientation = true, seed = 7 } = {}) {
+function makePhone(core, { hz = 60, unit = 'deg', sign = 1, biasDegS = [0, 0, 0], noiseDegS = 0, orientation = true, seed = 7, q0 = [1, 0, 0, 0] } = {}) {
   const rand = rng(seed);
   const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand());
   const dtMs = 1000 / hz;
-  let q = [1, 0, 0, 0];
+  let q = q0;
   let t = 1000;
   function emit(next, { dt = dtMs, accMag = 9.81 } = {}) {
     const dq = qmul(qconj(q), next); // 기기 좌표에서 본 이번 구간의 회전
@@ -384,4 +384,126 @@ test('13. 센서 점검: rotationRate null, 낮은 Hz, 큰 잡음, 중력 이상
   // rad/s로 판별된 기기: 0.1 rad/s ≈ 5.7°/s 잡음은 실패, 0.005 rad/s ≈ 0.3°/s는 통과
   assert.equal(evaluateSensorCheck(make({ noise: 0.1 }), {}, 'rad').failReason, 'noisy');
   assert.equal(evaluateSensorCheck(make({ noise: 0.005 }), {}, 'rad').ok, true);
+});
+
+// ───────────────── P3 AE-1: 조준 축 'back' (사진 자세) ─────────────────
+
+/**
+ * 사진 자세의 참 자세: 폰을 세워 들고(윗변이 위) 뒷면 카메라가 벽(세계 +y)을 본다.
+ * 기기 x → 세계 +x(오른쪽), 기기 y → 세계 +z(위), 기기 z → 세계 −y(사용자 쪽) = 세계 x축으로 +90°.
+ * yaw는 오른쪽으로, pitch는 위로(도), roll은 카메라 축(기기 z) 둘레로 시계 방향(도).
+ */
+const photoPose = (yaw, pitch = 0, roll = 0) => qmul(
+  qmul(qFromAxisAngle([0, 0, 1], -yaw * D2R), qFromAxisAngle([1, 0, 0], (90 + pitch) * D2R)),
+  qFromAxisAngle([0, 0, 1], -roll * D2R),
+);
+
+test('AE-1 사진 자세 합성 폰: 뒷면 카메라(기기 −z)가 벽(+y)을, 윗변(기기 +y)이 위(+z)를 향한다', () => {
+  const q = photoPose(0);
+  assert.ok(angleDeg(qrot(q, AIM_AXES.back), [0, 1, 0]) < 1e-9);
+  assert.ok(angleDeg(qrot(q, AIM_AXES.top), [0, 0, 1]) < 1e-9);
+  assert.ok(angleDeg(qrot(q, [1, 0, 0]), [1, 0, 0]) < 1e-9, '화면 오른쪽 = 세계 오른쪽');
+  // roll은 카메라 축 둘레라 조준 방향이 그대로다
+  assert.ok(angleDeg(qrot(photoPose(0, 0, 30), AIM_AXES.back), [0, 1, 0]) < 1e-9);
+});
+
+test("AE-1 aimAxis 'back': yaw 10°·pitch 5°가 탄젠트 사영식에 맞고 부호가 'top'과 같다 (오른쪽 +x, 위 −y)", () => {
+  const core = createGyroCore({ W, H, aimAxis: 'back' });
+  assert.equal(core.aimAxis, 'back');
+  const phone = makePhone(core, { q0: photoPose(0) });
+  readyAndQuickCalibrate(core, phone);
+  assert.ok(angleDeg(core.direction, [0, 1, 0]) < 0.05, '처음 조준 = 벽 쪽');
+  phone.moveTo(photoPose(10), 500);
+  phone.hold(1000);
+  let p = pxOf(core, phone);
+  assert.ok(Math.abs(p.px - (W / 2 + K * Math.tan(10 * D2R))) < 0.5, `오른쪽 10° px=${p.px.toFixed(2)}`);
+  assert.ok(Math.abs(p.py - H / 2) < 0.5, `py=${p.py.toFixed(2)}`);
+  phone.moveTo(photoPose(0, 5), 500);
+  phone.hold(1000);
+  p = pxOf(core, phone);
+  assert.ok(Math.abs(p.py - (H / 2 - K * Math.tan(5 * D2R))) < 0.5, `위로 5° py=${p.py.toFixed(2)}`);
+  assert.ok(Math.abs(p.px - W / 2) < 0.5);
+  // 둘을 함께: d·r / d·d0 그대로
+  phone.moveTo(photoPose(-12, 4), 600);
+  phone.hold(1000);
+  const d = qrot(photoPose(-12, 4), AIM_AXES.back);
+  p = pxOf(core, phone);
+  assert.ok(Math.abs(p.px - (W / 2 + (K * d[0]) / d[1])) < 0.5);
+  assert.ok(Math.abs(p.py - (H / 2 - (K * d[2]) / d[1])) < 0.5);
+});
+
+test("AE-1 aimAxis 'back': 폰을 카메라 축으로 30° 돌려도(roll) 오른쪽·위쪽이 그대로다", () => {
+  const core = createGyroCore({ W, H, aimAxis: 'back' });
+  const phone = makePhone(core, { q0: photoPose(0) });
+  readyAndQuickCalibrate(core, phone);
+  phone.moveTo(photoPose(0, 0, 30), 500);
+  phone.hold(800);
+  let p = pxOf(core, phone);
+  assert.ok(Math.hypot(p.px - W / 2, p.py - H / 2) < 0.5, `roll만 하면 커서가 가운데에 남는다 (${p.px.toFixed(2)}, ${p.py.toFixed(2)})`);
+  // roll 30°인 채로 오른쪽 10°·위 5°: 화면이 기울어 있어도 벽의 오른쪽·위쪽으로 간다
+  phone.moveTo(photoPose(10, 5, 30), 600);
+  phone.hold(1000);
+  p = pxOf(core, phone);
+  const d = qrot(photoPose(10, 5, 30), AIM_AXES.back);
+  assert.ok(Math.abs(p.px - (W / 2 + (K * d[0]) / d[1])) < 0.5 && p.px > W / 2 + 400, `px=${p.px.toFixed(2)}`);
+  assert.ok(Math.abs(p.py - (H / 2 - (K * d[2]) / d[1])) < 0.5 && p.py < H / 2 - 150, `py=${p.py.toFixed(2)}`);
+  // 같은 움직임을 roll −30°로 해도 같은 자리
+  phone.moveTo(photoPose(10, 5, -30), 600);
+  phone.hold(1000);
+  const p2 = pxOf(core, phone);
+  assert.ok(Math.hypot(p2.px - p.px, p2.py - p.py) < 0.5, 'roll 방향과 무관');
+  // 보정할 때 이미 roll 30°였어도 오른쪽·위쪽은 세계 기준이다 (frameFrom은 d0와 세계 위쪽만 쓴다)
+  const core2 = createGyroCore({ W, H, aimAxis: 'back' });
+  const phone2 = makePhone(core2, { q0: photoPose(0, 0, 30) });
+  readyAndQuickCalibrate(core2, phone2);
+  phone2.moveTo(photoPose(10, 0, 30), 500);
+  phone2.hold(800);
+  const p3 = pxOf(core2, phone2);
+  assert.ok(Math.abs(p3.px - (W / 2 + K * Math.tan(10 * D2R))) < 0.5 && Math.abs(p3.py - H / 2) < 0.5, `(${p3.px.toFixed(2)}, ${p3.py.toFixed(2)})`);
+});
+
+test("AE-1 aimAxis 'back': 사진 자세에서도 중력 보정이 기울기 오차를 줄이고, 바이어스를 추정한다", () => {
+  const core = createGyroCore({ W, H, aimAxis: 'back' });
+  const phone = makePhone(core, { q0: photoPose(0), biasDegS: [0, 0.8, 0] }); // 사진 자세에서 yaw = 기기 y축
+  phone.hold(1200);
+  assert.equal(core.stats.sign, 1, '부호는 deviceorientation과 비교해 정한다');
+  core._setOrientation(qmul(phone.q, qFromAxisAngle([1, 0, 0], 5 * D2R)));
+  const e0 = tiltErr(core, phone);
+  phone.hold(3000);
+  const e3 = tiltErr(core, phone);
+  assert.ok(Math.abs(e0 - 5) < 0.01 && e3 < 0.5, `${e0.toFixed(3)}° → ${e3.toFixed(3)}°`);
+  assert.equal(core.stats.gravityCorrection, true);
+  assert.ok(Math.abs(core.stats.biasDegS[1] - 0.8) < 0.02, `bias=${core.stats.biasDegS}`);
+  // 방향 센서가 없는 브라우저도 사진 자세에서 부호를 맞게 정한다 (윗변이 위 → 기기 +y가 '위')
+  const core3 = createGyroCore({ W, H, aimAxis: 'back' });
+  const phone3 = makePhone(core3, { q0: photoPose(0, 10), orientation: false });
+  phone3.hold(3200);
+  assert.deepEqual([core3.stats.sign, core3.stats.signSource], [1, 'posture']);
+});
+
+test("AE-1 기본 조준 축은 'top'(P1)이고, setAimAxis로 바꾸면 보정을 지운다", () => {
+  const core = createGyroCore({ W, H });
+  assert.equal(core.aimAxis, 'top');
+  assert.equal(core.stats.aimAxis, 'top');
+  const phone = makePhone(core);
+  readyAndQuickCalibrate(core, phone);
+  assert.ok(core.calibration);
+  assert.equal(core.setAimAxis('top'), false, '같은 축이면 아무것도 안 한다');
+  assert.ok(core.calibration);
+  assert.equal(core.setAimAxis('side'), false, '모르는 축은 무시');
+  assert.equal(core.setAimAxis('back'), true);
+  assert.equal(core.calibration, null);
+  assert.equal(core.aimAxis, 'back');
+  // 화면이 위를 보는 P1 자세에서 뒷면 카메라는 바닥(−z)을 본다
+  assert.ok(angleDeg(core.direction, [0, 0, -1]) < 0.05);
+});
+
+test('AE-2 postureFor: camMode가 자세를 정한다 (Q1 답 (가)), 간단 모드는 윗변, 터치는 자세 없음', () => {
+  for (const tier of ['T1', 'T2', 'T3', null]) {
+    assert.deepEqual(postureFor('auto', tier, tier === 'T2' ? 'cam' : tier === 'T3' ? 'gyro' : 'fused'), { posture: 'back', aimAxis: 'back' }, `auto ${tier}`);
+    assert.deepEqual(postureFor('off', tier, 'gyro'), { posture: 'top', aimAxis: 'top' }, `off ${tier}`);
+  }
+  assert.deepEqual(postureFor('auto', 'T3', 'aim'), { posture: 'top', aimAxis: 'top' }, 'aim.js는 윗변 자세만 계산한다');
+  assert.deepEqual(postureFor('auto', 'T4', 'touch'), { posture: null, aimAxis: null });
+  assert.deepEqual(postureFor('off', null, 'touch'), { posture: null, aimAxis: null });
 });

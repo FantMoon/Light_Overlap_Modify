@@ -6,7 +6,9 @@
 //   세계: z = 위(중력 반대). 수평 방향(yaw)의 기준은 시작할 때 정해질 뿐 의미가 없고, 보정에서 잡은 기준 방향 d0이 기준이 된다.
 //   q: 기기 → 세계 회전 (v_world = q·v·q*)
 //
-// 자세 가정은 aim.js와 같다: 폰 윗변(기기 y축)이 가리키는 방향이 조준 방향이다. 폰을 축으로 돌리는 것(gamma)과 무관하다.
+// 조준 축 aimAxis (P3 AE-1): 'top' = 폰 윗변(기기 y축)이 가리키는 방향 (P1, aim.js와 같은 자세. gamma와 무관),
+//   'back' = 뒷면 카메라 방향(기기 −z축, 사진 찍는 자세. 폰을 카메라 축으로 돌리는 것(roll)과 무관).
+//   계산식은 같고 축만 다르다. 기준 방향 d0의 오른쪽 r·위쪽 u는 두 축 모두 세계 위쪽(중력 반대) 기준이다 (frameFrom).
 //
 // 흐름 (샘플 하나마다, pushMotion)
 //   1. dt = event.timeStamp 차이. 0 이하이거나 maxDtMs를 넘으면 적분하지 않는다 (끊김).
@@ -14,7 +16,7 @@
 //   3. 중력 보정(Mahony): 측정한 '위'(부호 보정한 가속도) × 예측한 '위' 를 kp배 해서 ω에 더한다.
 //      가속도 크기가 gravity ± dynamicTolerance를 벗어나면(손을 휘두르는 중) 하지 않는다. pitch·roll만 맞춰지고 yaw는 보정되지 않는다.
 //   4. q ← normalize(q ⊗ exp(ω·dt/2))
-//   5. d = q·(0,1,0) → 탄젠트 사영 x = (d·r)/(d·d0), y = (d·u)/(d·d0) → px = cx + Kx·x, py = cy − Ky·y → One Euro 필터
+//   5. d = q·(조준 축) → 탄젠트 사영 x = (d·r)/(d·d0), y = (d·u)/(d·d0) → px = cx + Kx·x, py = cy − Ky·y → One Euro 필터
 
 const D2R = Math.PI / 180;
 const R2D = 180 / Math.PI;
@@ -130,7 +132,31 @@ export function upFromOrientation(beta, gamma) {
 /** 가로 시야각 fovXDeg로 그림 영역 가로 W를 덮을 때의 감도 (px / tan) */
 export const defaultK = (W, fovXDeg) => (W / 2) / Math.tan((fovXDeg / 2) * D2R);
 
-/** 기준 방향 d0에 대한 오른쪽 r(수평)과 위쪽 u. 벽의 가로는 수평이라고 본다 */
+/** 조준 축 (기기 좌표, P3 AE-1): 'top' = 윗변 (0, 1, 0), 'back' = 뒷면 카메라 (0, 0, −1) */
+export const AIM_AXES = { top: [0, 1, 0], back: [0, 0, -1] };
+
+/**
+ * 쥐는 자세 (P3 AE-2, 질문 Q1 답 (가) camMode가 자세를 정한다). 자세 규칙은 이 함수 하나에만 둔다.
+ *   camMode 'auto' → 사진 자세 (뒷면 카메라가 벽을 향함, aimAxis 'back'): 등급 T1~T3와 FALLBACK 모두
+ *   camMode 'off'  → P1 윗변 자세 (aimAxis 'top')
+ *   예외: 엔진 'aim'(간단 모드)은 aim.js가 윗변 자세로만 계산하므로 언제나 'top'. 터치(T4)는 자세가 없다.
+ * @param {'auto'|'off'} camMode
+ * @param {'T1'|'T2'|'T3'|'T4'|null} [tier]
+ * @param {string} [engine] 실제로 쓰는 엔진 ('fused'|'cam'|'gyro'|'aim'|'touch')
+ * @returns {{ posture: 'back'|'top'|null, aimAxis: 'back'|'top'|null }}
+ */
+export function postureFor(camMode, tier = null, engine = null) {
+  if (tier === 'T4' || engine === 'touch') return { posture: null, aimAxis: null };
+  if (engine === 'aim') return { posture: 'top', aimAxis: 'top' };
+  const axis = camMode === 'auto' ? 'back' : 'top';
+  return { posture: axis, aimAxis: axis };
+}
+
+/**
+ * 기준 방향 d0에 대한 오른쪽 r(수평)과 위쪽 u. 벽의 가로는 수평이라고 본다.
+ * 세계 위쪽(z) 기준: u = z에서 d0 성분을 뺀 단위벡터, r = d0 × u (= d0 × z를 정규화한 것과 같다).
+ * 그래서 폰을 조준 축으로 돌려도(roll) 오른쪽·위쪽이 바뀌지 않는다 (aimAxis 'top'·'back' 공통).
+ */
 export function frameFrom(d0) {
   let r = cross(d0, [0, 0, 1]);
   if (vlen(r) < 1e-3) r = [1, 0, 0]; // 거의 수직을 가리킴: 아무 수평축
@@ -287,12 +313,13 @@ function mergeDeep(base, over) {
 // ───────────────────────── 엔진 ─────────────────────────
 
 /**
- * @param {object} [options] GYRO_DEFAULTS를 덮어쓸 값 + { W, H (그림 영역 px), log(msg) }
+ * @param {object} [options] GYRO_DEFAULTS를 덮어쓸 값 + { W, H (그림 영역 px), log(msg), aimAxis ('top' 기본 | 'back') }
  */
 export function createGyroCore(options = {}) {
   let o = mergeDeep(GYRO_DEFAULTS, options);
   let W = options.W ?? 1920, H = options.H ?? 800;
   const log = options.log || (() => {});
+  let aimAxis = AIM_AXES[options.aimAxis] ? options.aimAxis : 'top';
   let fx = new OneEuro(o.oneEuro), fy = new OneEuro(o.oneEuro);
   let lostDet = createLostDetector(o.lost);
 
@@ -358,6 +385,7 @@ export function createGyroCore(options = {}) {
     if (el >= d.signMaxWaitMs) {
       if (st.signN + st.signNAny >= d.signMinVotes) return setSign(st.signSum + st.signSumAny >= 0 ? 1 : -1, 'orientation');
       // 방향 센서 값이 없다: 겨누는 자세(폰 윗변이 벽 쪽, 화면이 위·사용자 쪽)에서 '위'는 기기 +z·+y 쪽이라고 보고 정한다
+      // (사진 자세(aimAxis 'back', 윗변이 위, 화면이 사용자 쪽)에서도 '위'는 기기 +y 쪽이라 같은 규칙이 맞다)
       return setSign(st.accLP[1] + st.accLP[2] >= 0 ? 1 : -1, 'posture');
     }
   }
@@ -432,7 +460,7 @@ export function createGyroCore(options = {}) {
   }
 
   function updateOutput(t) {
-    const d = qrot(st.q, [0, 1, 0]);
+    const d = qrot(st.q, AIM_AXES[aimAxis]);
     st.dirs.push({ t, d });
     const keep = Math.max(o.calib.tapAvgMs, 50) * 3;
     while (st.dirs.length && t - st.dirs[0].t > keep) st.dirs.shift();
@@ -530,7 +558,17 @@ export function createGyroCore(options = {}) {
       const sum = st.dirs.filter((e) => e.t >= from).reduce((a, e) => add(a, e.d), [0, 0, 0]);
       return vlen(sum) > 0 ? normalize(sum) : st.dirs[st.dirs.length - 1].d;
     },
-    get direction() { return st.ready ? qrot(st.q, [0, 1, 0]) : null; },
+    get direction() { return st.ready ? qrot(st.q, AIM_AXES[aimAxis]) : null; },
+    get aimAxis() { return aimAxis; },
+    /** 조준 축을 바꾼다 (P3 AE-1). 방향이 달라지므로 보정을 지운다. 바뀌었으면 true */
+    setAimAxis(axis) {
+      if (!AIM_AXES[axis] || axis === aimAxis) return false;
+      aimAxis = axis;
+      st.dirs = [];
+      clearCalibration();
+      log(`[gyro] 조준 축 → ${axis === 'back' ? '뒷면 카메라' : '윗변'}`);
+      return true;
+    },
     setCalibration(cal) {
       clearCalibration();
       st.cal = cal;
@@ -606,6 +644,7 @@ export function createGyroCore(options = {}) {
         still: st.still,
         drawing: st.drawing,
         lastT: st.lastT,
+        aimAxis,
         // 보정 뒤에 gapRecalibMs보다 긴 끊김(화면 꺼짐 등)이 있었는가
         gapSinceCalib: st.cal != null && st.lastGapAt != null,
       };
