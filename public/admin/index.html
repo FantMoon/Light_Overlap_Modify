@@ -37,6 +37,7 @@
   button { font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
   button.danger { color: #fff; background: var(--pink); border-color: var(--pink); }
   button:disabled { opacity: .5; cursor: default; }
+  a.btn-link { font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-decoration: none; }
   .scroll { overflow-x: auto; }
   .muted { color: var(--muted); }
   #chart { width: 100%; height: 180px; display: block; }
@@ -115,6 +116,7 @@
       <button data-tab="board">결정 보드</button>
     </nav>
     <span class="spacer"></span>
+    <a id="link-poster" class="btn-link" href="/admin/poster" target="_blank" rel="noopener">참여 포스터</a>
     <button id="btn-save">지금 저장</button>
     <button id="btn-reset" class="danger">캔버스 비우기 (보관 후 새로 시작)</button>
   </header>

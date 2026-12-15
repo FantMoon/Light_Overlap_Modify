@@ -10,6 +10,7 @@ import { createRing, summarize } from '/shared/latency.js';
 import { createTrack } from '/shared/interp.js';
 import { createMarkerBand, createCalibDots } from './markers.js';
 import { qrWarning } from '/shared/publicurl.js';
+import { DISPLAY_TEXT, displayLang } from './text.js';
 import { createCanvasLoader } from './canvasload.js';
 import { encodePng } from './png.js';
 
@@ -306,6 +307,17 @@ if (displayToken) {
   try { displayToken = localStorage.getItem(TOKEN_KEY); } catch { /* 무시 */ }
 }
 displayToken = displayToken || '';
+
+// ── 관객이 읽는 글 (P5 AX-1): 기본 일본어 + 영어, ?lang=ko면 한국어 + 영어 (text.js) ──
+const DLANG = displayLang(location.search);
+const DT = DISPLAY_TEXT[DLANG];
+function applyDisplayText() {
+  $('guide').lang = DLANG;
+  $('guide-main').textContent = DT.guideMain;
+  $('guide-sub').textContent = DT.guideSub;
+  $('qr-img').alt = DT.qrAlt;
+}
+applyDisplayText();
 
 const socket = io('/display', { auth: { token: displayToken } });
 const clock = createClock(socket); // 접속·재접속마다 서버 시계와 맞춘다
@@ -689,8 +701,8 @@ socket.on('state', (s) => {
   $('hud-dry').textContent = s.strokeCount.dry;
   $('hud-wet').textContent = s.strokeCount.wet;
   $('slots').textContent = s.queue.length
-    ? `지금 ${s.participants.length}명 그리는 중 · 대기 ${s.queue.length}명`
-    : `지금 ${s.participants.length} / ${s.maxActive}명 그리는 중`;
+    ? DT.slotsQueue(s.participants.length, s.queue.length)
+    : DT.slots(s.participants.length, s.maxActive);
 });
 
 socket.on('connect', () => {

@@ -38,6 +38,15 @@ export function qrWarning(url) {
   return null;
 }
 
+/**
+ * 폰이 여는 주소 (QR·포스터, P5 AX-2): 공개 주소 + '/' (+ ?openExternalBrowser=1).
+ * openExternalBrowser=1: LINE에서 연 주소를 바깥 브라우저로 (LINE Developers 'Opening a URL in an external browser', LIFF 앱 제외)
+ */
+export function phoneJoinUrl(base, { openExternalBrowser = true } = {}) {
+  const root = String(base || '').replace(/\/+$/, '') + '/';
+  return openExternalBrowser ? `${root}?openExternalBrowser=1` : root;
+}
+
 /** 관리자가 넣는 공개 주소: http(s)://호스트[:포트][/경로], 300자 이하. 끝의 / 는 뗀다. 아니면 null */
 export function normalizePublicUrl(url) {
   if (typeof url !== 'string') return null;

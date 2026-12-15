@@ -16,6 +16,7 @@ import { createSettings } from './settings.js';
 import { sanitizeDeviceTest } from '../public/shared/devicetest.js';
 import { createMeasure, MEASURE_LABEL, measureText } from './measure.js';
 import { checkMeasureNote, noteText } from '../public/shared/measurefmt.js';
+import { phoneJoinUrl } from '../public/shared/publicurl.js';
 import { effectiveTuning, describeTuning, tuningDefault } from './tuning.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -791,6 +792,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   app.get('/', page('phone/index.html'));
   app.get('/display', page('display/index.html'));
   app.get('/admin', page('admin/index.html'));
+  app.get('/admin/poster', page('admin/poster.html')); // P5 AX-3 참여 포스터 (A4·A3)
   app.use(express.static(pub, { extensions: ['html'] }));
   app.use('/vendor/mixbox', express.static(path.join(root, 'node_modules/mixbox')));
   app.use('/vendor/tasks-vision', express.static(path.join(root, 'node_modules/@mediapipe/tasks-vision')));
@@ -800,7 +802,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
   // 표시 화면은 공개 주소가 바뀌면 ?u=<주소>를 바꿔 다시 받는다 (캐시 피하기용, 내용은 늘 서버가 정한 주소)
   app.get('/qr.svg', async (req, res) => {
-    const svg = await QRCode.toString(publicUrl(req) + '/', { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    const svg = await QRCode.toString(phoneJoinUrl(publicUrl(req), cfg.qr), { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
     res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
   });
 
@@ -833,6 +835,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       tuningVersion, // P4 AQ: 고급 설정 판 (바뀔 때마다 하나씩, 'tuning' 알림과 같은 수)
       devtest: { camMeasureMs: cfg.devtest.camMeasureMs }, // P4 AN: 폰 ?test=device 카메라 측정 시간
       lostLongMs: cfg.phone?.lostLongMs, // P5 AW: 오래 끊기면 QR 다시 찍기 안내
+      qrOpenExternal: cfg.qr?.openExternalBrowser !== false, // P5 AX-2: QR 주소에 openExternalBrowser=1 (포스터가 같은 주소를 적음)
       ...layoutConfig(),
     });
   });

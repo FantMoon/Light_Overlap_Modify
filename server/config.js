@@ -348,6 +348,9 @@ export const config = {
   //  kioskStaleMs: scripts/display-kiosk.mjs가 이만큼 상태 보고가 없으면 브라우저를 다시 띄움
   // 폰 (P5 AW): 서버 연결이 이만큼 넘게 끊기면 'QR 코드를 다시 찍어 주세요' (터널을 다시 열어 주소가 바뀌었을 수 있음)
   phone: { lostLongMs: 20 * 1000 },
+  // QR (P5 AX-2): 폰 주소에 openExternalBrowser=1을 붙인다 (LINE이 앱 안 브라우저 대신 바깥 브라우저로 엶. 다른 앱·카메라는 무시).
+  //  QR_OPEN_EXTERNAL=0이면 P4처럼 공개 주소 + '/'만
+  qr: { openExternalBrowser: env.QR_OPEN_EXTERNAL !== '0' },
   display: { watchdog: { noFrameMs: 10 * 1000, glRestoreWaitMs: 10 * 1000, healthMs: 5 * 1000, kioskStaleMs: 45 * 1000 } },
   bake: { every: 2000, retryMs: 30 * 1000, fullMaxDry: 2000, memMax: 6000, wetSaveMs: 10 * 1000, maxBytes: 40e6, loadBudgetMs: 40, repairBudgetMs: 10 },
   snapshotMs: num('SNAPSHOT_MS', 10 * 1000),

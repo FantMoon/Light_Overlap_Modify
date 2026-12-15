@@ -1,5 +1,6 @@
 // 관객 폰 웹앱: QR 접속 → 얼굴로 나의 색 → (센서 점검) → (대기) → 기준점 → 그리기 → 완료
-import { t, applyI18n, setLang, getLang } from './i18n.js';
+import { t, applyI18n, setLang, getLang, LANGS, LANG_LABELS } from './i18n.js';
+import { inAppKind, externalOpenUrl } from './inapp.js';
 import { createAim } from './aim.js';
 import { createGyro, parseOneEuro, mountGyroDebug } from './gyro.js';
 import { solveTwoPoint, quickCalibration, GYRO_DEFAULTS, OneEuro, postureFor } from './gyro-core.js';
@@ -154,15 +155,28 @@ const previewHex = (c) => lchToHex(72, c.hue);
 // ── 첫 화면 ──
 $('logo').innerHTML = logoSvg(96);
 applyI18n();
-$('lang').textContent = getLang() === 'ko' ? 'EN' : '한국어';
-$('lang').onclick = () => {
-  setLang(getLang() === 'ko' ? 'en' : 'ko');
-  $('lang').textContent = getLang() === 'ko' ? 'EN' : '한국어';
-  refreshDynamicText();
-  if (noticeKey) $('notice').textContent = t(noticeKey);
-  if (current === 'gcalib') renderGcalib();
-  renderChip();
-};
+// 언어 바꾸기 (P5 AX-1): 구석의 한·日·EN. 처음에는 브라우저 언어로 (i18n.js pickLang)
+function renderLangSwitch() {
+  for (const b of $('lang').querySelectorAll('button[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === getLang()));
+}
+for (const l of LANGS) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.dataset.lang = l;
+  b.lang = l;
+  b.textContent = LANG_LABELS[l];
+  b.onclick = () => {
+    if (l === getLang()) return;
+    setLang(l);
+    renderLangSwitch();
+    refreshDynamicText();
+    if (noticeKey) $('notice').textContent = t(noticeKey);
+    if (current === 'gcalib') renderGcalib();
+    renderChip();
+  };
+  $('lang').appendChild(b);
+}
+renderLangSwitch();
 $('notice').onclick = hideNotice;
 
 function renderIntro() {
@@ -189,14 +203,16 @@ function renderJoinPrivacy() {
 }
 renderIntro();
 
-// 앱 안 브라우저(카카오톡·인스타그램 등) 안내
+// 앱 안 브라우저(LINE·카카오톡·인스타그램·페이스북 등) 안내 (P5 AX-2: 판별·옮길 주소는 inapp.js)
+// QR 주소에 openExternalBrowser=1이 있어 LINE은 보통 처음부터 바깥 브라우저로 열린다. 그래도 앱 안이면 이 띠가 보인다
 const ua = navigator.userAgent;
-if (/KAKAOTALK|Instagram|FBAN|FBAV|Line\/|NAVER\(inapp|everytimeApp|DaumApps/i.test(ua)) {
+const inApp = inAppKind(ua);
+if (inApp) {
   $('inapp').hidden = false;
+  document.body.dataset.inapp = inApp;
   $('inapp-open').onclick = () => {
-    const url = location.href;
-    if (/KAKAOTALK/i.test(ua)) location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(url);
-    else if (/Android/i.test(ua)) location.href = `intent://${url.replace(/^https?:\/\//, '')}#Intent;scheme=https;package=com.android.chrome;end`;
+    const to = externalOpenUrl(location.href, ua);
+    if (to) location.href = to;
     else $('inapp-copy').click();
   };
   $('inapp-copy').onclick = async () => {
@@ -742,7 +758,7 @@ $('btn-mode').onclick = async () => {
     return;
   }
   const ok = (await aim.requestPermission()) && (await aim.probe());
-  if (!ok) { alert('이 기기에서는 방향 센서를 쓸 수 없어요 / Motion sensor unavailable'); return; }
+  if (!ok) { alert(t('sensorUnavailable')); return; }
   inputMode = pointEngine = 'aim';
   applyPosture('aim');
   show('calib');

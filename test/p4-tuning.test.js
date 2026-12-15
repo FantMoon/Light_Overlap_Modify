@@ -148,7 +148,9 @@ test('/api/config: 최상위 키 목록 고정, cam·fusion에 고급 설정이 
   assert.deepEqual(Object.keys(cfg0).sort(), [
     'aimEngine', 'band', 'calibDots', 'cam', 'camMode', 'clock', 'devtest', 'fusion', 'gyro',
     'lostLongMs', // P5 AW: 폰이 오래 끊겼을 때 안내까지 (추가만)
-    'markers', 'maxActive', 'paint', 'physicalWidthM', 'publicUrl', 'sessionMs', 'stage', 'supabase', 'tuningVersion',
+    'markers', 'maxActive', 'paint', 'physicalWidthM', 'publicUrl',
+    'qrOpenExternal', // P5 AX: QR 주소에 openExternalBrowser=1 (추가만)
+    'sessionMs', 'stage', 'supabase', 'tuningVersion',
   ]);
   assert.equal(cfg0.fusion.camHz, 12);
   assert.equal(cfg0.tuningVersion, 0);

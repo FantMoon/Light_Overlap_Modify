@@ -1,4 +1,5 @@
-// 국문·영문 안내
+// 관객 폰 안내 글: 한국어·영어·일본어 (P5 AX-1). 일본어는 초안 — 확정 전 docs/번역검토.md에서 검토.
+// 언어: 직접 고른 것(저장) → 브라우저 언어(navigator.languages) 중 처음 맞는 것 → 영어.
 export const STRINGS = {
   ko: {
     tagline: '함께 겹쳐야 완성되는 캔버스',
@@ -91,6 +92,8 @@ export const STRINGS = {
     fusionFallback: '카메라가 벽을 찾지 못해 센서로 이어 그려요. 화면 가운데를 가리키고 탭하세요.',
     fusionRelocked: '다시 찾았어요',
     noCamButton: '카메라 없이 그리기',
+    // P5 AX-1: 원래 phone.js의 alert 글 (한국어 화면은 P4와 같게 두 언어 그대로)
+    sensorUnavailable: '이 기기에서는 방향 센서를 쓸 수 없어요 / Motion sensor unavailable',
   },
   en: {
     tagline: 'A canvas completed only by overlapping',
@@ -183,23 +186,128 @@ export const STRINGS = {
     fusionFallback: "The camera can't find the wall, so you'll keep drawing with the motion sensor. Point at the center of the canvas and tap.",
     fusionRelocked: 'Found it again',
     noCamButton: 'Draw without the camera',
+    sensorUnavailable: 'Motion sensor unavailable on this device',
+  },
+  // P5 AX-1 일본어 (초안). 버튼 글은 docs/번역검토.md의 글자 수 안에서
+  ja: {
+    tagline: '重ねてはじめて完成するキャンバス',
+    rule1: 'ひとりにひとつの色',
+    rule2: '重なったところにだけ新しい色',
+    rule3: 'キャンバスが暗くなると明るい色が配られます',
+    start: 'はじめる',
+    savedColorTitle: 'あなたの色はもう決まっています',
+    savedColorDesc: '一度決まった色は変わりません。',
+    joinWithSaved: 'この色で参加する',
+    faceTitle: '顔からあなたの色を見つける',
+    faceHint: '顔を円の中に合わせて、正面を見てください',
+    faceLoading: '顔認識を準備しています…',
+    faceNoFace: '顔が見えません。明るい場所で画面を見てください',
+    faceTurn: '正面を見てください',
+    faceCloser: 'もう少し近づいてください',
+    faceKeep: 'いいですね、そのまま少しお待ちください',
+    facePrivacy: '写真と顔の情報は、このスマホの中で色を計算したあとすぐに消去され、保存・送信されません。',
+    faceSkip: '顔認識なしで参加する（ランダムな色）',
+    faceCameraError: 'カメラが使えません。ランダムな色で参加できます。',
+    colorTitle: 'あなただけの色です',
+    familyWarm: '暖色系',
+    familyCool: '寒色系',
+    familyRandom: 'ランダム',
+    colorDesc: '色相は顔から決まり、変わりません。明るさは参加した瞬間のキャンバスの状態に合わせて決まります。',
+    join: '絵を描きにいく',
+    queueTitle: '少しお待ちください',
+    queuePos: (n) => `順番待ち ${n}番目`,
+    queueDesc: 'いま10人が描いています。順番が来ると自動で始まります。',
+    leaveQueue: '順番待ちをやめる',
+    calibTitle: '基準点を合わせる',
+    calibDesc: 'スマホの上の部分をキャンバスの真ん中に向けたまま、下のボタンを押してください。',
+    calibBtn: '真ん中に向けてタップ',
+    useTouch: 'タッチで描く',
+    useAim: 'スマホを向けて描く',
+    hold: '押している間だけ描く',
+    holdErase: '押している間だけ消す',
+    touchHint: '四角の中を指でなぞって描きます（キャンバスと同じ比率）',
+    pen: 'ペン',
+    eraser: '消しゴム',
+    styleBrush: '筆',
+    styleMarker: 'マーカー',
+    styleCrayon: 'クレヨン',
+    recalib: '合わせ直す',
+    finish: '完了',
+    finishConfirm: '完了すると線がキャンバスに固定され、もう消せません。完了しますか？',
+    eraserNote: '消しゴムで消せるのは自分の線だけ、完了するまでです',
+    remaining: '残り時間',
+    doneTitle: 'キャンバスに固定されました',
+    doneTimeout: '10分たったので、線がキャンバスに固定されました',
+    doneAdmin: 'スタッフが参加を終了しました',
+    doneDisconnect: '接続が切れたので、線がキャンバスに固定されました',
+    doneLost: '参加が終わりました。描いた線はキャンバスに固定されました。',
+    doneDesc: 'キャンバスは消されずに重なり続け、タイムラプスで記録されます。',
+    again: 'もう一度参加する',
+    lostConnection: '接続が切れました。再接続しています…',
+    lostConnectionLong: 'まだつながりません。画面のQRコードをもう一度読み取ってください。',
+    inapp: 'アプリ内ブラウザではカメラやセンサーが動かないことがあります。',
+    inappOpen: 'Safari・Chromeで開く',
+    inappCopy: 'URLをコピー',
+    copied: 'コピーしました',
+    login: 'ログインして自分の色を保存する',
+    loggedIn: (who) => `${who} のアカウントに色が保存されます`,
+    logout: 'ログアウト',
+    artist: 'アーティストセッション',
+    prep: '準備しています…',
+    gcalibTitle: '画面と合わせる',
+    fallbackAim: 'このスマホはかんたんモードで描きます。',
+    fallbackTouch: 'このスマホはセンサーが不安定なので、タッチで描きます。',
+    calibTL: ['画面の', '左上の角', 'を指してタップしてください'],
+    calibBR: ['次に', '右下の角', 'を指してタップしてください'],
+    quickStart: 'すぐに始める',
+    calibRetry: 'もう一度お願いします',
+    findCursor: '自分のカーソルを探す',
+    lostChip: '画面からずれました・合わせ直す',
+    debugRecord: '記録',
+    camPrivacy: '背面カメラの映像は、このスマホの中で位置の計算だけに使われ、保存・送信されません。',
+    camPosture: '写真を撮るように、スマホの背面を壁に向けてください',
+    camLost: '壁のマークが見えるようにスマホを持ってください',
+    camFallbackGyro: 'カメラが使えないので、動きセンサーで描きます。',
+    camFallbackAim: 'カメラが使えないので、かんたんモードで描きます。',
+    camFallbackTouch: 'カメラと動きセンサーが使えないので、タッチで描きます。',
+    aimTopPosture: 'このスマホは、上の部分で壁を指してください。',
+    fusionStarting: '壁のマークを探しています…',
+    fusionFallback: 'カメラが壁を見つけられないので、センサーで描き続けます。キャンバスの真ん中を指してタップしてください。',
+    fusionRelocked: 'また見つかりました',
+    noCamButton: 'カメラなしで描く',
+    sensorUnavailable: 'この端末では動きセンサーが使えません',
   },
 };
+
+/** 고를 수 있는 언어와 구석 단추 글 (한·日·EN) */
+export const LANGS = ['ko', 'ja', 'en'];
+export const LANG_LABELS = { ko: '한', ja: '日', en: 'EN' };
+
+/** 브라우저 언어 목록에서 처음 맞는 것 (ko·ja·en), 없으면 영어 */
+export function pickLang(languages = []) {
+  for (const l of languages) {
+    const base = String(l || '').toLowerCase().split(/[-_]/)[0];
+    if (LANGS.includes(base)) return base;
+  }
+  return 'en';
+}
 
 let lang = (() => {
   try {
     const saved = localStorage.getItem('gyeopbit.lang');
-    if (saved) return saved;
+    if (LANGS.includes(saved)) return saved;
   } catch { /* 무시 */ }
-  return navigator.language?.startsWith('ko') ? 'ko' : 'en';
+  const nav = globalThis.navigator;
+  return pickLang(nav?.languages?.length ? nav.languages : [nav?.language]);
 })();
 
 export const t = (key, ...args) => {
-  const v = STRINGS[lang][key] ?? STRINGS.ko[key] ?? key;
+  const v = STRINGS[lang]?.[key] ?? STRINGS.en[key] ?? STRINGS.ko[key] ?? key;
   return typeof v === 'function' ? v(...args) : v;
 };
 export const getLang = () => lang;
 export function setLang(next) {
+  if (!LANGS.includes(next)) return;
   lang = next;
   try { localStorage.setItem('gyeopbit.lang', next); } catch { /* 무시 */ }
   applyI18n();

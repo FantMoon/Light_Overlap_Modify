@@ -52,7 +52,12 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .card { background: var(--card); border: 1px solid rgba(255, 255, 255, .9); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(12px); }
 
 .lang { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 14px; z-index: 20; font-size: 13px; font-weight: 700;
-  padding: 6px 12px; border-radius: 999px; background: rgba(255, 255, 255, .8); border: 1px solid var(--line); }
+  display: flex; padding: 2px; border-radius: 999px; background: rgba(255, 255, 255, .8); border: 1px solid var(--line); }
+/* P5 AX-1: 한·日·EN (고른 것만 진하게) */
+.lang button { min-width: 34px; padding: 4px 8px; border-radius: 999px; color: var(--muted, #6b6880); }
+.lang button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+/* 일본어: 기기 기본 일본어 글꼴을 먼저 (웹 글꼴 없음). 한국어 글꼴로 한자가 그려지지 않게 */
+html:lang(ja) body { font-family: -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Yu Gothic", Meiryo, system-ui, sans-serif; }
 .banner { position: sticky; top: 0; z-index: 30; background: #17161f; color: #fff; font-size: 13px; padding: 10px 16px; display: flex; flex-direction: column; gap: 8px; }
 .banner.warn { background: var(--pink); text-align: center; }
 .banner-actions { display: flex; gap: 8px; }
