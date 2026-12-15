@@ -7,3 +7,7 @@ test/fixtures/cam/*
 !test/fixtures/cam/README.md
 # 현장 설정 묶음 (P4 AQ): 비밀번호가 들어간다. 예시(.example)만 올린다
 config/*.env
+
+# Fly 배포 (P6): 비밀값 파일과 내려받은 백업은 올리지 않는다
+config/*.local
+backups/

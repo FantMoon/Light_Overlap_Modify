@@ -12,7 +12,9 @@ export function productionProblems(cfg, env = process.env) {
   if (env.NODE_ENV !== 'production') return [];
   const problems = [];
   if (!cfg.adminPassword || cfg.adminPassword === 'gyeopbit') problems.push('ADMIN_PASSWORD가 비어 있거나 기본값(gyeopbit)입니다');
+  else if (String(cfg.adminPassword).length < 12) problems.push('ADMIN_PASSWORD가 12자보다 짧습니다');
   if (!cfg.displayToken) problems.push('DISPLAY_TOKEN이 비어 있습니다');
+  else if (String(cfg.displayToken).length < 16) problems.push('DISPLAY_TOKEN이 16자보다 짧습니다');
   return problems;
 }
 

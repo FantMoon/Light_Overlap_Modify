@@ -70,6 +70,9 @@ export function calibDotsLayout(pa, fr = [0.1, 0.5, 0.9]) {
 
 export const config = {
   port: num('PORT', 3000),
+  // 서버가 열리는 주소 (P6 Fly). HOST가 있으면 그것, 운영 모드(NODE_ENV=production)는 0.0.0.0 (Fly 프록시가 들어오는 곳).
+  // 비워 두면(개발) Node 기본(::, 이중 스택)이라 localhost가 IPv4·IPv6 어느 쪽으로 풀려도 열린다
+  host: env.HOST || (env.NODE_ENV === 'production' ? '0.0.0.0' : ''),
   // 직접 HTTPS (P4 AM, docs/현장_HTTPS.md): 인증서·키 파일(PEM) 경로를 둘 다 주면 node:https로 연다 (Socket.io도 같은 서버).
   //  redirectPort: 0이 아니면 그 포트에서 http로 들어온 요청을 https로 넘긴다 (예: 80 → 443). 비우면 넘기지 않음
   https: { cert: env.HTTPS_CERT || '', key: env.HTTPS_KEY || '', redirectPort: num('HTTP_REDIRECT_PORT', 0) },

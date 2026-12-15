@@ -340,6 +340,11 @@ async function printBlock(info) {
 }
 
 async function main() {
+  // P6: 운영 모드(Fly 등)는 PUBLIC_URL로 정해진 주소를 쓴다. 터널은 로컬 시험 전용
+  if (process.env.NODE_ENV === 'production') {
+    console.error('[터널] 운영 모드(NODE_ENV=production)에서는 터널을 켜지 않습니다. 주소는 PUBLIC_URL로 정합니다.');
+    process.exit(1);
+  }
   const opt = parseArgs(process.argv.slice(2));
   const serverUrl = (p) => new URL(`../server/${p}`, import.meta.url).href;
 

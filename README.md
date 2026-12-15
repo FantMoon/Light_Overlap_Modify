@@ -4,6 +4,10 @@
 
 설계와 일정은 [`docs/개발계획서.md`](docs/개발계획서.md)를 보세요.
 
+> **폰 시험은 배포 주소로.** 폰이 열 주소는 Fly에 올린 `https://light-overlap.fly.dev`입니다 (HTTPS라 카메라·움직임 센서가 켜집니다).
+> 표시 화면은 노트북에서 `/display?token=…`으로 열고(토큰은 `config/fly.secrets.local`), 코드를 고쳤으면 `npm run fly:deploy`(시험 통과 뒤 배포)로 올립니다. 자세한 순서: [`docs/배포_Fly.md`](docs/배포_Fly.md).
+> `npm run dev:phone`(임시 터널)은 **선택 사항**입니다 — 배포 없이 내 PC 서버를 폰에 잠깐 열어 볼 때만 쓰세요.
+
 ## 빠른 시작
 
 Node.js 20 이상이 필요합니다.

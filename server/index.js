@@ -21,12 +21,9 @@ if (envFile != null) {
 
 const { config } = await import('./config.js');
 const { bootServer } = await import('./boot.js');
+const { createShutdown } = await import('./shutdown.js');
 const srv = bootServer(config);
 
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
-    srv.saveNow(); // P5: 마른 획은 이미 기록 파일에 있고, 상태·그리는 중인 획만 쓴다
-    console.log('\n[store] 저장 후 종료');
-    process.exit(0);
-  });
-}
+// P6: 새 접속 차단 → 저장 → 소켓 닫기, 20초를 넘기면 강제 종료 (server/shutdown.js)
+const shutdown = createShutdown(srv);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => shutdown(sig));
