@@ -218,6 +218,17 @@ export function startServer(cfg, { port = cfg.port } = {}) {
         case 'targettest':
           appendLog('targettest', () => store.appendTargetTest(payload));
           break;
+        // 개선안: 다른 사람 선과 겹침 → 표시 화면은 그 자리에 잠깐 빛, 두 사람의 폰은 '새 색이 생겼어요' (상대 색을 알려 줌)
+        case 'overlap': {
+          const { to, ...pub } = payload;
+          displays.emit('overlap', pub);
+          for (const c of to) {
+            const mine = c.startsWith(pub.a.id) ? pub.a : pub.b;
+            const other = mine === pub.a ? pub.b : pub.a;
+            phones.to(`c:${c}`).emit('overlap', { x: pub.x, y: pub.y, mine: mine.color, other: other.color, otherNo: other.no, first: pub.first });
+          }
+          break;
+        }
         default: // stroke:start, stroke:point, strokes:remove, strokes:commit, canvas:full, target, calib, pulse
           displays.emit(type, payload);
       }

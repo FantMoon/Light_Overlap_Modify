@@ -46,7 +46,7 @@ setSize(params.get('size') === 'a3' ? 'a3' : 'a4');
 $('logo').innerHTML = logoSvg(80);
 const T = POSTER_TEXT;
 const fill = { leadJa: T.lead.ja, leadEn: T.lead.en, leadKo: T.lead.ko, camJa: T.cam.ja, camEn: T.cam.en, camKo: T.cam.ko,
-  privacyJa: T.privacy.ja, privacyEn: T.privacy.en, privacyKo: T.privacy.ko, filmJa: T.film.ja, filmEn: T.film.en, filmKo: T.film.ko };
+  privacyJa: T.privacy.ja, privacyEn: T.privacy.en, privacyKo: T.privacy.ko, filmJa: `${T.film.ja}${T.photo.ja}`, filmEn: `${T.film.en} ${T.photo.en}`, filmKo: `${T.film.ko} ${T.photo.ko}` };
 for (const el of document.querySelectorAll('[data-t]')) el.textContent = fill[el.dataset.t];
 
 let blocked = true;

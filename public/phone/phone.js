@@ -6,6 +6,7 @@ import { createGyro, parseOneEuro, mountGyroDebug } from './gyro.js';
 import { solveTwoPoint, quickCalibration, GYRO_DEFAULTS, OneEuro, postureFor } from './gyro-core.js';
 import { randomColor } from './face-color.js';
 import { lchToHex } from '/shared/color.js';
+import { colorName } from '/shared/colorname.js';
 import { logoSvg } from '/shared/logo.js';
 import { createClock } from '/shared/clock.js';
 import * as account from './account.js';
@@ -53,6 +54,19 @@ let current = 'intro';
 let endAt = null;
 let artist = false;
 const tool = { tool: 'pen', style: 'brush', width: 'm' };
+
+// ── 개선안: 관객 흐름 시간 (드라이 리허설에서 '어느 단계에서 망설이는지' 보려고). 페이지를 연 뒤 ms, 서버 입력 기록에만 ──
+const T0 = performance.now();
+const funnel = { touchSwitches: 0, faceRetries: 0 };
+const markFunnel = (k) => { funnel[k] ??= Math.round(performance.now() - T0); };
+// ── 개선안: 두 색이 겹쳤을 때 캔버스에 생기는 색 (mixbox 170KB라 첫 화면 뒤에 천천히 불러온다) ──
+let mixFn = null;
+let mixLoad = null;
+const loadMix = () => (mixLoad ??= import('/shared/mixcolor.js').then((m) => (mixFn = m.mixHex)).catch(() => null));
+setTimeout(loadMix, 1500);
+const mixOf = (a, b) => (mixFn ? mixFn(a, b) : b);
+// 겹침 현황 (서버 status·overlap 알림으로)
+const ov = { n: 0, partners: 0, dots: [], firstStrokeAt: null, nudged: false, toastAt: 0 };
 // 서버 설정 (그림 영역 비율 등). 한 번만 받아 여러 곳에서 쓴다.
 const configReady = fetch('/api/config').then((r) => r.json()).catch(() => null);
 // 겨누기: 세로 시야각은 그림 영역 비율로 정한다. 설정이 오기 전에는 같은 기본 비율(1920×800)을 쓴다.
@@ -134,6 +148,8 @@ function show(name) {
   if (CAM_ENGINES.includes(inputMode) && camTrack?.running && !['draw', 'prep', 'fstart'].includes(name)) camTrack.stop(`screen:${name}`);
   if (name === 'draw') enterDraw();
   if (name === 'gcalib') enterGcalib();
+  if (name !== 'face') setFillLight(false);
+  if (name !== 'draw') $('ov-toast').hidden = true;
 }
 
 // 잠깐 보이는 안내 (자이로 → 간단 모드·터치로 바뀜 등). 탭하면 닫힌다.
@@ -269,11 +285,18 @@ async function startFace() {
   faceAbort = new AbortController();
   try {
     const { captureFaceColor } = await import('./face.js');
+    let noFaceSince = null;
     const res = await captureFaceColor($('video'), ({ progress, hint }) => {
       setRingProgress(progress);
       $('face-hint').textContent = t(hint);
+      // 개선안: 어두운 전시장 — 얼굴을 2초 넘게 못 찾으면 폰 화면을 하얗게 밝혀 얼굴을 비춘다 (셀카 플래시처럼)
+      if (hint === 'faceNoFace') {
+        noFaceSince ??= performance.now();
+        if (performance.now() - noFaceSince > 2000) setFillLight(true);
+      } else if (hint !== 'faceLoading') noFaceSince = null;
     }, faceAbort.signal);
     clearTimeout(skipTimer);
+    markFunnel('faceMs');
     setColor({ hue: res.hue, family: res.family, source: 'face' });
   } catch (e) {
     clearTimeout(skipTimer);
@@ -289,6 +312,11 @@ $('btn-skip').onclick = () => {
   setColor({ hue: r.hue, family: r.family, source: 'random' });
 };
 
+function setFillLight(on) {
+  document.body.classList.toggle('fill-light', on);
+  $('face-light').hidden = !on;
+}
+
 function setColor(c) {
   myColor = c;
   store.set('color', c);
@@ -298,7 +326,27 @@ function setColor(c) {
   $('color-big').style.background = hex;
   $('color-hex').textContent = hex.toUpperCase();
   $('color-family').textContent = t(c.source === 'random' ? 'familyRandom' : c.family === 'warm' ? 'familyWarm' : 'familyCool');
+  renderColorReveal(c, hex);
+  markFunnel('colorMs');
   show('color');
+}
+
+// 개선안: 나의 색 화면 — 색상환 위 내 자리, 색 이름, 겹치면 생기는 색 견본 2개
+const WHEEL = Array.from({ length: 25 }, (_, i) => `${lchToHex(72, i * 15)} ${i * 15}deg`).join(', ');
+function renderColorReveal(c, hex) {
+  $('hue-wheel').style.background = `conic-gradient(${WHEEL})`;
+  $('hue-mark').style.transform = `rotate(${c.hue}deg)`;
+  $('color-name').textContent = colorName(c.hue, getLang());
+  const card = $('color-big');
+  card.classList.remove('reveal');
+  void card.offsetWidth; // 애니메이션 다시
+  card.classList.add('reveal');
+  const draw = () => {
+    const others = [lchToHex(72, (c.hue + 130) % 360), lchToHex(72, (c.hue + 220) % 360)];
+    $('mix-rows').innerHTML = others.map((o) => `<div class="mix-row"><i style="background:${hex}"></i><span>+</span><i style="background:${o}"></i><span>=</span><i class="new" style="background:${mixOf(hex, o)}"></i></div>`).join('');
+  };
+  draw();
+  if (!mixFn) loadMix().then(() => current === 'color' && draw());
 }
 $('btn-join').onclick = () => join();
 
@@ -433,6 +481,7 @@ function applyPendingTuning() {
 }
 
 async function join() {
+  markFunnel('joinMs');
   applyPendingTuning();
   for (const b of [$('btn-join'), $('btn-join-saved'), $('btn-again')]) b.disabled = true;
   try {
@@ -480,6 +529,7 @@ function syncColor(status) {
   if (current === 'intro') renderIntro();
 }
 
+let myNo = null; // 개선안: 관객 번호 (서버가 정함)
 let sessionActive = false; // 서버가 참여 중(active)이라고 했다 (융합 첫 LOCKED에 그리기 화면으로 가도 되는지)
 // P5 AY-2: 운영자가 새 참여를 멈춤 → 맨 위 띠 '잠시 참여를 멈췄어요' (그리는 중·대기 중이면 안 보임)
 let joinPausedNow = false, lastState = 'idle';
@@ -495,6 +545,11 @@ function route(status) {
   if (status.state === 'active') {
     myHex = status.color;
     setMe(myHex);
+    // 개선안: 내 번호·색 이름, 겹침 현황 (새로고침해도 서버 값으로 이어서)
+    if (status.no != null) { myNo = status.no; $('me-no').textContent = `No.${status.no}`; }
+    $('me-name').textContent = myColor ? colorName(myColor.hue, getLang()) : '';
+    if (Number.isFinite(status.overlaps) && status.overlaps >= ov.n) { ov.n = status.overlaps; ov.partners = Math.max(ov.partners, status.partners || 0); }
+    renderOv();
     artist = status.artist;
     endAt = status.remainingMs == null ? null : Date.now() + status.remainingMs;
     if (!inputMode) {
@@ -546,7 +601,7 @@ $('btn-calib').onclick = async () => {
   show('draw');
   sendInputInfo();
 };
-const toTouch = () => { inputMode = 'touch'; store.set('inputMode', 'touch'); show('draw'); sendInputInfo(); };
+const toTouch = () => { funnel.touchSwitches++; inputMode = 'touch'; store.set('inputMode', 'touch'); show('draw'); sendInputInfo(); };
 $('btn-to-touch').onclick = toTouch;
 $('btn-recalib').onclick = () => {
   recenterCount++;
@@ -700,6 +755,7 @@ function sendInputInfo() {
     userOptOut: fz.optOut, // P3 AG-3: '카메라 없이 그리기'를 눌렀다
     fusion: fusionSummary(), // P3: 조준 상태 시간·조준 유지 비율·relock·지연·감도 (융합을 쓴 적이 없으면 null)
     deviceName: store.get('deviceName') || null, // P4 AN: 기기 시험에서 적은 기종 이름 (과녁·측정 기록을 기종별로 보려고)
+    funnel, // 개선안: 관객 흐름 시간 (얼굴·색 화면·참여 탭·그리기 화면·첫 획까지 ms, 터치로 바꾼 횟수)
   });
   sendAimState(); // 엔진·등급이 바뀌었으면 조준 상태도 바로 (1초 제한 안에서)
 }
@@ -728,6 +784,7 @@ setInterval(sendAimState, 1000);
 
 // ── 그리기 ──
 function enterDraw() {
+  markFunnel('drawMs');
   store.set('inputMode', inputMode);
   $('my-swatch').style.background = myHex;
   $('aim-area').hidden = inputMode === 'touch'; // aim·gyro·cam은 같은 '누르는 동안 그리기' 화면
@@ -752,6 +809,7 @@ $('btn-mode').onclick = async () => {
     setHold(false);
     if (CAM_ENGINES.includes(inputMode)) camTrack?.stop('touch');
     if (inputMode === 'fused') fusedStop();
+    funnel.touchSwitches++;
     inputMode = 'touch'; show('draw'); sendInputInfo(); return;
   }
   // 터치 → 겨누기: 이번 참여의 겨누기 엔진으로 (자이로가 켜져 있고 보정도 살아 있으면 바로 그리기)
@@ -909,6 +967,7 @@ function loop(now) {
   // (gyro: 2점 보정 1.0, 빨리 시작 0.5, 화면에서 크게 벗어남 0.3. aim·touch는 1).
   // 시계를 맞추기 전에는 t를 빼고 보낸다 (서버는 t 없는 값은 지연 기록에서 무시).
   socket.emit('pointer', { ...msg, src: inputMode, q, ...(clock.synced && { t: clock.now() }) });
+  if (down && tool.tool === 'pen' && ov.firstStrokeAt == null) { ov.firstStrokeAt = Date.now(); markFunnel('firstStrokeMs'); }
   if (pulsePending && inputMode !== 'touch') { pulsePending = false; sendPulse(); } // 보정 직후 첫 좌표 뒤: 내 커서 찾기 링
 }
 requestAnimationFrame(loop);
@@ -929,8 +988,9 @@ $('btn-finish').onclick = () => {
 };
 
 // ── 완료 ──
-function showDone(reason) {
+function showDone(reason, summary) {
   sessionActive = false;
+  renderDoneSummary(summary);
   $('done-swatch').style.background = myHex || previewHex(myColor);
   $('done-title').textContent = t({ timeout: 'doneTimeout', admin: 'doneAdmin', disconnect: 'doneDisconnect', lost: 'doneLost' }[reason] || 'doneTitle');
   setHold(false); touching = false; trail = [];
@@ -976,7 +1036,64 @@ socket.on('disconnect', () => {
 socket.on('connect', () => clearTimeout(lostLongTimer));
 socket.on('status', route);
 socket.on('joinPaused', ({ paused } = {}) => { joinPausedNow = !!paused; renderPaused(); }); // P5 AY-2
-socket.on('ended', ({ reason }) => showDone(reason));
+socket.on('ended', ({ reason, summary } = {}) => showDone(reason, summary));
+
+// ── 개선안: 겹침 알림 — 내 선이 다른 사람 선과 겹친 순간 (내가 겹쳤든, 남이 내 위를 지나갔든) ──
+function renderOv() {
+  $('ov-chip').classList.toggle('has', ov.n > 0);
+  $('ov-text').textContent = ov.n > 0 ? t('ovCount', ov.n, ov.partners) : t('ovNone');
+  $('ov-dots').innerHTML = ov.dots.slice(-6).map((c) => `<i style="background:${c}"></i>`).join('');
+}
+let toastTimer = null;
+socket.on('overlap', (o = {}) => {
+  if (!o.other) return;
+  ov.n++;
+  if (o.first) { ov.partners++; if (!ov.dots.includes(o.other)) ov.dots.push(o.other); }
+  renderOv();
+  if (current !== 'draw') return;
+  const now = Date.now();
+  if (!o.first && now - ov.toastAt < 2500) return; // 같은 사람과 계속 겹칠 때는 2.5초에 한 번만
+  ov.toastAt = now;
+  const mine = o.mine || myHex;
+  const head = o.first && o.otherNo != null ? t('ovToastFirst', o.otherNo) : t('ovToast');
+  $('ov-toast').innerHTML = `<b>${head}</b><span class="eq"><i style="background:${mine}"></i>+<i style="background:${o.other}"></i>=<i class="new" style="background:${mixOf(o.other, mine)}"></i></span>`;
+  $('ov-toast').hidden = false;
+  $('ov-toast').classList.remove('pop');
+  void $('ov-toast').offsetWidth;
+  $('ov-toast').classList.add('pop');
+  navigator.vibrate?.(o.first ? [30, 50, 30, 50, 60] : 25);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($('ov-toast').hidden = true), 2600);
+});
+// 첫 획 뒤 45초가 지나도 한 번도 겹치지 않았으면 한 번 살짝 권한다 (교수님 피드백: 협업을 유도하는 간단한 안내)
+setInterval(() => {
+  if (current !== 'draw' || ov.nudged || ov.n > 0 || ov.firstStrokeAt == null) return;
+  if (Date.now() - ov.firstStrokeAt < 45000) return;
+  ov.nudged = true;
+  notice('nudgeOverlap', 9000);
+}, 1000);
+
+function renderDoneSummary(sm) {
+  $('done-card').hidden = !sm;
+  if (!sm) { Object.assign(ov, { n: 0, partners: 0, dots: [], firstStrokeAt: null, nudged: false, toastAt: 0 }); return; }
+  const name = myColor ? colorName(myColor.hue, getLang()) : '';
+  $('done-no').textContent = sm.no != null ? `No.${sm.no}` : '';
+  $('done-name').textContent = name;
+  $('done-strokes').textContent = sm.strokes ?? 0;
+  $('done-ov').textContent = sm.overlaps ?? 0;
+  const partners = Array.isArray(sm.partners) ? sm.partners : [];
+  $('done-pt').textContent = partners.length;
+  const mine = sm.color || myHex;
+  $('done-mix-wrap').hidden = !partners.length;
+  const draw = () => {
+    $('done-mixes').innerHTML = partners.slice(0, 8).map((p) => `<span class="mix-chip"><i style="background:${p.color}"></i><i class="new" style="background:${mixOf(p.color, mine)}"></i>${p.no != null ? `<small>No.${p.no}</small>` : ''}</span>`).join('');
+  };
+  draw();
+  if (!mixFn) loadMix().then(draw);
+  $('done-msg').textContent = partners.length ? t('doneMsgOverlap', partners.length) : t('doneMsgNone');
+  // 다음 참여를 위해 겹침 현황을 비운다
+  Object.assign(ov, { n: 0, partners: 0, dots: [], firstStrokeAt: null, nudged: false, toastAt: 0 });
+}
 // 운영자가 기본 엔진을 바꿈: 지금 참여는 그대로, 다음 참여부터
 socket.on('engine', ({ engine } = {}) => { if (isEngineChoice(engine)) serverEngine = engine; renderJoinPrivacy(); });
 // 운영자가 카메라 모드를 바꿈 (P2): off면 cam으로 그리던 폰은 자이로 → aim → 터치로.

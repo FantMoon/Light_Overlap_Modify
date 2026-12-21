@@ -33,7 +33,7 @@ test('커서 payload에 보낸 쪽 시각 t가 실린다 (받아들인 t만)', (
   g.join('aaaaaaaa-1', { hue: 0 });
   const t = g.now() - 30;
   g.pointer('aaaaaaaa-1', { x: 0.25, y: 0.5, down: false, src: 'gyro', q: 1, t });
-  assert.deepEqual(g.cursors(), [{ id: 'aaaaaaaa', color: g.participants.get('aaaaaaaa-1').color, x: 0.25, y: 0.5, down: false, tool: 'pen', width: 18, t }]);
+  assert.deepEqual(g.cursors(), [{ id: 'aaaaaaaa', color: g.participants.get('aaaaaaaa-1').color, no: 1, x: 0.25, y: 0.5, down: false, tool: 'pen', width: 18, t }]);
   g.pointer('aaaaaaaa-1', { x: 0.3, y: 0.5, down: false, src: 'gyro', t: -5 });
   assert.equal('t' in g.cursors()[0], false);
 });

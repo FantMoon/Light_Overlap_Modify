@@ -13,6 +13,7 @@ import { qrWarning } from '/shared/publicurl.js';
 import { DISPLAY_TEXT, displayLang } from './text.js';
 import { createCanvasLoader } from './canvasload.js';
 import { encodePng } from './png.js';
+import { mixHex } from '/shared/mixcolor.js';
 
 const $ = (id) => document.getElementById(id);
 $('logo').innerHTML = logoSvg(34);
@@ -78,12 +79,26 @@ function setupStage(c) {
   markerBand = createMarkerBand({ markers: c.markers, paint: c.paint, bandTop: $('band-top'), bandBottom: $('band-bottom') });
   calibDots = createCalibDots($('calib-dots'), c.calibDots, c.paint);
   if (q.get('slots') === '1') drawMarkerSlots(c.markers);
+  $('sig').width = W;
+  $('sig').height = H;
+  applyBg();
   requestAnimationFrame(frame);
+}
+
+// ── 개선안: 배경 (주소 ?bg=dark 또는 B 키). 빈 종이 자리를 어둡게 보여 준다. 명도 측정·스냅샷·타임랩스는 종이색 그대로 ──
+const BG_DARK = [0.075, 0.07, 0.09];
+let bgDark = q.get('bg') === 'dark';
+function applyBg() {
+  document.body.classList.toggle('dark', bgDark);
+  if (!renderer) return;
+  renderer.bg = bgDark ? BG_DARK : null;
+  dirty = true;
 }
 
 /** 렌더러와 다시 그리기 도구를 만든다 (처음, 그리고 WebGL 컨텍스트를 되살린 뒤). lutTexture: 새 mixbox 모듈의 LUT */
 function makeRenderer(lutTexture) {
-  renderer = new PaintRenderer($('paint'), { w: W, h: H, mixT: Number(q.get('mixT') ?? 0.5), glaze: Number(q.get('glaze') ?? 0.22), ...(lutTexture && { lutTexture }) });
+  renderer = new PaintRenderer($('paint'), { w: W, h: H, mixT: Number(q.get('mixT') ?? 0.5), glaze: Number(q.get('glaze') ?? 0.22), vivid: Number(q.get('vivid') ?? 0.6), ...(lutTexture && { lutTexture }) });
+  renderer.bg = bgDark ? BG_DARK : null; // 개선안: 어두운 배경 (화면에만)
   try {
     const gl = renderer.gl;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -319,6 +334,15 @@ function applyDisplayText() {
   $('guide-main').textContent = DT.guideMain;
   $('guide-sub').textContent = DT.guideSub;
   $('qr-img').alt = DT.qrAlt;
+  // 개선안: 대기 화면·오늘의 색
+  $('attract').lang = DLANG;
+  $('attract-tag').textContent = DT.attractTag;
+  $('attract-tag-en').textContent = DT.attractTagEn;
+  $('attract-r1').textContent = DT.attractRule1;
+  $('attract-r2').textContent = DT.attractRule2;
+  $('attract-r3').textContent = DT.attractRule3;
+  $('attract-scan').textContent = DT.attractScan;
+  $('palette-label').textContent = DT.paletteLabel;
 }
 applyDisplayText();
 
@@ -413,6 +437,7 @@ onCanvas('strokes:commit', ({ ids, ns }) => {
     const s = strokes.get(id);
     if (!s) { inconsistent = true; return; } // 모르는 획 (있으면 안 됨): 처음부터 다시 받는다
     if (ns) s.n = ns[i];
+    sigCache.set(id, { px: s.px, width: s.width, color: s.color, at: performance.now() }); // 개선안: 완료 연출용 (곧 'signature'가 옴)
     commitQueue.push(id);
   });
 });
@@ -454,6 +479,7 @@ function frame() {
   }
   if (inconsistent && !loader.busy) { inconsistent = false; socket.emit('canvas:sync'); }
   updateCursors();
+  drawSignatures(t0);
   if (dirty) {
     renderer.present();
     recordLatency();
@@ -569,6 +595,7 @@ const cursorEls = new Map(); // id → { el, track, down }
 const interpOn = q.get('interp') !== '0';
 function placeCursor(c, pos) {
   c.el.style.transform = `translate(${pos.x * W}px, ${pos.y * H}px)`;
+  c.pos = { x: pos.x * W, y: pos.y * H };
 }
 /** 누르고 있는 펜 커서면 그 획의 마지막 점 (그림 영역 0~1), 아니면 null */
 function strokeTip(id, c) {
@@ -583,6 +610,7 @@ function updateCursors() {
     const pos = strokeTip(id, c) || (interpOn ? c.track.at(now) : null);
     if (pos) placeCursor(c, pos);
   }
+  drawThreads();
 }
 socket.on('cursors', (list) => {
   const seen = new Set();
@@ -593,7 +621,7 @@ socket.on('cursors', (list) => {
     if (!cur) {
       const el = document.createElement('div');
       el.className = 'cursor';
-      el.innerHTML = '<div class="ring"></div><div class="dot"></div>';
+      el.innerHTML = '<div class="ring"></div><div class="dot"></div><div class="tag"></div>'; // 개선안: 이름표 (관객 번호)
       el.dataset.id = c.id;
       $('cursors').appendChild(el);
       cur = { el, track: createTrack(config.cursorInterp || {}) };
@@ -603,6 +631,8 @@ socket.on('cursors', (list) => {
       pendingPulse.delete(c.id);
     }
     const el = cur.el;
+    cur.color = c.color;
+    if (c.no != null && cur.no !== c.no) { cur.no = c.no; el.querySelector('.tag').textContent = `No.${c.no}`; }
     const eraser = c.tool === 'eraser';
     const size = eraser ? 72 : Math.max(26, c.width + 14);
     el.style.setProperty('--c', c.color);
@@ -707,6 +737,11 @@ socket.on('state', (s) => {
   $('slots').textContent = s.queue.length
     ? DT.slotsQueue(s.participants.length, s.queue.length)
     : DT.slots(s.participants.length, s.maxActive);
+  // 개선안: 오늘의 색(최근 참여한 사람들 색) · 지금까지 함께 그린 사람 수 · 대기 화면
+  renderPalette(s.palette || []);
+  if (Number.isFinite(s.visitors)) { $('visitors').textContent = DT.visitors(s.visitors); $('attract-visitors').textContent = DT.visitors(s.visitors); }
+  idleSince = s.participants.length || s.queue.length ? null : idleSince ?? performance.now();
+  renderAttract();
 });
 
 socket.on('connect', () => {
@@ -757,7 +792,145 @@ addEventListener('keydown', (e) => {
   else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   else if (k === 'm' && markerBand) { markerOverride = !markerBand.shown; applyMarkers(); }
   else if (k === 'g' && calibDots) { dotsOverride = !calibDots.shown; applyMarkers(); }
+  else if (k === 'b') { bgDark = !bgDark; applyBg(); } // 개선안: 밝은 종이 ↔ 어두운 배경 비교
+  else if (k === 'i') { attractForce = attractForce == null ? !attractShown : null; renderAttract(); } // 개선안: 대기 화면 미리 보기 / 자동으로
 });
+
+// ───────────────────────── 개선안: 관객 경험 연출 (캔버스 텍스처 밖, 화면에만) ─────────────────────────
+
+// ① 겹침 빛: 다른 사람 선과 겹친 자리에서 '새로 생긴 색'이 잠깐 피어오른다. 선보다 튀지 않게 짧고 은은하게 (1.6초)
+const FX_MAX = 14;
+socket.on('overlap', (o) => {
+  if (!renderer || !o || q.get('fx') === '0') return;
+  const layer = $('fx');
+  while (layer.childElementCount >= FX_MAX) layer.firstElementChild.remove();
+  const mixed = mixHex(o.b.color, o.a.color);
+  const el = document.createElement('div');
+  el.className = `spark${o.first ? ' first' : ''}`;
+  el.style.transform = `translate(${o.x * W}px, ${o.y * H}px)`;
+  el.style.setProperty('--m', mixed);
+  el.style.setProperty('--a', o.a.color);
+  el.style.setProperty('--b', o.b.color);
+  el.innerHTML = '<i class="glow"></i><i class="ring"></i>';
+  layer.appendChild(el);
+  setTimeout(() => el.remove(), 1700);
+});
+
+// ② 실(thread): 서로 다른 두 사람의 커서가 가까우면 두 색의 실로 잇는다 — '함께 그려 보세요'라는 신호이자 '잣다'
+const THREAD_PX = 380;
+const threadPool = [];
+function drawThreads() {
+  const svg = $('threads');
+  if (!svg) return;
+  const list = [...cursorEls.values()].filter((c) => c.pos && c.color);
+  let n = 0;
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i], b = list[j];
+      const d = Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y);
+      if (d > THREAD_PX || d < 1) continue;
+      let el = threadPool[n];
+      if (!el) {
+        el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        el.innerHTML = '<line class="t1"/><line class="t2"/><circle r="5"/>';
+        svg.appendChild(el);
+        threadPool[n] = el;
+      }
+      const mx = (a.pos.x + b.pos.x) / 2, my = (a.pos.y + b.pos.y) / 2;
+      const [l1, l2, dot] = el.children;
+      for (const [l, from, col] of [[l1, a, a.color], [l2, b, b.color]]) {
+        l.setAttribute('x1', from.pos.x); l.setAttribute('y1', from.pos.y);
+        l.setAttribute('x2', mx); l.setAttribute('y2', my);
+        l.style.stroke = col;
+      }
+      dot.setAttribute('cx', mx); dot.setAttribute('cy', my);
+      dot.style.fill = mixHexCached(a.color, b.color);
+      el.style.opacity = String(Math.min(1, 1.25 * (1 - d / THREAD_PX)) * (a.down || b.down ? 1 : 0.75));
+      el.style.display = '';
+      n++;
+    }
+  }
+  for (let k = n; k < threadPool.length; k++) threadPool[k].style.display = 'none';
+}
+const mixCache = new Map();
+function mixHexCached(a, b) {
+  const key = `${a}|${b}`;
+  if (!mixCache.has(key)) { if (mixCache.size > 400) mixCache.clear(); mixCache.set(key, mixHex(a, b)); }
+  return mixCache.get(key);
+}
+
+// ③ 완료 서명: 누군가 '완료'하면 그 사람의 선이 캔버스 위에서 잠깐 빛나고 이름표가 떠오른다 (3.5초)
+const sigCache = new Map(); // 선 id → { px, width, color, at } (strokes:commit에서)
+const signatures = []; // { strokes, color, no, t0 }
+const SIG_MS = 3500;
+socket.on('signature', (s) => {
+  if (!renderer || !s?.ids?.length) return;
+  const list = s.ids.map((id) => sigCache.get(id)).filter(Boolean);
+  for (const id of s.ids) sigCache.delete(id);
+  if (!list.length) return;
+  signatures.push({ strokes: list, color: s.color, no: s.no, t0: performance.now() });
+  const last = list.at(-1).px.at(-1);
+  if (last && s.no != null) {
+    const tag = document.createElement('div');
+    tag.className = 'sig-tag';
+    tag.style.setProperty('--c', s.color);
+    tag.style.transform = `translate(${Math.min(W - 160, Math.max(10, last[0]))}px, ${Math.min(H - 60, Math.max(10, last[1]))}px)`;
+    tag.innerHTML = `<b>No.${s.no}</b> <span>${DT.signed}</span>${s.partners ? ` <em>${DT.signedWith(s.partners)}</em>` : ''}`;
+    $('fx').appendChild(tag);
+    setTimeout(() => tag.remove(), SIG_MS + 300);
+  }
+});
+setInterval(() => { const old = performance.now() - 10000; for (const [id, v] of sigCache) if (v.at < old) sigCache.delete(id); }, 5000);
+function drawSignatures(now) {
+  const cv = $('sig');
+  if (!signatures.length) { if (cv.dataset.on) { cv.getContext('2d').clearRect(0, 0, W, H); delete cv.dataset.on; } return; }
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  cv.dataset.on = '1';
+  for (let i = signatures.length - 1; i >= 0; i--) {
+    const sg = signatures[i];
+    const k = (now - sg.t0) / SIG_MS;
+    if (k >= 1) { signatures.splice(i, 1); continue; }
+    const alpha = k < 0.12 ? k / 0.12 : k > 0.6 ? (1 - k) / 0.4 : 1;
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.shadowColor = sg.color;
+    ctx.shadowBlur = 28;
+    for (const st of sg.strokes) {
+      ctx.beginPath();
+      st.px.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      if (st.px.length === 1) ctx.lineTo(st.px[0][0] + 0.1, st.px[0][1]);
+      ctx.strokeStyle = 'rgba(255,255,255,.85)';
+      ctx.lineWidth = Math.max(3, st.width * 0.35);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+// ④ 오늘의 색: 띠 가운데에 최근 참여한 사람들의 색 (다양한 사람이 올수록 팔레트가 풍성해진다)
+let paletteKey = '';
+function renderPalette(colors) {
+  const key = colors.join(',');
+  if (key === paletteKey) return;
+  paletteKey = key;
+  $('palette-dots').innerHTML = colors.map((c) => `<i style="background:${c}"></i>`).join('');
+  $('palette').hidden = !colors.length;
+}
+
+// ⑤ 대기 화면: 아무도 그리지 않은 채 idleMs가 지나면 작품 제목·규칙·큰 QR을 캔버스 위에 은은하게 띄운다 (누가 참여하면 바로 사라짐)
+const IDLE_MS = Number(q.get('idle') ?? 20) * 1000;
+let idleSince = performance.now();
+let attractShown = false, attractForce = null;
+function renderAttract() {
+  const on = attractForce ?? (q.get('idle') !== '0' && idleSince != null && performance.now() - idleSince >= IDLE_MS);
+  if (on === attractShown) return;
+  attractShown = on;
+  $('attract').classList.toggle('on', on);
+  if (on) $('attract-qr').src = $('qr-img').src;
+}
+setInterval(renderAttract, 1000);
 
 // 테스트·디버그용
 window.gyeopbit = {

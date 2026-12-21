@@ -165,7 +165,9 @@ export const config = {
   minPointDistPx: 2, // 이보다 가까운 점은 버림
   eraserRadiusPx: 36,
   widths: { s: 8, m: 18, l: 34 },
-  styles: ['brush', 'marker', 'crayon'],
+  styles: ['brush', 'marker', 'crayon', 'watercolor', 'spray'], // 개선안: 수채(watercolor)·스프레이(spray) 추가
+  // 개선안: 겹침 감지 (server/overlap.js). 칸 크기 px, 같은 자리 알림 간격, 새 자리로 볼 거리 px
+  overlap: { cellPx: 12, keep: 4, minIntervalMs: 700, minDistPx: 90, maxPartners: 24 },
 
   // 지연 측정 (P0-2): 손 → 서버는 참여자별 최근 buffer개, 손 → 화면은 표시 화면이 reportMs마다 보고.
   // maxMs를 넘거나 음수인 값(시계 오차·멈춘 탭)은 버린다. 화면 보고가 staleMs 넘게 없으면 운영자 화면에 '–'.

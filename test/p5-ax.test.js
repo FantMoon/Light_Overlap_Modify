@@ -118,7 +118,7 @@ test('AX-1 표시 화면 글: 기본 일본어(+영어), ?lang=ko면 한국어(P
 
 test('AX-3 포스터 글: 모든 항목 한·영·일, 3단계, 자세는 postureFor(camMode)에 따라', () => {
   const each = (o, where) => { for (const l of ['ja', 'en', 'ko']) assert.ok(o[l]?.trim(), `${where}.${l}`); };
-  for (const k of ['lead', 'cam', 'privacy', 'film']) each(POSTER_TEXT[k], k);
+  for (const k of ['lead', 'cam', 'privacy', 'film', 'photo']) each(POSTER_TEXT[k], k);
   for (const p of ['back', 'top']) each(POSTER_TEXT.posture[p], `posture.${p}`);
   const back = posterSteps(postureFor('auto').posture);
   const top = posterSteps(postureFor('off').posture);

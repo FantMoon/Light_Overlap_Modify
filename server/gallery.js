@@ -12,6 +12,7 @@ import { lchToHex } from '../public/shared/color.js';
 import { LAYOUT_VERSION } from './layout.js';
 import { createRing, summarize } from '../public/shared/latency.js';
 import { cleanDeviceName } from '../public/shared/devicetest.js';
+import { createOverlapGrid } from './overlap.js';
 
 const round4 = (v) => Math.round(v * 10000) / 10000;
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
@@ -92,6 +93,18 @@ function fusionStats(f) {
   };
 }
 
+/** 관객 흐름 시간 (개선안 L): 페이지를 연 뒤 각 단계까지 걸린 ms. 드라이 리허설에서 '어디서 망설이는지' 본다 */
+const FUNNEL_KEYS = ['faceMs', 'colorMs', 'joinMs', 'drawMs', 'firstStrokeMs', 'touchSwitches', 'faceRetries'];
+function funnelStats(f) {
+  if (!f || typeof f !== 'object') return null;
+  const out = {};
+  for (const k of FUNNEL_KEYS) {
+    const v = numIn(f[k], 0, 1e8);
+    if (v != null) out[k] = Math.round(v);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export class Gallery {
   constructor(cfg, { now = Date.now, emit = () => {}, random = Math.random } = {}) {
     this.cfg = cfg;
@@ -142,6 +155,11 @@ export class Gallery {
     this.head = 0; // 마지막으로 매긴 번호
     this.dryTotal = 0; // 지금 캔버스의 마른 획 수 (메모리 밖·지운 것 포함 계산은 canvas.js가 알려 줌)
     this.wetVersion = 0; // 젖은 획이 바뀔 때마다 +1 (wet.json을 바뀌었을 때만 쓰려고)
+    // 개선안: 겹침 감지 (다른 사람 선과 겹친 순간 → 표시 화면 빛·폰 알림·참여 요약). 그림에는 영향 없음
+    this.ov = { cellPx: 12, keep: 4, minIntervalMs: 700, minDistPx: 90, maxPartners: 24, ...cfg.overlap };
+    this.overlapGrid = createOverlapGrid({ W: cfg.canvasW, H: cfg.canvasH, cell: this.ov.cellPx, keep: this.ov.keep });
+    this.visitorSeq = 0; // 관객 번호 (No.1, No.2 …): 처음 색을 받을 때 하나씩. 색과 함께 저장되어 다시 와도 같은 번호
+    this.overlapTotal = 0; // 서버를 켠 뒤 겹침 횟수 (운영자·표시 화면 요약)
     this.clearCanvas(false);
   }
 
@@ -156,6 +174,7 @@ export class Gallery {
     for (const p of this.participants.values()) p.current = null;
     this.dryTotal = 0;
     this.wetVersion++;
+    this.overlapGrid?.clear();
     if (notify) this.emit('canvas:full', this.canvasState());
   }
 
@@ -176,6 +195,19 @@ export class Gallery {
     for (const entry of colors) {
       const [clientId, c] = Array.isArray(entry) ? entry : [];
       if (typeof clientId === 'string' && c && Number.isFinite(c.hue)) this.colors.set(clientId, c);
+    }
+    this.afterLoad();
+  }
+
+  /** 불러온 뒤: 관객 번호를 이어 매기고, 메모리의 마른 획으로 겹침 칸을 다시 채운다 */
+  afterLoad() {
+    for (const c of this.colors.values()) if (Number.isInteger(c.no) && c.no > this.visitorSeq) this.visitorSeq = c.no;
+    this.overlapGrid.clear();
+    for (const id of this.dryOrder) {
+      const s = this.strokes.get(id);
+      if (!s?.points?.length || !s.clientId) continue;
+      const no = this.colors.get(s.clientId)?.no ?? null;
+      for (let i = 0; i < s.points.length; i++) this.markOverlap(null, s, s.points[Math.max(0, i - 1)], s.points[i], no);
     }
   }
 
@@ -238,6 +270,7 @@ export class Gallery {
         if (typeof clientId === 'string' && c && Number.isFinite(c.hue)) this.colors.set(clientId, c);
       }
     }
+    this.afterLoad();
   }
 
   // ───────────────────────── 참여 ─────────────────────────
@@ -253,11 +286,14 @@ export class Gallery {
         L: p.L,
         artist: p.artist,
         remainingMs: p.endsAt ? Math.max(0, p.endsAt - this.now()) : null,
+        no: p.no, // 개선안: 관객 번호 (표시 화면 커서 이름표와 같은 번호)
+        overlaps: p.overlaps, // 개선안: 지금까지 다른 사람 선과 겹친 횟수 (새로고침해도 이어서 보이게)
+        partners: p.partners.size,
       };
     }
     // 대기·idle이어도 이미 정해진 색이 있으면 알려 준다 (폰은 서버 값을 기준으로 맞춘다).
     const c = this.colors.get(clientId);
-    const color = c ? { hue: c.hue, family: c.family } : {};
+    const color = c ? { hue: c.hue, family: c.family, ...(Number.isInteger(c.no) && { no: c.no }) } : {};
     const qi = this.queue.findIndex((q) => q.clientId === clientId);
     if (qi >= 0) return { state: 'queued', position: qi + 1, queueLength: this.queue.length, ...color };
     // P5 AY-2: 새 참여를 멈췄으면 paused (폰은 '잠시 참여를 멈췄어요' 한 줄). 멈추지 않았으면 P4와 같은 모양
@@ -287,6 +323,7 @@ export class Gallery {
       family: family === 'warm' || family === 'cool' ? family : null,
       source: typeof source === 'string' ? source.slice(0, 16) : null,
       firstAt: this.now(),
+      no: ++this.visitorSeq, // 개선안: 관객 번호. 색처럼 한 번 정해지면 바뀌지 않는다
     };
     this.colors.set(clientId, color);
     return color;
@@ -318,10 +355,25 @@ export class Gallery {
     return Math.round(lo + (hi - lo) * this.random());
   }
 
+  /** 관객 번호 (예전 색 기록에는 번호가 없으므로 처음 참여할 때 매김) */
+  numberOf(clientId) {
+    const c = this.colors.get(clientId);
+    if (!c) return null;
+    if (!Number.isInteger(c.no)) c.no = ++this.visitorSeq;
+    return c.no;
+  }
+
   activate(entry) {
     const L = this.pickLightness();
     const now = this.now();
     const p = {
+      no: this.numberOf(entry.clientId),
+      // 개선안: 겹침 기록. partners = 겹친 사람 clientId → { color, no } (지난 관객의 마른 선 포함)
+      overlaps: 0,
+      partners: new Map(),
+      firstOverlapAt: null,
+      lastOverlap: null, // { at, x, y } 같은 자리에서 알림이 쏟아지지 않게
+      firstStrokeAt: null,
       clientId: entry.clientId,
       hue: entry.hue,
       family: entry.family,
@@ -394,7 +446,9 @@ export class Gallery {
     }
     this.emit('inputlog', this.inputLogRecord(p, reason, ids.length), clientId);
     this.participants.delete(clientId);
-    this.emit('ended', { reason, strokeCount: ids.length }, clientId);
+    this.emit('ended', { reason, strokeCount: ids.length, summary: this.summaryOf(p, ids.length) }, clientId);
+    // 개선안: 표시 화면에 '이 사람의 선이 캔버스에 남았다' 연출 (선 id·번호·색만)
+    if (ids.length) this.emit('signature', { id: clientId.slice(0, 8), no: p.no, color: p.color, ids, overlaps: p.overlaps, partners: p.partners.size });
     this.emit('status', this.statusOf(clientId), clientId);
     this.promote();
     this.emitState();
@@ -505,6 +559,10 @@ export class Gallery {
       p.current = id;
       this.touchRecent(clientId, p.color, stroke.test ? 0 : 1); // 시험 획은 곧 지워지므로 선 수에 넣지 않는다
       this.emit('stroke:start', { ...stroke, ...tag });
+      if (!stroke.test) {
+        p.firstStrokeAt ??= this.now();
+        this.markOverlap(p, stroke, pt, pt, p.no);
+      }
       return;
     }
     const last = cur.points[cur.points.length - 1];
@@ -513,6 +571,55 @@ export class Gallery {
     cur.points.push(pt);
     this.wetVersion++;
     this.emit('stroke:point', { id: cur.id, p: pt, ...tag });
+    if (!cur.test) this.markOverlap(p, cur, last, pt, p.no);
+  }
+
+  /**
+   * 개선안: 선분 a→b(0~1)를 겹침 칸에 칠하고, 다른 사람 선과 겹쳤으면 알린다.
+   * p = 지금 그리는 참여자 (불러올 때는 null: 칸만 채움).
+   * 알림 'overlap' { x, y (0~1), a: {id, no, color}, b: {id, no, color}, to: [clientId…] } — 같은 사람이 같은 자리에서
+   * minIntervalMs 안에 또 겹치면 기록만 하고 알리지 않는다 (minDistPx 넘게 떨어진 새 자리면 바로 알림).
+   */
+  markOverlap(p, stroke, a, b, no) {
+    const W = this.cfg.canvasW, H = this.cfg.canvasH;
+    const hits = this.overlapGrid.mark(stroke.clientId, stroke.color, no, a[0] * W, a[1] * H, b[0] * W, b[1] * H, (stroke.width || 18) / 2);
+    if (!p || !hits.length) return;
+    const now = this.now();
+    for (const h of hits) {
+      const known = p.partners.has(h.owner);
+      if (!known && p.partners.size < this.ov.maxPartners) p.partners.set(h.owner, { color: h.color, no: h.no });
+      const last = p.lastOverlap;
+      const near = last && Math.hypot(h.x - last.x, h.y - last.y) < this.ov.minDistPx;
+      if (known && last && now - last.at < this.ov.minIntervalMs && near) continue;
+      if (last && now - last.at < 120) continue; // 한 선분이 여러 사람과 겹쳐도 알림은 짧게 한 번씩
+      p.lastOverlap = { at: now, x: h.x, y: h.y };
+      p.overlaps++;
+      p.firstOverlapAt ??= now;
+      this.overlapTotal++;
+      const other = this.participants.get(h.owner);
+      this.emit('overlap', {
+        x: round4(h.x / W), y: round4(h.y / H),
+        a: { id: p.clientId.slice(0, 8), no: p.no, color: p.color },
+        b: { id: h.owner.slice(0, 8), no: h.no, color: h.color, live: !!other },
+        first: !known, // 이 사람과 처음 겹침
+        to: other ? [p.clientId, h.owner] : [p.clientId],
+      });
+      if (other && !other.partners.has(p.clientId) && other.partners.size < this.ov.maxPartners) other.partners.set(p.clientId, { color: p.color, no: p.no });
+      if (other) other.overlaps++;
+    }
+    this.emitState();
+  }
+
+  /** 개선안: 참여가 끝났을 때 폰에 보여 줄 요약 (색·번호·선 수·겹침·함께 겹친 사람들) */
+  summaryOf(p, strokes) {
+    return {
+      no: p.no,
+      color: p.color,
+      strokes,
+      overlaps: p.overlaps,
+      partners: [...p.partners.values()].slice(0, this.ov.maxPartners),
+      durationMs: this.now() - p.joinedAt,
+    };
   }
 
   /**
@@ -826,6 +933,7 @@ export class Gallery {
       userOptOut: info.userOptOut === true,
       fusion: fusionStats(info.fusion),
       deviceName: cleanDeviceName(info.deviceName), // P4: 기기 시험에서 적은 기종 이름 (없으면 null)
+      funnel: funnelStats(info.funnel), // 개선안: 관객 흐름 시간 (드라이 리허설)
     };
     p.inputAt = this.now();
     this.emitState();
@@ -955,6 +1063,12 @@ export class Gallery {
       userOptOut: input.userOptOut === true,
       fusion: fu ?? null, // 나머지 융합 수치 (그리는 동안 상태별 시간, 버린 값, 지연 두 가지, 시야각 등)
       deviceName: input.deviceName ?? null, // P4: 기종 이름 (기기 시험에서 적은 것, 결정 보드 기종 거르기)
+      // 개선안 (드라이 리허설 관찰용): 겹침 횟수, 함께 겹친 사람 수, 첫 획·첫 겹침까지 걸린 시간, 폰이 잰 단계별 시간
+      overlaps: p.overlaps ?? 0,
+      partners: p.partners?.size ?? 0,
+      firstStrokeMs: p.firstStrokeAt != null ? p.firstStrokeAt - p.joinedAt : null,
+      firstOverlapMs: p.firstOverlapAt != null ? p.firstOverlapAt - p.joinedAt : null,
+      funnel: input.funnel ?? null,
     };
   }
 
@@ -988,6 +1102,7 @@ export class Gallery {
    */
   deleteUser(clientId) {
     const mine = [...this.strokes.values()].filter((s) => s.clientId === clientId);
+    this.overlapGrid.removeOwner(clientId); // 개선안: 지운 사람과는 더 겹치지 않는다
     const wetIds = mine.filter((s) => !s.dry).map((s) => s.id);
     const memDry = mine.filter((s) => s.dry);
     const testIds = new Set(wetIds.filter((id) => this.strokes.get(id)?.test));
@@ -1010,7 +1125,7 @@ export class Gallery {
   cursors() {
     return [...this.participants.values()]
       .filter((p) => p.cursor && p.connected && p.calibStep == null)
-      .map((p) => ({ id: p.clientId.slice(0, 8), color: p.color, ...p.cursor }));
+      .map((p) => ({ id: p.clientId.slice(0, 8), color: p.color, no: p.no, ...p.cursor }));
   }
 
   touchRecent(clientId, color, addStrokes) {
@@ -1058,7 +1173,14 @@ export class Gallery {
         connected: p.connected,
         remainingMs: p.endsAt ? Math.max(0, p.endsAt - now) : null,
         wetStrokes: this.wetOrder.filter((id) => this.strokes.get(id)?.clientId === p.clientId).length,
+        no: p.no, // 개선안
+        overlaps: p.overlaps,
+        partners: p.partners.size,
       })),
+      // 개선안: 표시 화면 띠의 '오늘의 색' (최근 참여한 사람들의 색, 최신이 앞) · 지금까지 참여 인원 · 겹침 횟수
+      palette: [...this.recent.values()].reverse().slice(0, 28).map((r) => r.color),
+      visitors: this.visitorSeq,
+      overlapTotal: this.overlapTotal,
       queue: this.queue.map((q) => ({ clientId: q.clientId, connected: q.connected })),
       strokeCount: { dry: Math.max(this.dryTotal, this.dryOrder.length), wet: this.wetOrder.length }, // dry = 지금 캔버스 전체 (P5: 메모리 밖 포함)
     };

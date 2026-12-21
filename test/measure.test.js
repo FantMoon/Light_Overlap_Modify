@@ -126,7 +126,8 @@ test('inputlog: 참여가 끝나면 data/inputlog/YYYY-MM-DD.jsonl에 올바른 
     'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean', 'unitGuessed', 'fallbackReason', 'cam',
     'procShortFinal', 'procChanges',
     'tier', 'tierReasons', 'tierCamMs', 'posture', 'stateMs', 'lockRatio', 'relocks', 'lagMs', 'lagSource', 'kInit', 'kFinal', 'camHzActual',
-    'userOptOut', 'fusion', 'deviceName'].sort()); // P1에서 7개, P2에서 unitGuessed·fallbackReason·cam, P3 AD-2에서 procShortFinal·procChanges, AI에서 등급·융합 수치, P4 AO에서 deviceName 추가
+    'userOptOut', 'fusion', 'deviceName',
+    'overlaps', 'partners', 'firstStrokeMs', 'firstOverlapMs', 'funnel'].sort()); // 개선안: 겹침·관객 흐름. P1에서 7개, P2에서 unitGuessed·fallbackReason·cam, P3 AD-2에서 procShortFinal·procChanges, AI에서 등급·융합 수치, P4 AO에서 deviceName 추가
   assert.equal(rec.id, 'measure-');
   assert.equal(rec.reason, 'finished');
   assert.equal(rec.strokes, 1);

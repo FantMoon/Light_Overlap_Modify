@@ -59,6 +59,12 @@ export const POSTER_TEXT = {
     en: 'The canvas is recorded as a timelapse to document the artwork.',
     ko: '작품 기록을 위해 캔버스를 타임랩스로 촬영·기록해요.',
   },
+  // 개선안 (교수님 피드백: 사진 촬영 동의 안내). 포스터에서는 film 바로 뒤에 이어 붙인다 (A4 한 장에 들어가게 짧게)
+  photo: {
+    ja: '会場の写真・動画も撮ることがあります。写りたくない方はスタッフへ。',
+    en: 'We may also photograph the venue — tell our staff if you prefer not to appear.',
+    ko: '현장 사진·영상도 찍을 수 있어요. 원치 않으면 스태프에게 알려 주세요.',
+  },
 };
 
 /** 자세에 맞는 3단계 [{ ja, en, ko }×3]. 'top'이면 윗변 글, 그 밖('back')은 사진 자세 글 */

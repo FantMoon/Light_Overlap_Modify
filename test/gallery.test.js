@@ -331,7 +331,8 @@ test('inputlog: 참여가 끝나면 요약 1건을 내보낸다 (사진·얼굴 
     'engine', 'sensorQ', 'calib', 'recenter', 'lost', 'fallbackFrom', 'qMean', 'unitGuessed', 'fallbackReason', 'cam',
     'procShortFinal', 'procChanges',
     'tier', 'tierReasons', 'tierCamMs', 'posture', 'stateMs', 'lockRatio', 'relocks', 'lagMs', 'lagSource', 'kInit', 'kFinal', 'camHzActual',
-    'userOptOut', 'fusion', 'deviceName']); // P1에서 7개, P2에서 unitGuessed·fallbackReason·cam, P3 AD-2에서 procShortFinal·procChanges, AI에서 등급·융합 수치, P4 AO에서 deviceName 추가
+    'userOptOut', 'fusion', 'deviceName',
+    'overlaps', 'partners', 'firstStrokeMs', 'firstOverlapMs', 'funnel']); // 개선안: 겹침·관객 흐름. P1에서 7개, P2에서 unitGuessed·fallbackReason·cam, P3 AD-2에서 procShortFinal·procChanges, AI에서 등급·융합 수치, P4 AO에서 deviceName 추가
   assert.equal(rec.id, 'abcdefgh');
   assert.equal(rec.reason, 'timeout');
   assert.equal(rec.durationMs, 1500);
