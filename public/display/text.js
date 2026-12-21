@@ -16,6 +16,7 @@ export const DISPLAY_TEXT = {
     maintMain: '잠시 점검 중이에요',
     maintSub: 'Short maintenance — back in a moment',
     // 개선안: 대기 화면·오늘의 색·완료 서명·참여 인원
+    concept: '빛을 잣는 방 · The Room that Spins Light', // 개선안: 전시 이름
     attractTag: '함께 겹쳐야 완성되는 캔버스',
     attractTagEn: 'A canvas woven only by overlapping',
     attractRule1: '① 얼굴로 나만의 색을 받아요 · Get your own color',
@@ -35,6 +36,7 @@ export const DISPLAY_TEXT = {
     qrAlt: '参加用QRコード / QR code to join',
     maintMain: 'ただいま点検中です。まもなく再開します',
     maintSub: 'Short maintenance — back in a moment',
+    concept: '光を紡ぐ部屋 · The Room that Spins Light',
     attractTag: '重ねてはじめて完成するキャンバス',
     attractTagEn: 'A canvas woven only by overlapping',
     attractRule1: '① 顔から自分だけの色を受け取る · Get your own color',

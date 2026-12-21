@@ -113,6 +113,11 @@ export const STRINGS = {
     colorStoreNote: '얼굴 사진·정보는 저장하지 않아요. 다시 와도 같은 색을 드리려고, 정해진 색상(숫자 하나)과 관객 번호만 이 기기 아이디와 함께 저장돼요.',
     styleWatercolor: '수채',
     styleSpray: '스프레이',
+    styleBleed: '번짐',
+    concept: '빛을 잣는 방',
+    undoAria: '방금 그은 한 획 되돌리기',
+    undone: '한 획을 되돌렸어요',
+    undoNothing: '되돌릴 선이 없어요. 끝낸 그림은 되돌릴 수 없어요.',
     ovNone: '다른 색 선 위를 지나가 보세요 · 겹치면 새 색이 생겨요',
     ovCount: (n, p) => `겹침 ${n}번 · 함께한 사람 ${p}명`,
     ovToast: '새 색이 태어났어요!',
@@ -235,6 +240,11 @@ export const STRINGS = {
     colorStoreNote: 'No face photo or data is stored. To give you the same color next time, only your hue (one number) and visitor number are saved with this device\'s ID.',
     styleWatercolor: 'Watercolor',
     styleSpray: 'Spray',
+    styleBleed: 'Bleed',
+    concept: 'The Room that Spins Light',
+    undoAria: 'Undo your last stroke',
+    undone: 'Your last stroke was undone',
+    undoNothing: 'Nothing to undo. Finished drawings can’t be undone.',
     ovNone: 'Paint across another color · overlaps make new colors',
     ovCount: (n, p) => `${n} overlaps · ${p} people`,
     ovToast: 'A new color is born!',
@@ -285,7 +295,7 @@ export const STRINGS = {
     useAim: 'スマホを向けて描く',
     hold: '押している間だけ描く',
     holdErase: '押している間だけ消す',
-    touchHint: '四角の中を指でなぞって描きます（キャンバスと同じ比率）',
+    touchHint: '枠の中を指でなぞって描きます（キャンバスと同じ形）',
     pen: 'ペン',
     eraser: '消しゴム',
     styleBrush: '筆',
@@ -353,6 +363,11 @@ export const STRINGS = {
     colorStoreNote: '顔の写真・情報は保存しません。次も同じ色をお渡しするため、決まった色相（数値1つ）と来場者番号だけをこの端末のIDと一緒に保存します。',
     styleWatercolor: '水彩',
     styleSpray: 'スプレー',
+    styleBleed: 'にじみ',
+    concept: '光を紡ぐ部屋',
+    undoAria: '最後の1画を取り消す',
+    undone: '1画取り消しました',
+    undoNothing: '取り消せる線がありません。完了した絵は取り消せません。',
     ovNone: 'ほかの色の線の上を通ってみよう · 重なると新しい色に',
     ovCount: (n, p) => `重なり ${n} 回 · 一緒に描いた人 ${p} 人`,
     ovToast: '新しい色が生まれました！',
@@ -404,4 +419,6 @@ export function setLang(next) {
 export function applyI18n(root = document) {
   document.documentElement.lang = lang;
   root.querySelectorAll('[data-i18n]').forEach((el) => (el.textContent = t(el.dataset.i18n)));
+  // 글자 없이 그림만 보일 수 있는 버튼 (되돌리기): 화면 읽기·길게 누르기용 이름
+  root.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); el.title = t(el.dataset.i18nAria); });
 }

@@ -119,8 +119,10 @@ async function audit(ph, dev, lang, name, shot = false) {
   if (note) { results.push({ dev, lang, screen: name, issues: [{ t: 'notice-shown', m: note.slice(0, 40) }] }); await ph.click('#notice'); await sleep(150); }
   const issues = await ph.evaluate(AUDIT, ESS[name] || []);
   const metrics = await ph.evaluate(() => {
-    const h = document.getElementById('hold'), s = document.getElementById('style-seg');
+    const h = document.getElementById('hold'), s = document.getElementById('style-seg'), head = document.querySelector('.draw-head');
     return { hold: h?.offsetParent ? Math.round(h.getBoundingClientRect().width) : null, styleOneRow: s?.classList.contains('one-row') ?? null,
+      head: head?.offsetParent ? Math.round(head.getBoundingClientRect().height) : null,
+      headW: head?.offsetParent ? [Math.round(head.clientWidth), ...[...head.children].map((c) => Math.round(c.getBoundingClientRect().width))] : null,
       scrollH: document.documentElement.scrollHeight, vh: innerHeight };
   });
   results.push({ dev, lang, screen: name, issues, metrics });
@@ -139,7 +141,7 @@ for (const dev of DEVICES) {
       // 방향 센서 흉내 (aim): 30Hz로 '가운데를 가리킴'
       setInterval(() => { try { window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 0, beta: 80, gamma: 0 })); } catch {} }, 33);
     }, lang);
-    const shot = lang === 'ko' || dev === 'iPhone SE';
+    const shot = lang === 'ko' || dev === 'iPhone SE' || !!process.env.AUDIT_SHOT_ALL;
     await ph.goto(`${base}/?engine=aim`);
     await sleep(1200);
     await audit(ph, dev, lang, 'intro', shot);
@@ -200,13 +202,13 @@ for (const r of results) for (const i of r.issues) {
 for (const [k, e] of [...sum].sort()) console.log(`${String(e.n).padStart(3)}  ${k}   e.g. ${JSON.stringify(e.ex)}  [${[...e.where].slice(0, 4).join(', ')}${e.where.size > 4 ? ', …' : ''}]`);
 console.log('total issue kinds:', sum.size);
 // 그리기 화면 수치: 원 지름(펜·지우개), 붓 한 줄 여부, 스크롤 높이
-console.log('\n[draw metrics] dev/lang: hold(pen) hold(eraser) styleOneRow scrollH/vh');
+console.log('\n[draw metrics] dev/lang: hold(pen) hold(eraser) styleOneRow head scrollH/vh');
 const m = new Map();
 for (const r of results) if (r.metrics && r.screen.startsWith('draw-aim')) {
   const k = `${r.dev}/${r.lang}`;
   const e = m.get(k) || {};
-  if (r.screen === 'draw-aim') Object.assign(e, { pen: r.metrics.hold, one: r.metrics.styleOneRow, sh: r.metrics.scrollH, vh: r.metrics.vh });
+  if (r.screen === 'draw-aim') Object.assign(e, { pen: r.metrics.hold, one: r.metrics.styleOneRow, head: r.metrics.head, sh: r.metrics.scrollH, vh: r.metrics.vh });
   if (r.screen === 'draw-aim-eraser') e.er = r.metrics.hold;
   m.set(k, e);
 }
-for (const [k, e] of m) console.log(`  ${k.padEnd(28)} ${e.pen} ${e.er} ${e.one} ${e.sh}/${e.vh}`);
+for (const [k, e] of m) console.log(`  ${k.padEnd(28)} ${e.pen} ${e.er} ${e.one} ${e.head} ${e.sh}/${e.vh}`);

@@ -180,6 +180,43 @@
   body.dark #qr img { background: #fff; padding: 6px; }
   body.dark .sig-tag { background: rgba(30,28,38,.9); }
 
+  /* ───────── 개선안: '빛을 잣는 방 (光を紡ぐ部屋)' ─────────
+     크기·자리는 그대로, 색·선·글자만. 잉크색 글자, 머리카락처럼 가는 선, 무지갯빛 실 한 가닥 */
+  :root { --ink: #1c1b21; --muted: #6e6b75; --iris: linear-gradient(90deg, #ef8fa9, #b59cf0 50%, #7fa8f2); }
+  #ambient { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity 2s ease; mix-blend-mode: multiply; }
+  #ambient path { fill: none; vector-effect: non-scaling-stroke; }
+  #ambient .hair path { stroke-width: 1.2; opacity: .5; }
+  #ambient .a1 { stroke: #e9a1b5; } #ambient .a2 { stroke: #a9b5ea; } #ambient .a3 { stroke: #c3aeea; }
+  /* 실을 따라 천천히 미끄러지는 빛 한 점 (실마다 속도·시작이 다름) */
+  #ambient .bead path { stroke-width: 3; stroke-linecap: round; stroke-dasharray: 26 974; opacity: .9; animation: bead 26s linear infinite; }
+  #ambient .bead .a2 { animation-duration: 34s; animation-delay: -12s; }
+  #ambient .bead .a3 { animation-duration: 41s; animation-delay: -25s; }
+  @keyframes bead { from { stroke-dashoffset: 1000; } to { stroke-dashoffset: 0; } }
+  body.dark #ambient { mix-blend-mode: screen; }
+  body.dark #ambient .hair path { opacity: .28; }
+  @media (prefers-reduced-motion: reduce) { #ambient .bead { display: none; } }
+  /* 대기 화면: 큰 제목은 잉크색, 전시 이름 한 줄, 가는 실 */
+  #attract h1 { background: none; color: var(--ink); font-weight: 600; letter-spacing: .08em; font-size: 112px; }
+  #attract .concept { font-size: 19px; font-weight: 500; letter-spacing: .22em; color: var(--muted); margin: 0 0 18px; }
+  #attract .en-title { font-weight: 600; letter-spacing: .6em; font-size: 18px; }
+  #attract .en-title::after { content: ''; display: block; width: 72px; height: 2px; margin-top: 18px; border-radius: 2px; background: var(--iris); }
+  #attract .tag { font-weight: 500; font-size: 32px; }
+  #attract ol { font-weight: 500; }
+  #attract li::before { display: none; } /* ①②③만으로 충분 */
+  #attract .qr-card { border-radius: 22px; box-shadow: 0 1px 2px rgba(28,27,33,.05), 0 18px 50px rgba(28,27,33,.1); border: 1px solid rgba(28,27,33,.06); }
+  #attract .qr-card b { font-weight: 600; }
+  #attract .weave path { stroke-width: 3.5; }
+  #attract .weave circle { filter: drop-shadow(0 0 10px rgba(169, 139, 232, .9)); }
+  body.dark #attract h1 { color: var(--ink); }
+  /* 커서·이름표·실: 조금 가늘고 차분하게 */
+  .cursor .ring { border-width: 2.5px; }
+  .cursor .tag { font-weight: 600; font-size: 14px; letter-spacing: .06em; padding: 1px 9px; }
+  #threads line { stroke-width: 2; stroke-dasharray: none; filter: drop-shadow(0 0 5px rgba(255,255,255,.95)); }
+  .sig-tag { border-radius: 12px; box-shadow: 0 6px 30px rgba(28,27,33,.18), inset 0 0 0 1.5px var(--c); }
+  #palette-label { letter-spacing: .12em; font-weight: 500; }
+  #guide p strong { font-weight: 600; }
+  .brand-mark { font-weight: 600; }
+
   #error { position: fixed; inset: 0; display: grid; place-items: center; color: #fff; font-size: 22px; text-align: center; padding: 40px; background: rgba(0,0,0,.75); z-index: 20; }
   .warp-handle { position: fixed; left: -18px; top: -18px; width: 36px; height: 36px; margin: 0; border-radius: 50%;
     background: rgba(236,58,109,.85); border: 3px solid #fff; cursor: grab; z-index: 10; touch-action: none; }
@@ -195,6 +232,19 @@
   </div>
   <div id="paint-area">
     <canvas id="paint"></canvas>
+    <!-- 개선안: 빈 캔버스에 흐르는 빛의 실 (캔버스 밖 층: 명도 측정·스냅샷에 섞이지 않음) -->
+    <svg id="ambient" viewBox="0 0 1920 800" preserveAspectRatio="none" aria-hidden="true">
+      <g class="hair">
+        <path class="a1" d="M-40 610 C 380 560 640 250 980 330 S 1560 610 1960 250"/>
+        <path class="a2" d="M-40 230 C 300 300 700 560 1060 470 S 1620 170 1960 330"/>
+        <path class="a3" d="M-40 420 C 420 330 820 470 1180 400 S 1700 520 1960 460"/>
+      </g>
+      <g class="bead">
+        <path class="a1" pathLength="1000" d="M-40 610 C 380 560 640 250 980 330 S 1560 610 1960 250"/>
+        <path class="a2" pathLength="1000" d="M-40 230 C 300 300 700 560 1060 470 S 1620 170 1960 330"/>
+        <path class="a3" pathLength="1000" d="M-40 420 C 420 330 820 470 1180 400 S 1700 520 1960 460"/>
+      </g>
+    </svg>
     <canvas id="sig"></canvas><!-- 개선안: 완료 서명 (선이 잠깐 빛남) -->
     <div id="target-layer"></div>
     <div id="calib-dots" hidden></div>
@@ -205,15 +255,16 @@
   <!-- 개선안: 대기 화면 (아무도 그리지 않을 때) -->
   <div id="attract" aria-hidden="true">
     <div>
+      <div class="concept" id="attract-concept"></div>
       <h1>겹빛</h1>
       <div class="en-title">GYEOPBIT</div>
       <p class="tag" id="attract-tag"></p>
       <p class="tag-en" id="attract-tag-en" lang="en"></p>
       <ol><li id="attract-r1"></li><li id="attract-r2"></li><li id="attract-r3"></li></ol>
       <svg class="weave" viewBox="0 0 520 90">
-        <path class="w1" d="M10 80 C 160 80, 200 10, 260 45 S 380 10, 510 10" stroke="#ec3a6d"/>
-        <path class="w2" d="M10 10 C 160 10, 200 80, 260 45 S 380 80, 510 80" stroke="#4f7cf7"/>
-        <circle cx="260" cy="45" r="16" fill="#a45cf0" stroke="#fff" stroke-width="4"/>
+        <path class="w1" d="M10 80 C 160 80, 200 10, 260 45 S 380 10, 510 10" stroke="#ec7e9c"/>
+        <path class="w2" d="M10 10 C 160 10, 200 80, 260 45 S 380 80, 510 80" stroke="#6f9bf0"/>
+        <circle cx="260" cy="45" r="11" fill="#a98be8" stroke="#fff" stroke-width="3"/>
       </svg>
     </div>
     <div class="qr-card"><img id="attract-qr" alt=""><b id="attract-scan"></b><span id="attract-visitors"></span></div>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#f4f2fb">
+<meta name="theme-color" content="#f5f3ef">
 <title>겹빛</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
@@ -31,8 +31,10 @@
   <section class="screen" data-screen="intro">
     <div class="hero">
       <div id="logo" class="logo"></div>
-      <div class="eyebrow">GYEOPBIT</div>
+      <!-- 개선안: 전시 이름 '빛을 잣는 방 (光を紡ぐ部屋)' -->
+      <div class="eyebrow" data-i18n="concept"></div>
       <h1 class="grad">겹빛</h1>
+      <div class="en-name" lang="en">GYEOPBIT</div>
       <p class="tagline" data-i18n="tagline"></p>
     </div>
     <!-- 개선안: 규칙을 '참여 순서 3단계'로. 셋째 단계(겹치기 → 새 색)를 그림으로 먼저 보여 준다 -->
@@ -189,6 +191,10 @@
         <div class="small muted" id="time-label" data-i18n="remaining"></div>
         <div id="time-left" class="time">10:00</div>
       </div>
+      <!-- 개선안: 되돌리기 (내 가장 최근 한 획) -->
+      <button id="btn-undo" class="undo-btn" data-i18n-aria="undoAria" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+      </button>
       <button id="btn-finish" class="finish" data-i18n="finish"></button>
     </header>
 
@@ -203,6 +209,7 @@
         <button data-style="crayon" data-i18n="styleCrayon"></button>
         <button data-style="watercolor" data-i18n="styleWatercolor"></button>
         <button data-style="spray" data-i18n="styleSpray"></button>
+        <button data-style="bleed" data-i18n="styleBleed"></button>
       </div>
       <div class="seg widths" id="width-seg">
         <button data-width="s" aria-label="S"><i style="--d:6px"></i></button>

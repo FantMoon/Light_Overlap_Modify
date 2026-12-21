@@ -289,6 +289,7 @@ export class Gallery {
         no: p.no, // 개선안: 관객 번호 (표시 화면 커서 이름표와 같은 번호)
         overlaps: p.overlaps, // 개선안: 지금까지 다른 사람 선과 겹친 횟수 (새로고침해도 이어서 보이게)
         partners: p.partners.size,
+        undoable: this.undoableOf(clientId), // 개선안: 되돌릴 수 있는 내 획 수 (새로고침해도 되돌리기 버튼이 맞게)
       };
     }
     // 대기·idle이어도 이미 정해진 색이 있으면 알려 준다 (폰은 서버 값을 기준으로 맞춘다).
@@ -1074,6 +1075,46 @@ export class Gallery {
     };
   }
 
+  /** 개선안: 되돌릴 수 있는 내 획 수 (아직 고정되지 않은 내 선, 과녁 시험 획 제외) */
+  undoableOf(clientId) {
+    let n = 0;
+    for (const id of this.wetOrder) {
+      const s = this.strokes.get(id);
+      if (s && s.clientId === clientId && !s.test) n++;
+    }
+    return n;
+  }
+
+  /**
+   * 개선안: 되돌리기 — 내가 그은 선 중 아직 고정되지 않은 '가장 최근 한 획'을 지운다.
+   * 다른 사람 선·이미 고정된(마른) 선은 건드리지 않는다. 누르고 있던 획이 있으면 놓은 것으로 보고 그 획을 지운다.
+   * 너무 빨리 연달아 누르면(minUndoMs) 무시한다 (표시 화면은 지울 때마다 작업 중인 선을 다시 그린다).
+   * @returns {{ ok: boolean, id?: string, left: number }} left = 남은 되돌릴 수 있는 획 수
+   */
+  undo(clientId) {
+    const p = this.participants.get(clientId);
+    if (!p) return { ok: false, left: 0 };
+    const now = this.now();
+    if (p.lastUndoAt != null && now - p.lastUndoAt < (this.cfg.minUndoMs ?? 150)) return { ok: false, busy: true, left: this.undoableOf(clientId) };
+    let id = null;
+    for (let i = this.wetOrder.length - 1; i >= 0; i--) {
+      const s = this.strokes.get(this.wetOrder[i]);
+      if (s && s.clientId === clientId && !s.test) { id = s.id; break; }
+    }
+    if (!id) return { ok: false, left: 0 };
+    p.lastUndoAt = now;
+    if (p.current === id) { this.endStroke(p); p.current = null; }
+    const gone = [this.strokes.get(id)];
+    this.wetOrder = this.wetOrder.filter((x) => x !== id);
+    this.strokes.delete(id);
+    this.wetVersion++;
+    this.unmarkOverlap(clientId, gone);
+    this.touchRecent(clientId, p.color, -1);
+    this.emit('strokes:remove', { ids: [id] });
+    this.emitState();
+    return { ok: true, id, left: this.undoableOf(clientId) };
+  }
+
   /** 지우개: 자기 선 중 아직 고정되지 않은 선만 지운다. */
   eraseAt(clientId, x, y) {
     const W = this.cfg.canvasW, H = this.cfg.canvasH;
@@ -1159,7 +1200,7 @@ export class Gallery {
   touchRecent(clientId, color, addStrokes) {
     const r = this.recent.get(clientId) || { clientId, color, strokeCount: 0 };
     r.color = color;
-    r.strokeCount += addStrokes;
+    r.strokeCount = Math.max(0, r.strokeCount + addStrokes); // 되돌리기는 -1
     r.lastSeen = this.now();
     this.recent.delete(clientId);
     this.recent.set(clientId, r);

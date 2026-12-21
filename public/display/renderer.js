@@ -12,8 +12,72 @@
 //  그래서 물감층 효과(glaze)를 더하고, 밝은 색은 덮는 힘을 키워 다시 밝아질 수 있게 했다.)
 import mixbox from '/vendor/mixbox/mixbox.esm.js';
 
-export const STYLE_ID = { brush: 0, marker: 1, crayon: 2, watercolor: 3, spray: 4 }; // 개선안: 수채·스프레이
+export const STYLE_ID = { brush: 0, marker: 1, crayon: 2, watercolor: 3, spray: 4, bleed: 5 }; // 개선안: 수채·스프레이·번짐
 export const PAPER = [0.965, 0.949, 0.918]; // 따뜻한 흰 종이
+
+// 번짐 (개선안): 물기 많은 잉크가 종이에 스미듯. 어느 나라 붓글씨처럼 보이지 않게 붓결 줄무늬는 넣지 않고,
+// 각자의 색이 종이 섬유를 따라 가장자리로 번지며 군데군데 가는 줄기(스민 자국)와 작은 방울이 선 가까이에 흩어진다.
+// 섬유·방울 자리는 모두 '화면 좌표'의 해시로 정해진다 → 선분을 나눠 그려도(실시간), 처음부터 다시 그려도(재생)
+// 같은 자리에 같은 모양이 나고, 물리 계산 없이 셰이더 한 번으로 끝난다. 번짐이 닿는 거리 = BLEED_REACH (pushSegment 여백과 같게)
+const BLEED = /* glsl */ `
+float bleedCover(vec2 p, vec2 a, vec2 b, float r, float seed, float d, float side){
+  float reach = r * 2.2 + 3.;
+  if (d > reach) return 0.;
+  // 종이 섬유: 세 방향(0°·60°·120°)으로 늘린 노이즈의 평균 + 큰 얼룩. 선 방향과 상관없이 고르게 번진다
+  vec2 q1 = vec2(-0.5 * p.x - 0.866 * p.y, 0.866 * p.x - 0.5 * p.y), q2 = vec2(-0.5 * p.x + 0.866 * p.y, -0.866 * p.x - 0.5 * p.y);
+  float fib = (vnoise2(vec2(p.x * 0.07, p.y * 0.3) + seed * 7.) + vnoise2(vec2(q1.x * 0.07, q1.y * 0.3) + seed * 3.)
+             + vnoise2(vec2(q2.x * 0.07, q2.y * 0.3) + seed * 5.)) / 3.;
+  float blot = vnoise2(p * 0.045 + seed * 19.);
+  fib = clamp((fib - 0.5) * 1.8 + 0.5, 0., 1.); // 평균이라 폭이 좁아진 만큼 넓힌다
+  float edge = r * (0.84 + 0.24 * fib + 0.16 * blot);
+  float body = 1. - smoothstep(edge - 1.4, edge + 0.6, d);
+  // 안쪽은 물기 때문에 조금 옅고 고르지 않게(큰 얼룩), 가장자리에는 잉크가 고여 또렷하다.
+  // 고임은 선에 수직인 거리(side)로 잰다 → 선분 이음매마다 동그란 자국이 생기지 않는다
+  float wash = mix(0.8, 0.94, vnoise2(p * 0.02 + seed * 11.));
+  float c = body * max(wash, smoothstep(edge * 0.5, edge * 0.92, abs(side)));
+  // 몸통 바깥으로 옅게 스민 물기 (얼룩이 큰 곳만)
+  float halo = (1. - smoothstep(edge, edge + r * (0.2 + 0.5 * fib), d)) * 0.22 * smoothstep(0.45, 0.9, blot + fib * 0.4);
+  c = max(c, halo);
+  if (d < edge * 0.8) return c;
+  // 줄기: 칸마다 섬유 하나(방향·길이·굵기 무작위), 그중 일부 칸만. 뿌리가 잉크 안에 있는 섬유만 잉크를 빨아들인다
+  float C = max(r * 1.2, 9.);
+  vec2 ci = floor(p / C);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 cell = ci + vec2(float(i), float(j));
+    float h0 = hash21(cell + seed * 37.);
+    if (h0 > 0.5) continue;
+    vec2 s = (cell + vec2(hash21(cell + 4.1), hash21(cell + 8.3))) * C;
+    float sd;
+    if (capsule(s, a, b, sd) > r * 0.9) continue;
+    float ang = hash21(cell + 2.7) * 6.2832;
+    vec2 dir = vec2(cos(ang), sin(ang)), nrm = vec2(-dir.y, dir.x);
+    float L = C * (0.6 + 0.4 * hash21(cell + 6.9));
+    vec2 v = p - s;
+    float u = dot(v, dir) / L;
+    if (u < 0. || u > 1.) continue;
+    float bend = (vnoise1(u * 2.5 + h0 * 40.) - 0.5) * C * 0.5 * u;
+    float off = abs(dot(v, nrm) - bend);
+    float w = mix(1.6, 0.35, u) * (0.6 + 0.8 * hash21(cell + 1.3)) * max(1., r / 12.);
+    float k = (1. - smoothstep(w * 0.5, w * 0.5 + 0.8, off)) * (1. - u * u) * mix(0.45, 0.85, hash21(cell + 9.7));
+    c = max(c, k);
+  }
+  // 방울: 선 가장자리 바깥, 드문드문
+  float C2 = max(r * 1.6, 10.);
+  vec2 di = floor(p / C2);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 cell = di + vec2(float(i), float(j));
+    if (hash21(cell + seed * 53. + 0.5) > 0.15) continue;
+    vec2 s = (cell + vec2(hash21(cell + 12.3), hash21(cell + 15.1))) * C2;
+    float rr = max(0.9, r * (0.05 + 0.14 * hash21(cell + 17.7)));
+    float sd; float ds = capsule(s, a, b, sd);
+    if (ds < r * 1.15 || ds > reach - rr - 1.) continue;
+    float k = (1. - smoothstep(rr - 0.8, rr + 0.5, length(p - s))) * mix(0.5, 0.9, hash21(cell + 19.9));
+    c = max(c, k);
+  }
+  return c;
+}
+`;
+const BLEED_REACH = (r) => r * 2.2 + 3;
 
 const COMMON = /* glsl */ `
 float hash11(float n){ return fract(sin(n) * 43758.5453); }
@@ -31,6 +95,7 @@ float capsule(vec2 p, vec2 a, vec2 b, out float side){
   side = dot(p - a, n);
   return length(p - (a + ab * h));
 }
+${BLEED}
 // 펜 스타일별 덮임 정도 (0~1)
 float cover(vec2 p, vec2 a, vec2 b, float r, float style, float seed){
   float side; float d = capsule(p, a, b, side);
@@ -53,14 +118,17 @@ float cover(vec2 p, vec2 a, vec2 b, float r, float style, float seed){
     float grain = vnoise2(p * 0.55 + seed * 5.);
     return body * clamp(0.38 + 0.32 * bloom + 0.55 * rim + 0.1 * grain, 0., 1.);
   }
-  // 스프레이 (개선안): 가운데가 진하고 바깥(반지름 1.25배)으로 갈수록 점이 듬성듬성. 점 자리는 픽셀 해시라 다시 그려도 같다
-  float k = clamp(1. - d / (r * 1.25), 0., 1.);
-  float dens = k * k * (3. - 2. * k);
-  vec2 cell = floor(p * 0.75);
-  float dots = step(hash21(cell + seed * 91.), dens * 0.8);
-  return max(dots * (0.65 + 0.35 * hash21(cell + 7.3)), dens * 0.2);
+  if (style < 4.5) {            // 스프레이 (개선안): 가운데가 진하고 바깥(반지름 1.25배)으로 갈수록 점이 듬성듬성. 점 자리는 픽셀 해시라 다시 그려도 같다
+    float k = clamp(1. - d / (r * 1.25), 0., 1.);
+    float dens = k * k * (3. - 2. * k);
+    vec2 cell = floor(p * 0.75);
+    float dots = step(hash21(cell + seed * 91.), dens * 0.8);
+    return max(dots * (0.65 + 0.35 * hash21(cell + 7.3)), dens * 0.2);
+  }
+  return bleedCover(p, a, b, r, seed, d, side); // 번짐 (개선안)
 }
 `;
+
 
 const PAINT = /* glsl */ `
 uniform sampler2D mixbox_lut;
@@ -71,9 +139,9 @@ uniform float u_vivid;  // 개선안: '다른 색' 위에 겹칠 때 새로 생�
 float lumOf(vec3 c){ return dot(pow(c, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722)); }
 // 밝기(휘도)는 두고 채도만 k배 더 (물감 혼색은 채도가 떨어져 '그냥 덮인 것'처럼 보이기 쉽다)
 vec3 vividen(vec3 c, float k){ float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); return clamp(mix(vec3(l), c, 1.0 + k), 0., 1.); }
-vec4 paint(vec4 dst, vec3 col, float c){
+// over = 그 자리에 '이 획 전에' 있던 물감의 정도 (보통 dst.a. 실시간으로 이어 칠할 때는 이 획이 닿기 전 값)
+vec4 paintO(vec4 dst, vec3 col, float c, float over){
   if (c <= 0.002) return dst;
-  float over = dst.a;                                  // 그 자리에 이미 물감이 있는 정도
   float bright = smoothstep(0.55, 0.72, lumOf(col));   // 회복 모드의 밝은 색(L* 85~)은 덮는 힘이 세다
   float t = c * mix(1.0, mix(u_mixT, 0.8, bright), over);
   vec3 rgb = mixbox_lerp(dst.rgb, col, t);
@@ -83,6 +151,13 @@ vec4 paint(vec4 dst, vec3 col, float c){
   rgb *= 1.0 - u_glaze * (1.0 - bright) * c * over;    // 물감층이 쌓일수록 깊어진다
   return vec4(rgb, max(dst.a, c));
 }
+vec4 paint(vec4 dst, vec3 col, float c){ return paintO(dst, col, c, dst.a); }
+// 개선안: 획 자국 텍스처(own) = (이 획이 지금까지 덮은 정도, 획 표지 2바이트, 이 획이 닿기 전 알파).
+// 실시간으로 선분을 하나씩 칠할 때 '같은 획이 이미 칠한 만큼'을 빼고 모자란 만큼만 더 칠한다 → 재생(한 번에 칠함)과 같아진다.
+// (예전에는 바로 앞 선분 하나만 뺐다. 점 간격이 좁으면 그보다 앞 선분과도 겹쳐서 초승달 모양 자국이 생겼다)
+uniform float u_tag;
+vec2 tagEnc(){ return vec2(floor(u_tag / 256.), mod(u_tag, 256.)) / 255.; }
+bool isMine(vec4 own){ return abs(floor(own.g * 255. + .5) * 256. + floor(own.b * 255. + .5) - u_tag) < .5; }
 `;
 
 const SEG_VS = /* glsl */ `#version 300 es
@@ -104,18 +179,23 @@ void main(){ o = vec4(cover(v_px, v_seg.xy, v_seg.zw, v_params.x, v_params.y, v_
 const DAB_FS = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 v_px; flat in vec4 v_seg; flat in vec2 v_prev; flat in vec4 v_params;
-uniform sampler2D u_src; uniform vec2 u_size; uniform vec3 u_color;
-out vec4 o;
+uniform sampler2D u_src; uniform sampler2D u_own; uniform vec2 u_size; uniform vec3 u_color;
+layout(location = 0) out vec4 o;
+layout(location = 1) out vec4 o2;
 ${COMMON}
 ${PAINT}
 void main(){
+  vec2 uv = gl_FragCoord.xy / u_size;
+  vec4 dst = texture(u_src, uv), own = texture(u_own, uv);
   float c = cover(v_px, v_seg.xy, v_seg.zw, v_params.x, v_params.y, v_params.z);
-  if (v_params.w > 0.5) {
-    // 직전 선분이 이미 칠한 만큼은 빼고 '모자란 만큼만' 더 칠한다 → 재생(mask MAX) 결과와 거의 같아짐
-    float cp = cover(v_px, v_prev, v_seg.xy, v_params.x, v_params.y, v_params.z);
-    c = max(0., c - cp) / max(1e-3, 1. - cp);
-  }
-  o = paint(texture(u_src, gl_FragCoord.xy / u_size), u_color, c);
+  bool mine = isMine(own);
+  float cp = mine ? own.r : 0.;
+  if (c <= cp + 0.002) { o = dst; o2 = own; return; }
+  // 이 획이 이미 칠한 만큼(cp)은 빼고 모자란 만큼만 → 두 번 칠해 진해지거나(겹 바르기) 자국이 남지 않는다
+  float before = mine ? own.a : dst.a;
+  o = paintO(dst, u_color, (c - cp) / max(1e-3, 1. - cp), before);
+  o.a = max(o.a, c);
+  o2 = vec4(c, tagEnc(), before);
 }`;
 
 const QUAD_VS = /* glsl */ `#version 300 es
@@ -124,12 +204,16 @@ void main(){ gl_Position = vec4(a_pos.x / u_size.x * 2. - 1., 1. - a_pos.y / u_s
 
 const COMPOSITE_FS = /* glsl */ `#version 300 es
 precision highp float;
-uniform sampler2D u_src; uniform sampler2D u_mask; uniform vec2 u_size; uniform vec3 u_color;
-out vec4 o;
+uniform sampler2D u_src; uniform sampler2D u_mask; uniform sampler2D u_own; uniform vec2 u_size; uniform vec3 u_color;
+layout(location = 0) out vec4 o;
+layout(location = 1) out vec4 o2; // wet에 칠할 때만 획 자국(own)에 남는다 (base에 칠할 때는 버려짐)
 ${PAINT}
 void main(){
   vec2 uv = gl_FragCoord.xy / u_size;
-  o = paint(texture(u_src, uv), u_color, texture(u_mask, uv).r);
+  vec4 dst = texture(u_src, uv);
+  float m = texture(u_mask, uv).r;
+  o = paint(dst, u_color, m);
+  o2 = m > 0.002 ? vec4(m, tagEnc(), dst.a) : texture(u_own, uv);
 }`;
 
 // 화면에 내보내기. 개선안: u_bgMix = 1이면 빈 종이(α=0) 자리를 u_bg(어두운 배경 등)로 보여 준다.
@@ -169,6 +253,10 @@ export class PaintRenderer {
     this.wet = this.target();
     this.tmp = this.target();
     this.mask = this.target();
+    // 개선안: 획 자국(own)과 그 읽기용 복사본. wet과 own에 한 번에 쓰는 프레임버퍼(MRT)
+    this.own = this.target();
+    this.ownTmp = this.target();
+    this.wetMrt = this.mrt(this.wet, this.own);
 
     this.segBuf = gl.createBuffer();
     this.quadBuf = gl.createBuffer();
@@ -177,6 +265,7 @@ export class PaintRenderer {
 
     this.clear(this.base);
     this.copyAll(this.base, this.wet);
+    this.resetOwn();
   }
 
   // ── WebGL 준비 ──
@@ -216,6 +305,26 @@ export class PaintRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     return { tex, fb };
+  }
+
+  /** 텍스처 두 장에 한 번에 쓰는 프레임버퍼 (location 0 → a, 1 → b) */
+  mrt(a, b) {
+    const gl = this.gl;
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, a.tex, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, b.tex, 0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    return { fb };
+  }
+
+  /** 획 자국을 비운다 (wet을 base에서 다시 만들 때) */
+  resetOwn() {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.own.fb);
+    gl.viewport(0, 0, this.W, this.H);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
   makeSegVao() {
@@ -279,7 +388,8 @@ export class PaintRenderer {
 
   /** 선분 하나 → 정점 6개 (선분 경계 상자) */
   pushSegment(arr, a, b, prev, r, style, seed) {
-    const pad = r * (style === 4 ? 1.3 : 1) + 2; // 스프레이는 반지름 1.25배까지 퍼진다
+    // 스프레이는 반지름 1.25배, 번짐은 줄기·방울이 BLEED_REACH까지 퍼진다
+    const pad = (style === 5 ? BLEED_REACH(r) : r * (style === 4 ? 1.3 : 1)) + 2;
     const x0 = Math.min(a[0], b[0]) - pad, x1 = Math.max(a[0], b[0]) + pad;
     const y0 = Math.min(a[1], b[1]) - pad, y1 = Math.max(a[1], b[1]) + pad;
     const pv = prev || a;
@@ -297,23 +407,28 @@ export class PaintRenderer {
     const box = this.clipBox(...bb);
     if (!box) return;
     this.blit(this.wet, this.tmp, box);
+    this.blit(this.own, this.ownTmp, box);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.wet.fb);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.wetMrt.fb);
     gl.viewport(0, 0, this.W, this.H);
     gl.useProgram(this.progDab.p);
     this.setSize(this.progDab);
-    this.bindPaintUniforms(this.progDab, stroke.rgb);
+    this.bindPaintUniforms(this.progDab, stroke.rgb, stroke.seed);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.tmp.tex);
     gl.uniform1i(this.progDab.u.u_src, 1);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.ownTmp.tex);
+    gl.uniform1i(this.progDab.u.u_own, 3);
     gl.bindVertexArray(this.segVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.segBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STREAM_DRAW);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
-  bindPaintUniforms(prog, rgb) {
+  bindPaintUniforms(prog, rgb, seed = 0) {
     const gl = this.gl;
+    gl.uniform1f(prog.u.u_tag, 1 + Math.floor((seed || 0) * 10000) % 65535); // 획 표지 (0 = 없음)
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.lut);
     gl.uniform1i(prog.u.mixbox_lut, 0);
@@ -360,13 +475,18 @@ export class PaintRenderer {
     gl.blendEquation(gl.FUNC_ADD);
     gl.disable(gl.SCISSOR_TEST);
 
-    // 2) target 복사본을 읽으며 mask만큼 섞는다
+    // 2) target 복사본을 읽으며 mask만큼 섞는다. wet이면 획 자국(own)도 남겨서, 이 획을 이어 그릴 때 겹 바르지 않게
     this.blit(target, this.tmp, box);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+    const toWet = target === this.wet;
+    if (toWet) this.blit(this.own, this.ownTmp, box);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, toWet ? this.wetMrt.fb : target.fb);
     gl.viewport(0, 0, this.W, this.H);
     gl.useProgram(this.progComposite.p);
     this.setSize(this.progComposite);
-    this.bindPaintUniforms(this.progComposite, stroke.rgb);
+    this.bindPaintUniforms(this.progComposite, stroke.rgb, stroke.seed);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.ownTmp.tex);
+    gl.uniform1i(this.progComposite.u.u_own, 3);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.tmp.tex);
     gl.uniform1i(this.progComposite.u.u_src, 1);
@@ -391,6 +511,7 @@ export class PaintRenderer {
 
   rebuildWet(wetStrokes) {
     this.copyAll(this.base, this.wet);
+    this.resetOwn();
     for (const s of wetStrokes) this.replayStroke(this.wet, s);
   }
 

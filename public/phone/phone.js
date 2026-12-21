@@ -179,6 +179,7 @@ function maybeRotateHint() {
 landscapeMq.addEventListener?.('change', maybeRotateHint);
 function setMe(hex) {
   document.documentElement.style.setProperty('--me', hex);
+  document.body.dataset.me = hex ? '1' : ''; // 개선안: 내 색이 정해지면 버튼의 '빛의 실'·바탕의 은은한 빛이 내 색으로
 }
 const previewHex = (c) => lchToHex(72, c.hue);
 
@@ -583,6 +584,7 @@ function route(status) {
     if (status.no != null) { myNo = status.no; $('me-no').textContent = `No.${status.no}`; }
     $('me-name').textContent = myColor ? colorName(myColor.hue, getLang()) : '';
     if (Number.isFinite(status.overlaps) && status.overlaps >= ov.n) { ov.n = status.overlaps; ov.partners = Math.max(ov.partners, status.partners || 0); }
+    if (Number.isFinite(status.undoable)) setUndo(status.undoable);
     renderOv();
     artist = status.artist;
     endAt = status.remainingMs == null ? null : Date.now() + status.remainingMs;
@@ -832,11 +834,23 @@ function enterDraw() {
   updateTimer();
 }
 
-// 붓 5개: 한 줄에 글자가 다 들어가면 한 줄, 아니면 두 줄 (언어·글꼴·폰 너비마다 다르므로 실제로 재 본다)
+// 머리 줄(내 색·번호·남은 시간·되돌리기·완료)이 한 줄에 안 들어가면 간격·글자를 줄이고, 그래도 모자라면 색 이름을 숨긴다
+// (남은 시간 '10:00'이 두 줄로 꺾이면 머리가 높아져 아래 버튼이 화면 밖으로 밀린다: 좁은 폰·가로 화면·긴 색 이름)
+function fitHead() {
+  const head = document.querySelector('.draw-head'), g = head.querySelector('.grow');
+  head.classList.remove('tight', 'tighter');
+  for (const step of ['tight', 'tighter']) {
+    if (g.scrollWidth <= g.clientWidth + 1) return;
+    head.classList.add(step);
+  }
+}
+
+// 붓 6개: 한 줄에 글자가 다 들어가면 한 줄, 아니면 두 줄 (언어·글꼴·폰 너비마다 다르므로 실제로 재 본다)
 // 한 줄이 빠듯하면 글자를 13px → 12px까지 줄여 본다 (그보다 작게는 줄이지 않고 두 줄로)
 function fitStyleRow() {
   const seg = $('style-seg');
   if (current !== 'draw' || !seg.offsetWidth) return;
+  fitHead();
   // 글자 폭 + 양쪽 여백 5px이 버튼 안에 들어가야 '들어간다' (딱 붙으면 '마커크레용'처럼 이어 보인다)
   const range = document.createRange();
   const textW = (b) => { range.selectNodeContents(b); return range.getBoundingClientRect().width; };
@@ -1066,6 +1080,8 @@ function loop(now) {
   // (gyro: 2점 보정 1.0, 빨리 시작 0.5, 화면에서 크게 벗어남 0.3. aim·touch는 1).
   // 시계를 맞추기 전에는 t를 빼고 보낸다 (서버는 t 없는 값은 지연 기록에서 무시).
   socket.emit('pointer', { ...msg, src: inputMode, q, ...(clock.synced && { t: clock.now() }) });
+  if (down && !lastSentDown && tool.tool === 'pen') setUndo(undoLeft + 1); // 새 획 → 되돌리기 켬 (정확한 수는 서버 답으로)
+  lastSentDown = down;
   if (down && tool.tool === 'pen' && ov.firstStrokeAt == null) { ov.firstStrokeAt = Date.now(); markFunnel('firstStrokeMs'); }
   if (pulsePending && inputMode !== 'touch') { pulsePending = false; sendPulse(); } // 보정 직후 첫 좌표 뒤: 내 커서 찾기 링
 }
@@ -1079,6 +1095,22 @@ function updateTimer() {
   $('time-left').textContent = `${m}:${String(s).padStart(2, '0')}`;
 }
 setInterval(() => current === 'draw' && updateTimer(), 500);
+
+// ── 되돌리기 (개선안): 내가 그은 선 중 아직 고정되지 않은 가장 최근 한 획. 서버가 남은 수(left)를 알려 준다 ──
+let undoLeft = 0, undoBusy = false, lastSentDown = false;
+function setUndo(n) { undoLeft = Math.max(0, n | 0); $('btn-undo').disabled = undoLeft === 0; }
+$('btn-undo').onclick = () => {
+  if (undoBusy || holding || touching) return; // 그리는 중(누르는 중)에는 무시: 손을 뗀 뒤에
+  undoBusy = true;
+  const timer = setTimeout(() => { undoBusy = false; }, 3000); // 연결이 끊겨 답이 안 와도 다시 누를 수 있게
+  socket.emit('undo', (r) => {
+    clearTimeout(timer);
+    undoBusy = false;
+    if (!r || r.busy) return;
+    setUndo(r.left);
+    if (r.ok) { trail = []; notice('undone', 1600); } else notice('undoNothing', 3000);
+  });
+};
 
 $('btn-finish').onclick = () => {
   if (!confirm(t('finishConfirm'))) return;
@@ -1095,6 +1127,7 @@ function showDone(reason, summary) {
   $('done-swatch').style.background = myHex || previewHex(myColor);
   $('done-title').textContent = t(doneTitleKey(reason));
   setHold(false); touching = false; trail = [];
+  setUndo(0);
   hideChip();
   camTrack?.stop('done');
   fusedStop();

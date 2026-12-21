@@ -628,6 +628,11 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       if (clientId) gallery.pointer(clientId, msg);
     });
     socket.on('finish', () => clientId && gallery.finish(clientId, 'finished'));
+    // 개선안: 되돌리기 (내 가장 최근 한 획). ack { ok, left }
+    socket.on('undo', (ack) => {
+      const r = clientId ? gallery.undo(clientId) : { ok: false, left: 0 };
+      if (typeof ack === 'function') ack(r);
+    });
     socket.on('leaveQueue', () => clientId && gallery.leaveQueue(clientId));
     // P1: 보정 단계 {step: 0|1|2|null}, 내 커서 찾기, 입력 정보(inputlog용)
     socket.on('calib', (msg) => clientId && gallery.setCalib(clientId, msg?.step ?? null));

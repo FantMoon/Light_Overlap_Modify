@@ -336,6 +336,7 @@ function applyDisplayText() {
   $('qr-img').alt = DT.qrAlt;
   // 개선안: 대기 화면·오늘의 색
   $('attract').lang = DLANG;
+  $('attract-concept').textContent = DT.concept;
   $('attract-tag').textContent = DT.attractTag;
   $('attract-tag-en').textContent = DT.attractTagEn;
   $('attract-r1').textContent = DT.attractRule1;
@@ -748,6 +749,9 @@ socket.on('state', (s) => {
     : DT.slots(s.participants.length, s.maxActive);
   // 개선안: 오늘의 색(최근 참여한 사람들 색) · 지금까지 함께 그린 사람 수 · 대기 화면
   renderPalette(s.palette || []);
+  // 개선안: 빈 캔버스의 빛의 실 — 선이 쌓일수록 옅어진다 (그림이 주인공. 다 지우면 다시 보임)
+  const n = (s.strokeCount?.dry ?? 0) + (s.strokeCount?.wet ?? 0);
+  $('ambient').style.opacity = String(Math.max(0.12, 1 - n / 30).toFixed(2));
   if (Number.isFinite(s.visitors)) { $('visitors').textContent = DT.visitors(s.visitors); $('attract-visitors').textContent = DT.visitors(s.visitors); }
   idleSince = s.participants.length || s.queue.length ? null : idleSince ?? performance.now();
   renderAttract();

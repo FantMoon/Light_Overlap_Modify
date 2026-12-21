@@ -8,7 +8,7 @@ const baseCfg = {
   canvasW: 1920, canvasH: 800, physicalWidthM: 3, maxActive: 4, sessionMs: 600_000, graceMs: 1_000,
   recoveryEnter: 45, recoveryExit: 60, lightnessBasic: [60, 80], lightnessRecovery: [85, 95], maxChroma: 75,
   brightnessStat: 'mean', minPointDistPx: 2, eraserRadiusPx: 36, widths: { s: 8, m: 18, l: 34 },
-  styles: ['brush', 'marker', 'crayon', 'watercolor', 'spray'],
+  styles: ['brush', 'marker', 'crayon', 'watercolor', 'spray', 'bleed'],
 };
 
 function setup(cfg = {}) {
@@ -217,4 +217,46 @@ test('한 선분이 두 사람 선을 한꺼번에 지나도 두 사람 모두 �
   g.finish('carol');
   const ended = events.filter((e) => e.type === 'ended').map((e) => [e.id, e.payload.summary.partners.length]);
   assert.deepEqual(Object.fromEntries(ended), { alice: 1, carol: 1 }, '두 사람 요약에 bob이 함께한 사람으로');
+});
+
+test('되돌리기: 내 가장 최근 한 획만 지우고, 다른 사람 선·고정된 선은 건드리지 않는다', () => {
+  const { g, events, advance } = setup({ minUndoMs: 150 });
+  g.join('alice', { hue: 20 });
+  g.join('bob', { hue: 220 });
+  line(g, 'alice', hline(0.3));
+  line(g, 'bob', hline(0.5));
+  line(g, 'alice', hline(0.7));
+  const [a1, b1, a2] = g.wetOrder;
+  assert.equal(g.statusOf('alice').undoable, 2);
+  const r = g.undo('alice');
+  assert.deepEqual(r, { ok: true, id: a2, left: 1 }, '가장 최근 내 획');
+  assert.deepEqual(events.filter((e) => e.type === 'strokes:remove').at(-1).payload, { ids: [a2] });
+  assert.deepEqual(g.wetOrder, [a1, b1], '밥의 선은 그대로');
+  assert.equal(g.undo('alice').busy, true, '너무 빨리 연달아 누르면 무시');
+  advance(200);
+  assert.equal(g.undo('alice').id, a1);
+  advance(200);
+  assert.deepEqual(g.undo('alice'), { ok: false, left: 0 }, '더 되돌릴 것이 없다');
+  assert.deepEqual(g.wetOrder, [b1]);
+  // 끝낸(고정된) 선은 되돌릴 수 없다
+  g.finish('bob');
+  g.join('bob', { hue: 220 });
+  advance(200);
+  assert.deepEqual(g.undo('bob'), { ok: false, left: 0 });
+  assert.ok(g.strokes.get(b1)?.dry, '고정된 선은 남는다');
+  assert.deepEqual(g.undo('nobody'), { ok: false, left: 0 }, '참여 중이 아니면 아무 일도 없다');
+});
+
+test('되돌리기: 누르고 있던 획을 되돌리면 그 획을 놓고 지운다. 되돌린 자리에서는 겹침이 생기지 않는다', () => {
+  const { g, events, advance } = setup();
+  g.join('alice', { hue: 20 });
+  g.join('bob', { hue: 220 });
+  for (const [x, y] of hline(0.5)) g.pointer('alice', { x, y, down: true }); // 아직 누르는 중
+  const id = g.wetOrder[0];
+  assert.equal(g.participants.get('alice').current, id);
+  assert.equal(g.undo('alice').id, id);
+  assert.equal(g.participants.get('alice').current, null, '누르던 획은 놓은 것으로');
+  advance(1000);
+  line(g, 'bob', vline(0.5));
+  assert.equal(events.filter((e) => e.type === 'overlap').length, 0, '되돌린 선과는 겹치지 않는다');
 });

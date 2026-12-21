@@ -428,3 +428,105 @@ body[data-screen="draw"] #inapp { display: none; }
   .mode-btn { grid-area: mode; align-self: end; justify-self: center; }
   .hold { font-size: 17px; }
 }
+
+/* ───────── 개선안: '빛을 잣는 방 (光を紡ぐ部屋)' ─────────
+   크기·배치는 그대로 두고(UX 점검 결과 유지) 색·선·글자만 바꾼다.
+   따뜻한 종이색 바탕 + 머리카락처럼 가는 선 + 잉크색 버튼 아래 '빛의 실' 한 가닥.
+   내 색(--me)이 정해지면 그 실과 바탕의 은은한 빛이 내 색이 된다 (body[data-me]) */
+:root {
+  --bg: #f5f3ef;
+  --card: rgba(255, 255, 255, .74);
+  --card-solid: #fdfcfa;
+  --ink: #1c1b21;
+  --muted: #6e6b75;
+  --line: rgba(28, 27, 33, .09);
+  --shadow: 0 1px 2px rgba(28, 27, 33, .04), 0 10px 28px rgba(28, 27, 33, .06);
+  --iris: linear-gradient(90deg, #ef8fa9, #b59cf0 50%, #7fa8f2); /* 무지갯빛 실 (내 색이 정해지기 전) */
+  --thread: var(--iris);
+  --glow: #c8b6f2;
+}
+body[data-me="1"] { --thread: linear-gradient(90deg, color-mix(in srgb, var(--me) 0%, transparent), var(--me) 22%, var(--me) 78%, color-mix(in srgb, var(--me) 0%, transparent)); --glow: var(--me); }
+body {
+  background:
+    radial-gradient(90% 42% at 50% -6%, color-mix(in srgb, var(--glow) 20%, transparent), transparent 72%),
+    radial-gradient(80% 36% at 50% 106%, color-mix(in srgb, var(--glow) 9%, transparent), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+}
+/* 화면 위쪽에 흐르는 가는 실 세 가닥 (그리기 화면에서는 숨김: 버튼이 많아 어수선해진다) */
+body::before { content: ''; position: fixed; left: 0; right: 0; top: 0; height: 230px; z-index: -1; pointer-events: none; opacity: .6;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 230' preserveAspectRatio='none'%3E%3Cg fill='none' stroke-width='1' vector-effect='non-scaling-stroke'%3E%3Cpath d='M-10 160 C 90 150 140 40 220 70 S 340 150 410 40' stroke='%23e9a1b5' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M-10 60 C 80 90 150 170 230 120 S 330 30 410 110' stroke='%23a9b5ea' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M-10 110 C 110 60 170 130 250 100 S 350 70 410 150' stroke='%23c3aeea' vector-effect='non-scaling-stroke'/%3E%3C/g%3E%3C/svg%3E") center top / 100% 100% no-repeat; }
+body[data-screen="draw"]::before, body.fill-light::before { display: none; }
+.screen > .actions { background: linear-gradient(rgba(245, 243, 239, 0), rgba(245, 243, 239, .97) 18px); }
+
+/* 글자: 제목은 잉크색, 굵기를 한 단계 낮추고 자간을 조금 */
+h2 { font-weight: 700; letter-spacing: -.01em; }
+.eyebrow { letter-spacing: .32em; font-size: 11px; font-weight: 500; text-transform: uppercase; margin-right: -.32em; }
+html:lang(ko) .eyebrow, html:lang(ja) .eyebrow { letter-spacing: .22em; font-size: 12px; margin-right: -.22em; }
+.hero h1.grad, .big.grad { background: none; color: var(--ink); }
+.hero h1 { font-weight: 700; letter-spacing: .04em; }
+.en-name { font-size: 10px; font-weight: 600; letter-spacing: .5em; margin-right: -.5em; color: var(--muted); }
+.en-name::after { content: ''; display: block; width: 40px; height: 1.5px; margin: 9px auto 3px; border-radius: 2px; background: var(--thread); }
+.logo svg { filter: drop-shadow(0 8px 22px color-mix(in srgb, var(--glow) 45%, transparent)); }
+
+/* 버튼: 잉크색 + 아래에 빛의 실 한 가닥 */
+.primary { background: var(--thread) center bottom / calc(100% - 36px) 2px no-repeat, var(--ink); font-weight: 600; letter-spacing: .01em;
+  box-shadow: 0 10px 26px rgba(28, 27, 33, .16); }
+.ghost { background: rgba(255, 255, 255, .62); border-color: var(--line); font-weight: 500; }
+.card { border-color: var(--line); box-shadow: var(--shadow); }
+.lang { background: rgba(255, 255, 255, .7); border-color: var(--line); font-weight: 600; }
+
+/* 첫 화면: 참여 3단계는 얇은 테두리, 셋째(겹치기)만 빛의 실 테두리 */
+.rules li { box-shadow: none; border: 1px solid var(--line); background: var(--card); }
+.step-no { background: none; color: var(--muted); box-shadow: inset 0 0 0 1px rgba(28, 27, 33, .2); font-weight: 600; font-size: 13px; }
+.rules.steps li.key { border-color: transparent; box-shadow: var(--shadow);
+  background: linear-gradient(var(--card-solid), var(--card-solid)) padding-box, var(--iris) border-box; }
+.rules.steps li.key .step-no { background: var(--ink); color: #fff; box-shadow: none; }
+.weave-demo path { stroke-width: 3; }
+.weave-demo .w1 { stroke: #ec7e9c; }
+.weave-demo .w2 { stroke: #6f9bf0; }
+.weave-demo .wm { fill: #a98be8; stroke-width: 2; filter: drop-shadow(0 0 6px rgba(169, 139, 232, .8)); }
+
+/* 대기: 숨 쉬는 빛 */
+.pulse { background: radial-gradient(circle at 42% 38%, #fff, color-mix(in srgb, var(--glow) 70%, #fff) 45%, var(--glow) 75%);
+  box-shadow: 0 0 40px color-mix(in srgb, var(--glow) 55%, transparent); }
+
+/* 그리기 화면 */
+.draw-head { border: 1px solid var(--line); box-shadow: var(--shadow); }
+/* 머리 줄: 글자는 꺾지 않는다. 자리가 모자라면 phone.js fitHead가 간격을 줄이고(tight), 그래도 모자라면 색 이름을 숨긴다(tighter) */
+.draw-head .grow { min-width: 0; overflow: hidden; }
+#time-label, .draw-head .time { white-space: nowrap; }
+.draw-head.tight { gap: 6px; padding-left: 10px; padding-right: 10px; }
+.draw-head.tight .swatch { width: 28px; height: 28px; }
+.draw-head.tight .finish { padding: 0 12px; }
+.draw-head.tight #time-label { font-size: 11px; }
+.draw-head.tight .time { font-size: 20px; }
+.draw-head.tighter #me-name { display: none; }
+.finish { font-weight: 600; }
+.seg { background: rgba(255, 255, 255, .5); border-color: var(--line); }
+.seg button { font-weight: 500; }
+.seg button.on { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(28, 27, 33, .08), 0 0 0 1px var(--line); }
+.ov-chip { border: 1px dashed rgba(28, 27, 33, .2); background: rgba(255, 255, 255, .5); font-weight: 500; }
+.ov-chip.has { border: 1px solid transparent; box-shadow: var(--shadow); color: var(--ink);
+  background: linear-gradient(var(--card-solid), var(--card-solid)) padding-box, var(--iris) border-box; }
+.hold { font-weight: 700; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35), 0 18px 46px color-mix(in srgb, var(--me) 50%, transparent), inset 0 -8px 20px rgba(0, 0, 0, .1); }
+.pad { box-shadow: inset 0 0 0 1px rgba(28, 27, 33, .08), var(--shadow); }
+.ov-toast { background: rgba(28, 27, 33, .9); backdrop-filter: blur(8px); }
+
+/* 되돌리기 (개선안): 완료 옆 네모 아이콘 버튼. 되돌릴 획이 없으면 흐리게 */
+.undo-btn { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 12px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, .75); color: var(--ink); transition: opacity .2s, transform .08s; }
+.undo-btn svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.undo-btn:disabled { opacity: .3; }
+.undo-btn:not(:disabled):active { transform: scale(.94); background: #fff; }
+/* 아주 좁은 폰(320px): 머리 부분 간격을 줄여 되돌리기·완료가 한 줄에 들어가게 */
+@media (max-width: 359px) {
+  .draw-head { gap: 7px; padding-left: 10px; padding-right: 10px; }
+  .draw-head .swatch { width: 30px; height: 30px; }
+  .finish { padding: 0 12px; }
+}
+
+/* 완료 */
+.done-stats div { background: rgba(255, 255, 255, .55); border: 1px solid var(--line); }
+.done-stats b { font-weight: 700; }
+.mix-chip { box-shadow: 0 0 0 1px var(--line); }
