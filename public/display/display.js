@@ -786,7 +786,7 @@ socket.on('calibDots', ({ on }) => {
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'h') $('hud').classList.toggle('hidden');
-  else if (k === 'q') { $('qr').classList.toggle('hidden'); $('guide').classList.toggle('hidden'); }
+  else if (k === 'q') { $('qr').classList.toggle('hidden'); $('guide').classList.toggle('hidden'); renderAttract(); } // Q로 QR을 숨기면 대기 화면도 뜨지 않음
   else if (k === 'c') warp?.toggle();
   else if (k === 'r' && document.body.classList.contains('warp-editing')) warp?.reset();
   else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
@@ -924,7 +924,7 @@ const IDLE_MS = Number(q.get('idle') ?? 20) * 1000;
 let idleSince = performance.now();
 let attractShown = false, attractForce = null;
 function renderAttract() {
-  const on = attractForce ?? (q.get('idle') !== '0' && idleSince != null && performance.now() - idleSince >= IDLE_MS);
+  const on = attractForce ?? (q.get('idle') !== '0' && !$('guide').classList.contains('hidden') && idleSince != null && performance.now() - idleSince >= IDLE_MS);
   if (on === attractShown) return;
   attractShown = on;
   $('attract').classList.toggle('on', on);

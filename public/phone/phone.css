@@ -215,14 +215,15 @@ html:lang(ja) body { font-family: -apple-system, "Hiragino Sans", "Hiragino Kaku
 
 /* ───────── 개선안: 관객 경험 ───────── */
 /* 첫 화면: 두 실이 겹치는 그림 + 참여 3단계 (3단계 = 작품의 핵심이라 강조) */
-.weave-demo { width: 100%; max-width: 300px; height: 70px; margin: 4px auto -6px; display: block; overflow: visible; }
+.weave-demo { width: 100%; max-width: 260px; height: 44px; margin: 0 auto; display: block; overflow: visible; }
 .weave-demo path { fill: none; stroke-width: 7; stroke-linecap: round; stroke-dasharray: 360; animation: weave 5s ease-in-out infinite; }
 .weave-demo .w1 { stroke: var(--pink); }
 .weave-demo .w2 { stroke: var(--blue); animation-delay: .35s; }
 .weave-demo .wm { fill: var(--violet); stroke: #fff; stroke-width: 3; transform-origin: 150px 35px; animation: weave-dot 5s ease-in-out infinite; }
 @keyframes weave { 0% { stroke-dashoffset: 360; } 45%, 80% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -360; } }
 @keyframes weave-dot { 0%, 30% { opacity: 0; transform: scale(.2); } 45% { opacity: 1; transform: scale(1.4); } 60%, 80% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
-.rules.steps li { align-items: flex-start; }
+.rules.steps { gap: 8px; margin-top: 0; }
+.rules.steps li { align-items: flex-start; padding: 10px 14px; }
 .rules.steps li > span:last-child { display: flex; flex-direction: column; gap: 2px; }
 .rules.steps small { color: var(--muted); font-size: 13px; }
 .step-no { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 14px; color: #fff; background: #b9b5cc; }
@@ -297,3 +298,28 @@ body.fill-light .face-wrap { filter: drop-shadow(0 0 40px #fff); }
 .done-mixes { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .mix-chip { display: inline-flex; align-items: center; gap: 2px; padding: 4px 8px 4px 4px; border-radius: 999px; background: #fff; box-shadow: var(--shadow); }
 .mix-chip small { margin-left: 4px; color: var(--muted); font-weight: 600; }
+
+/* 개선안: 첫 화면이 한 화면에 들어가게 (설명이 늘어난 만큼 위쪽을 줄임) */
+[data-screen="intro"] .hero { margin-top: 8px; gap: 4px; }
+@media (max-height: 740px) {
+  [data-screen="intro"] { gap: 12px; }
+  [data-screen="intro"] .logo svg { width: 68px; height: 68px; }
+  [data-screen="intro"] .hero h1 { font-size: 40px; }
+  [data-screen="intro"] .tagline { font-size: 15px; }
+}
+/* 개선안: 주요 버튼(시작하기·그림 그리러 가기·다시 참여하기)은 설명이 길어도 늘 화면 아래에 보이게 */
+[data-screen="intro"] .actions, [data-screen="color"] .actions, [data-screen="done"] .actions {
+  position: sticky; bottom: 0; z-index: 5; margin-left: -20px; margin-right: -20px;
+  padding: 18px 20px max(14px, env(safe-area-inset-bottom));
+  background: linear-gradient(rgba(244, 242, 251, 0), rgba(244, 242, 251, .97) 18px);
+}
+/* 아주 작은 폰(iPhone SE 등): 핵심인 3단계가 버튼에 가리지 않게 머리 부분을 더 줄이고 설명 줄은 숨김 */
+@media (max-height: 620px) {
+  [data-screen="intro"] { gap: 8px; }
+  [data-screen="intro"] .eyebrow { display: none; }
+  [data-screen="intro"] .logo svg { width: 48px; height: 48px; }
+  [data-screen="intro"] .hero h1 { font-size: 32px; }
+  [data-screen="intro"] .weave-demo { height: 30px; }
+  .rules.steps small { display: none; }
+  .rules.steps li { padding: 9px 12px; font-size: 14px; }
+}
