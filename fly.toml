@@ -1,6 +1,7 @@
 # 겹빛 Fly.io 설정 (P6). 서버가 캔버스·소켓 상태를 메모리에 들고 data/에 기록하므로
 # 머신은 반드시 1대 + 볼륨 1개다. autoscale·다중 리전·자동 정지 금지 (docs/배포_Fly.md).
-app = "light-overlap"
+# 이 fork(개선안)의 앱. 팀 원본 앱은 light-overlap (그쪽 저장소 fly.toml), 서로 주소·볼륨·비밀값이 따로다
+app = "light-overlap-modify"
 primary_region = "nrt"
 kill_signal = "SIGTERM"
 kill_timeout = 30
@@ -11,7 +12,7 @@ kill_timeout = 30
   NODE_ENV = "production"
   DATA_DIR = "/data"
   PORT = "3000"
-  PUBLIC_URL = "https://light-overlap.fly.dev"
+  PUBLIC_URL = "https://light-overlap-modify.fly.dev"
   NODE_OPTIONS = "--max-old-space-size=700"
   # 볼륨 안 백업 폴더 (서버가 3시간마다 바뀐 파일만 복사. npm run fly:backup이 내려받음)
   BACKUP_DIR = "/data/backups"

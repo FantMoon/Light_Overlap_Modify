@@ -2,7 +2,10 @@
 
 겹빛 서버를 도쿄(nrt) 리전의 Fly 머신 **1대 + 볼륨 1개**에 올려 두는 방법이다. 관객 폰 시험, 표시 화면 시험, 운영자 화면을 노트북 서버 없이 같은 주소로 쓴다.
 
-앱 이름 `light-overlap` · 설정 파일 `fly.toml` · 이미지 `Dockerfile`(+ `deploy/entrypoint.sh`) · 도구 `scripts/fly.mjs`.
+앱 이름 `light-overlap-modify` · 설정 파일 `fly.toml` · 이미지 `Dockerfile`(+ `deploy/entrypoint.sh`) · 도구 `scripts/fly.mjs`.
+
+> **이 fork(개선안)는 팀 원본과 다른 앱이다.** 팀 원본 앱 `light-overlap`(`https://light-overlap.fly.dev`)은 원본 저장소에서 그대로 운영하고, 이 저장소는 `light-overlap-modify`로 따로 올린다. 주소·볼륨·비밀값(`config/fly.secrets.local`)이 모두 따로라서 한쪽을 배포해도 다른 쪽 캔버스는 바뀌지 않는다.
+> 앱 이름은 `fly.toml`의 `app`과 `PUBLIC_URL` 두 곳만 바꾸면 된다(`npm run fly:*` 도구는 `fly.toml`에서 이름을 읽는다). 이름이 이미 쓰이고 있으면 §3의 `fly apps create`가 실패하므로 그때 다른 이름으로 두 곳을 바꾼다.
 
 ---
 
@@ -10,10 +13,10 @@
 
 | 쓰는 사람 | 주소 |
 |---|---|
-| 관객 폰 (QR이 가리킴) | `https://light-overlap.fly.dev/` |
-| 표시 화면 (프로젝터 노트북) | `https://light-overlap.fly.dev/display?token=<DISPLAY_TOKEN>` |
-| 운영자 | `https://light-overlap.fly.dev/admin` (비밀번호 = `ADMIN_PASSWORD`) |
-| 상태 확인 (인증 없음) | `https://light-overlap.fly.dev/healthz` → `{ok, uptimeS, strokes, rssMB, heapMB, displays, phones}` |
+| 관객 폰 (QR이 가리킴) | `https://light-overlap-modify.fly.dev/` |
+| 표시 화면 (프로젝터 노트북) | `https://light-overlap-modify.fly.dev/display?token=<DISPLAY_TOKEN>` |
+| 운영자 | `https://light-overlap-modify.fly.dev/admin` (비밀번호 = `ADMIN_PASSWORD`) |
+| 상태 확인 (인증 없음) | `https://light-overlap-modify.fly.dev/healthz` → `{ok, uptimeS, strokes, rssMB, heapMB, displays, phones}` |
 
 비밀번호·토큰 값은 **`config/fly.secrets.local`** 에만 있다 (`.gitignore`에 들어 있어 커밋되지 않는다). 채팅·문서·로그에 붙여 넣지 않는다.
 표시 화면 소켓은 토큰이 틀리면 거부된다 (페이지 HTML 자체는 토큰 없이도 열리지만 아무것도 그리지 못한다).
@@ -31,14 +34,17 @@
 
 `fly` 명령이 안 잡히면 `iwr https://fly.io/install.ps1 -useb | iex` 로 설치하고 `fly auth login`. 도구는 `%USERPROFILE%\.fly\bin\fly.exe`도 찾는다.
 
-## 3. 처음 올리는 순서 (이미 끝났다. 다시 만들 때만)
+## 3. 처음 올리는 순서 (이 fork는 아직 안 했다. 처음 한 번만)
+
+`fly auth login`으로 본인 Fly 계정에 로그인한 뒤, 이 저장소 폴더에서:
 
 ```powershell
-fly volumes create gyeopbit_data --region nrt --size 1 --yes -a light-overlap   # 이미 있으면 건너뜀
+fly apps create light-overlap-modify   # 앱 이름 확보 (이미 쓰이는 이름이면 실패 → fly.toml의 app·PUBLIC_URL을 다른 이름으로)
+fly volumes create gyeopbit_data --region nrt --size 1 --yes -a light-overlap-modify   # 이미 있으면 건너뜀
 npm run fly:secrets        # 비밀값 생성 → config/fly.secrets.local + Fly 비밀값(staged)
 npm run fly:deploy         # npm test → fly deploy --ha=false (머신 1대)
-fly scale count 1 --yes -a light-overlap
-fly ips list -a light-overlap   # 전용 IPv4가 없어야 함 (shared v4 + 전용 v6는 무료)
+fly scale count 1 --yes -a light-overlap-modify
+fly ips list -a light-overlap-modify   # 전용 IPv4가 없어야 함 (shared v4 + 전용 v6는 무료)
 npm run fly:smoke
 ```
 
@@ -73,7 +79,7 @@ npm run fly:smoke
 
 1. `npm run fly:status` — 머신이 `started`, 체크 `1/1`인가
 2. `npm run fly:logs -- --no-tail` — 마지막 줄들. `[운영 모드] 서버를 시작할 수 없습니다`면 비밀값 문제(§4)
-3. `fly machine restart <머신 ID> -a light-overlap` — 재시작해도 캔버스는 `/data`에서 되살아난다 (선 개수는 `/healthz`의 `strokes`로 확인)
+3. `fly machine restart <머신 ID> -a light-overlap-modify` — 재시작해도 캔버스는 `/data`에서 되살아난다 (선 개수는 `/healthz`의 `strokes`로 확인)
 4. `npm run fly:smoke` — 어디가 안 되는지 항목별로
 5. 그래도 안 되면 직전에 잘 되던 코드로 `git checkout` 후 `npm run fly:deploy`, 또는 §9의 노트북 로컬 서버
 
@@ -103,7 +109,7 @@ npm run fly:smoke
 ## 10. GitHub와 배포
 
 - 배포는 **`npm run fly:deploy`로만** 한다 (시험을 통과한 코드만 올라간다).
-- Fly 대시보드의 GitHub 연동(푸시할 때마다 자동 배포)은 **끄기를 권한다.** 자동 배포는 시험 없이 올라가고, Fly가 만든 `Dockerfile`·`fly.toml`로 되돌아갈 수 있다. 위치: 대시보드 → light-overlap → Settings(또는 Deployments)의 GitHub 연결.
+- Fly 대시보드의 GitHub 연동(푸시할 때마다 자동 배포)은 **끄기를 권한다.** 자동 배포는 시험 없이 올라가고, Fly가 만든 `Dockerfile`·`fly.toml`로 되돌아갈 수 있다. 위치: 대시보드 → light-overlap-modify → Settings(또는 Deployments)의 GitHub 연결.
 - Fly가 만든 `flyio-new-files` 브랜치는 이 저장소의 `Dockerfile`·`fly.toml`로 대체된다. PR을 병합한 뒤 지우면 된다.
 
 ## 11. 운영 모드에서 달라지는 것
@@ -114,7 +120,7 @@ npm run fly:smoke
 | `HOST` | (운영 기본 0.0.0.0) | 서버가 여는 주소. 개발은 비워 둬 Node 기본(`::`)이라 localhost가 어느 쪽으로 풀려도 열림 |
 | `PORT` | 3000 | `fly.toml`의 `internal_port`와 같아야 함 |
 | `DATA_DIR` | /data | 모든 기록(canvas·settings·inputlog·measure·backup 등)의 뿌리 |
-| `PUBLIC_URL` | https://light-overlap.fly.dev | QR이 가리키는 주소 |
+| `PUBLIC_URL` | https://light-overlap-modify.fly.dev | QR이 가리키는 주소 |
 | `NODE_OPTIONS` | `--max-old-space-size=700` | 1GB 머신에서 힙 상한 |
 
 종료 신호(SIGTERM·SIGINT): 새 접속 차단 → 캔버스·기록 저장 → 소켓 닫기, 20초를 넘기면 강제 종료 (`fly.toml` `kill_timeout=30`보다 짧다).

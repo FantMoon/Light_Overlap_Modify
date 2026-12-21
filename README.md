@@ -6,7 +6,7 @@
 
 > **개선안 (이 fork의 `improvements` 브랜치)**: 겹침 감지·관객 번호(No.N)·겹침 빛과 실·완료 서명·대기 화면·오늘의 색·수채/스프레이/번짐 붓·되돌리기·폰 색 화면과 3단계 안내·겹침 알림·완료 요약·어두운 방 조명·촬영 안내·리허설 요약·'빛을 잣는 방' 화면. 무엇을 왜 어떻게 바꿨는지는 [`docs/개선안.md`](docs/개선안.md), 관객·운영자 입장에서 원본과 무엇이 다른지는 [`docs/사용자_변경점.md`](docs/사용자_변경점.md), 작은 폰·가로 화면·두 손가락 터치 등 UX 점검과 고친 점은 [`docs/UX_점검.md`](docs/UX_점검.md). 번짐 붓·되돌리기·'빛을 잣는 방' 화면까지 원본과의 전체 차이를 한 장으로: [`docs/원본_대비_전체_변경점.md`](docs/원본_대비_전체_변경점.md).
 
-> **폰 시험은 배포 주소로.** 폰이 열 주소는 Fly에 올린 `https://light-overlap.fly.dev`입니다 (HTTPS라 카메라·움직임 센서가 켜집니다).
+> **폰 시험은 배포 주소로.** 이 fork(개선안)를 Fly에 올리면 폰이 열 주소는 `https://light-overlap-modify.fly.dev`입니다 (HTTPS라 카메라·움직임 센서가 켜집니다). 팀 원본은 따로 `https://light-overlap.fly.dev`에 그대로 있습니다. 처음 한 번 앱을 만드는 순서: [`docs/배포_Fly.md`](docs/배포_Fly.md) §3.
 > 표시 화면은 노트북에서 `/display?token=…`으로 열고(토큰은 `config/fly.secrets.local`), 코드를 고쳤으면 `npm run fly:deploy`(시험 통과 뒤 배포)로 올립니다. 자세한 순서: [`docs/배포_Fly.md`](docs/배포_Fly.md).
 > `npm run dev:phone`(임시 터널)은 **선택 사항**입니다 — 배포 없이 내 PC 서버를 폰에 잠깐 열어 볼 때만 쓰세요.
 
