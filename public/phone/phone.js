@@ -142,7 +142,9 @@ function show(name) {
   const prev = current;
   current = name;
   document.querySelectorAll('.screen').forEach((s) => (s.hidden = s.dataset.screen !== name));
+  document.body.dataset.screen = name; // phone.css: 그리기 화면에서는 알림 띠를 겹쳐 띄운다 (화면이 밀리지 않게)
   scrollTo(0, 0);
+  if (prev === 'draw' && name !== 'draw') stopDrawInput(); // 화면이 바뀌면 누르고 있던 상태를 놓는다 (돌아왔을 때 저절로 그려지지 않게)
   if (prev === 'gcalib' && name !== 'gcalib') emitCalib(null); // 표시 화면의 보정 링을 지운다
   // 카메라 엔진(cam·fused): 그리기·준비·융합 시작 화면이 아니면 카메라를 끈다 (대기·완료 화면에서 켜 두지 않음)
   if (CAM_ENGINES.includes(inputMode) && camTrack?.running && !['draw', 'prep', 'fstart'].includes(name)) camTrack.stop(`screen:${name}`);
@@ -150,6 +152,7 @@ function show(name) {
   if (name === 'gcalib') enterGcalib();
   if (name !== 'face') setFillLight(false);
   if (name !== 'draw') $('ov-toast').hidden = true;
+  if (['calib', 'gcalib', 'draw'].includes(name)) maybeRotateHint();
 }
 
 // 잠깐 보이는 안내 (자이로 → 간단 모드·터치로 바뀜 등). 탭하면 닫힌다.
@@ -163,6 +166,17 @@ function notice(key, ms = 7000) {
   noticeTimer = setTimeout(hideNotice, ms);
 }
 function hideNotice() { noticeKey = null; $('notice').hidden = true; }
+// 겨누기·자이로는 폰 윗변(기기 y축)이 가리키는 방향을 쓴다. 폰을 가로로 들면 위아래로 기울여도 커서가 거의 움직이지 않으므로,
+// 기준점 맞추기·그리기 중에 가로로 돌리면 세로로 들라고 한 번 알려 준다 (20초에 한 번까지, 터치·카메라 방식은 해당 없음)
+const landscapeMq = matchMedia('(orientation: landscape) and (max-height: 500px)');
+let rotateHintAt = -Infinity;
+function maybeRotateHint() {
+  if (!landscapeMq.matches || !['aim', 'gyro'].includes(inputMode) || !['calib', 'gcalib', 'draw'].includes(current)) return;
+  if (performance.now() - rotateHintAt < 20000) return;
+  rotateHintAt = performance.now();
+  notice('rotateHint', 6000);
+}
+landscapeMq.addEventListener?.('change', maybeRotateHint);
 function setMe(hex) {
   document.documentElement.style.setProperty('--me', hex);
 }
@@ -189,6 +203,8 @@ for (const l of LANGS) {
     if (noticeKey) $('notice').textContent = t(noticeKey);
     if (current === 'gcalib') renderGcalib();
     renderChip();
+    refreshLangText(); // 색 이름·겹침 현황·대기 순서·완료 요약처럼 코드가 넣은 글도 새 언어로
+    fitStyleRow();
   };
   $('lang').appendChild(b);
 }
@@ -317,6 +333,23 @@ function setFillLight(on) {
   $('face-light').hidden = !on;
 }
 
+const familyKey = (c) => (c.source === 'random' ? 'familyRandom' : c.family === 'warm' ? 'familyWarm' : 'familyCool');
+/** 언어를 바꿨을 때: data-i18n이 아닌 (코드가 넣은) 글을 다시 쓴다 */
+function refreshLangText() {
+  if (myColor) {
+    const name = colorName(myColor.hue, getLang());
+    $('color-name').textContent = name;
+    $('color-family').textContent = t(familyKey(myColor));
+    if ($('me-name').textContent) $('me-name').textContent = name;
+    if ($('done-name').textContent) $('done-name').textContent = name;
+  }
+  renderOv();
+  if (lastQueuePos != null) $('queue-pos').textContent = t('queuePos', lastQueuePos);
+  if (lastDone) {
+    $('done-title').textContent = t(doneTitleKey(lastDone.reason));
+    $('done-msg').textContent = lastDone.partners ? t('doneMsgOverlap', lastDone.partners) : t('doneMsgNone');
+  }
+}
 function setColor(c) {
   myColor = c;
   store.set('color', c);
@@ -325,7 +358,7 @@ function setColor(c) {
   setMe(hex);
   $('color-big').style.background = hex;
   $('color-hex').textContent = hex.toUpperCase();
-  $('color-family').textContent = t(c.source === 'random' ? 'familyRandom' : c.family === 'warm' ? 'familyWarm' : 'familyCool');
+  $('color-family').textContent = t(familyKey(c));
   renderColorReveal(c, hex);
   markFunnel('colorMs');
   show('color');
@@ -530,6 +563,7 @@ function syncColor(status) {
 }
 
 let myNo = null; // 개선안: 관객 번호 (서버가 정함)
+let lastQueuePos = null, lastDone = null; // 언어를 바꿨을 때 다시 쓰려고 (refreshLangText)
 let sessionActive = false; // 서버가 참여 중(active)이라고 했다 (융합 첫 LOCKED에 그리기 화면으로 가도 되는지)
 // P5 AY-2: 운영자가 새 참여를 멈춤 → 맨 위 띠 '잠시 참여를 멈췄어요' (그리는 중·대기 중이면 안 보임)
 let joinPausedNow = false, lastState = 'idle';
@@ -577,6 +611,7 @@ function route(status) {
   } else if (status.state === 'queued') {
     if (CAM_ENGINES.includes(inputMode)) camTrack?.stop('queue'); // 대기 중에는 카메라를 끈다 (차례가 되면 다시 켬)
     if (inputMode === 'fused') fusedStop();
+    lastQueuePos = status.position;
     $('queue-pos').textContent = t('queuePos', status.position);
     show('queue');
   } else if (status.state === 'idle' && ['queue', 'draw', 'calib', 'gcalib', 'fstart'].includes(current)) {
@@ -793,8 +828,30 @@ function enterDraw() {
   if (inputMode !== 'gyro') hideChip();
   refreshDynamicText(); // 카메라 안내(renderCamHint)도
   if (inputMode === 'touch') sizePad();
+  fitStyleRow();
   updateTimer();
 }
+
+// 붓 5개: 한 줄에 글자가 다 들어가면 한 줄, 아니면 두 줄 (언어·글꼴·폰 너비마다 다르므로 실제로 재 본다)
+// 한 줄이 빠듯하면 글자를 13px → 12px까지 줄여 본다 (그보다 작게는 줄이지 않고 두 줄로)
+function fitStyleRow() {
+  const seg = $('style-seg');
+  if (current !== 'draw' || !seg.offsetWidth) return;
+  // 글자 폭 + 양쪽 여백 5px이 버튼 안에 들어가야 '들어간다' (딱 붙으면 '마커크레용'처럼 이어 보인다)
+  const range = document.createRange();
+  const textW = (b) => { range.selectNodeContents(b); return range.getBoundingClientRect().width; };
+  const fits = () => [...seg.children].every((b) => textW(b) + 10 <= b.clientWidth);
+  seg.classList.remove('fs13', 'fs12');
+  seg.classList.add('one-row');
+  for (const step of ['', 'fs13', 'fs12']) {
+    if (step) seg.classList.add(step);
+    if (fits()) return;
+    if (step) seg.classList.remove(step);
+  }
+  seg.classList.remove('one-row');
+}
+document.fonts?.ready?.then(() => fitStyleRow());
+document.fonts?.addEventListener?.('loadingdone', () => fitStyleRow()); // 글꼴이 늦게 오면 글자 폭이 바뀐다
 
 function refreshDynamicText() {
   renderCamHint();
@@ -849,7 +906,10 @@ bindSeg('width-seg', 'width');
 // 누르는 동안 그리기 (겨누기 모드)
 let holding = false;
 const hold = $('hold');
+// 누르고 있는 손가락들: 두 손가락으로 눌렀다가 하나만 떼도 그리기가 끊기지 않게 (마지막 손가락을 뗄 때 멈춤)
+const holdPointers = new Set();
 const setHold = (v) => {
+  if (!v) holdPointers.clear();
   holding = v;
   hold.classList.toggle('active', v);
   gyro.core.setDrawing(v); // 그리는 동안은 자이로 바이어스를 추정하지 않는다
@@ -860,9 +920,15 @@ hold.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   if (inputMode === 'fused' && fusedCenterTap()) return; // FALLBACK: 이 탭은 가운데 1점 (그리지 않음)
   hold.setPointerCapture(e.pointerId);
-  setHold(true);
+  holdPointers.add(e.pointerId);
+  if (!holding) setHold(true);
 });
-for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) hold.addEventListener(ev, () => setHold(false));
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  hold.addEventListener(ev, (e) => {
+    holdPointers.delete(e.pointerId);
+    if (!holdPointers.size && holding) setHold(false);
+  });
+}
 hold.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // 터치 패드 (터치 모드): 패드 = 그림 영역과 같은 비율 (1920×800 = 2.4:1, phone.css --paint-aspect).
@@ -879,14 +945,47 @@ function sizePad() {
   pad.width = Math.round(r.width * devicePixelRatio);
   pad.height = Math.round(r.height * devicePixelRatio);
 }
-addEventListener('resize', () => current === 'draw' && inputMode === 'touch' && sizePad());
+addEventListener('resize', () => {
+  if (current !== 'draw') return;
+  if (inputMode === 'touch') sizePad();
+  fitStyleRow(); // 가로·세로를 바꾸면 붓 줄 수가 달라질 수 있다
+});
 const padPoint = (e) => {
   const r = pad.getBoundingClientRect();
   return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
 };
-padHit.addEventListener('pointerdown', (e) => { e.preventDefault(); padHit.setPointerCapture(e.pointerId); touching = true; touchPos = padPoint(e); trail.push({ ...touchPos, t: performance.now(), start: true }); });
-padHit.addEventListener('pointermove', (e) => { if (!touching) return; touchPos = padPoint(e); trail.push({ ...touchPos, t: performance.now() }); });
-for (const ev of ['pointerup', 'pointercancel']) padHit.addEventListener(ev, () => { touching = false; });
+// 한 손가락만 따라간다: 두 번째 손가락이 닿아도 선이 손가락 사이로 건너뛰지 않고, 그 손가락을 떼도 그리기가 끊기지 않는다
+let padPointer = null;
+padHit.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (touching && padPointer !== e.pointerId) return;
+  padPointer = e.pointerId;
+  padHit.setPointerCapture(e.pointerId);
+  touching = true;
+  touchPos = padPoint(e);
+  trail.push({ ...touchPos, t: performance.now(), start: true });
+});
+padHit.addEventListener('pointermove', (e) => {
+  if (!touching || e.pointerId !== padPointer) return;
+  touchPos = padPoint(e);
+  trail.push({ ...touchPos, t: performance.now() });
+});
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  padHit.addEventListener(ev, (e) => {
+    if (e.pointerId !== padPointer) return;
+    padPointer = null;
+    touching = false;
+  });
+}
+/** 그리기 화면을 떠나거나 앱이 가려질 때: 누르고 있던 상태를 모두 놓는다 */
+function stopDrawInput() {
+  if (holding) setHold(false);
+  touching = false;
+  padPointer = null;
+}
+// 전화·알림 센터·다른 앱으로 가면 손을 뗀 것으로 (pointerup이 오지 않는 기기가 있다)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stopDrawInput(); });
+addEventListener('pagehide', stopDrawInput);
 
 function drawTrail(now) {
   const w = pad.width, h = pad.height;
@@ -988,11 +1087,13 @@ $('btn-finish').onclick = () => {
 };
 
 // ── 완료 ──
+const doneTitleKey = (reason) => ({ timeout: 'doneTimeout', admin: 'doneAdmin', disconnect: 'doneDisconnect', lost: 'doneLost' }[reason] || 'doneTitle');
 function showDone(reason, summary) {
   sessionActive = false;
+  lastDone = { reason, partners: 0 };
   renderDoneSummary(summary);
   $('done-swatch').style.background = myHex || previewHex(myColor);
-  $('done-title').textContent = t({ timeout: 'doneTimeout', admin: 'doneAdmin', disconnect: 'doneDisconnect', lost: 'doneLost' }[reason] || 'doneTitle');
+  $('done-title').textContent = t(doneTitleKey(reason));
   setHold(false); touching = false; trail = [];
   hideChip();
   camTrack?.stop('done');
@@ -1071,6 +1172,8 @@ setInterval(() => {
   if (Date.now() - ov.firstStrokeAt < 45000) return;
   ov.nudged = true;
   notice('nudgeOverlap', 9000);
+  $('ov-chip').classList.add('nudge'); // 겹침 칩도 잠깐 빛나게 (애니메이션 3번)
+  setTimeout(() => $('ov-chip').classList.remove('nudge'), 3800);
 }, 1000);
 
 function renderDoneSummary(sm) {
@@ -1091,6 +1194,7 @@ function renderDoneSummary(sm) {
   draw();
   if (!mixFn) loadMix().then(draw);
   $('done-msg').textContent = partners.length ? t('doneMsgOverlap', partners.length) : t('doneMsgNone');
+  lastDone = { ...lastDone, partners: partners.length };
   // 다음 참여를 위해 겹침 현황을 비운다
   Object.assign(ov, { n: 0, partners: 0, dots: [], firstStrokeAt: null, nudged: false, toastAt: 0 });
 }

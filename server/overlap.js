@@ -63,6 +63,26 @@ export function createOverlapGrid({ W, H, cell = 12, keep = 4 }) {
       }
       return [...hits.values()];
     },
+    /**
+     * 지우개로 선을 지움: 그 선이 칠했던 칸에서 owner를 뺀다 (선분 a→b, 반지름 r).
+     * 같은 사람의 남은 선이 같은 칸에 있으면 부르는 쪽이 mark로 다시 채운다 (gallery.eraseAt).
+     */
+    unmark(owner, ax, ay, bx, by, r) {
+      for (const k of cellsOf(ax, ay, bx, by, r)) {
+        const list = cells[k];
+        if (!list) continue;
+        const i = list.findIndex((e) => e.o === owner);
+        if (i < 0) continue;
+        list.splice(i, 1);
+        if (!list.length) cells[k] = undefined;
+      }
+    },
+    /** 칸 하나에 있는 사람들 (시험용) */
+    ownersAt(x, y) {
+      const xx = Math.floor(x / cell), yy = Math.floor(y / cell);
+      if (xx < 0 || yy < 0 || xx >= cols || yy >= rows) return [];
+      return (cells[yy * cols + xx] || []).map((e) => e.o);
+    },
     /** 운영자 '선 삭제': 그 사람을 모든 칸에서 뺀다 */
     removeOwner(owner) {
       for (let k = 0; k < cells.length; k++) {

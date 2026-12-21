@@ -113,6 +113,10 @@
     font: 700 15px Pretendard, sans-serif; letter-spacing: .02em; color: #fff; background: var(--c);
     padding: 1px 8px; border-radius: 999px; box-shadow: 0 0 0 2px rgba(255,255,255,.85); opacity: .92; }
   .cursor .tag:empty { display: none; }
+  /* 그림 영역 가장자리: 이름표를 위로·안쪽으로 (display.js placeCursor) */
+  .cursor.tag-up .tag { top: auto; bottom: 22px; }
+  .cursor.tag-l .tag { transform: none; }
+  .cursor.tag-r .tag { transform: translateX(-100%); }
   /* 겹침 빛: 새로 생긴 색(--m)이 짧게 피어오르고, 두 색의 고리가 퍼진다 */
   .spark { position: absolute; left: 0; top: 0; width: 0; height: 0; }
   .spark .glow { position: absolute; left: -70px; top: -70px; width: 140px; height: 140px; border-radius: 50%;

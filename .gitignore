@@ -11,3 +11,6 @@ config/*.env
 # Fly 배포 (P6): 비밀값 파일과 내려받은 백업은 올리지 않는다
 config/*.local
 backups/
+
+# UX 점검 결과 (npm run ux-audit): 스크린샷·json은 올리지 않는다
+ux-audit/

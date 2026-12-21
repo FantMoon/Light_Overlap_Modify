@@ -14,6 +14,7 @@
     "test:load": "node scripts/loadtest.mjs --phones 5 --queue 0 --minutes 2",
     "timelapse": "node scripts/timelapse.mjs",
     "rehearsal": "node scripts/rehearsal.mjs",
+    "ux-audit": "node scripts/ux-audit.mjs",
     "kiosk": "node scripts/display-kiosk.mjs",
     "restore": "node scripts/restore.mjs",
     "fly:deploy": "npm test && node scripts/fly.mjs deploy",

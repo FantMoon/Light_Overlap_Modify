@@ -39,7 +39,7 @@ p { margin: 0; line-height: 1.55; }
 .grow { flex: 1; }
 .grad { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
-button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation; } /* 두 번 탭 확대 막기 (iOS) */
 .primary, .ghost {
   width: 100%; min-height: 54px; border-radius: 16px; font-size: 17px; font-weight: 700;
 }
@@ -54,14 +54,16 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .lang { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 14px; z-index: 20; font-size: 13px; font-weight: 700;
   display: flex; padding: 2px; border-radius: 999px; background: rgba(255, 255, 255, .8); border: 1px solid var(--line); }
 /* P5 AX-1: 한·日·EN (고른 것만 진하게) */
-.lang button { min-width: 34px; padding: 4px 8px; border-radius: 999px; color: var(--muted, #6b6880); }
+.lang button { position: relative; min-width: 44px; padding: 4px 8px; border-radius: 999px; color: var(--muted, #6b6880); }
+/* 누르는 범위는 위아래로 넓힌다 (보이는 크기는 그대로, 손가락 44px) */
+.lang button::after { content: ''; position: absolute; inset: -9px 0; }
 .lang button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 /* 일본어: 기기 기본 일본어 글꼴을 먼저 (웹 글꼴 없음). 한국어 글꼴로 한자가 그려지지 않게 */
 html:lang(ja) body { font-family: -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Yu Gothic", Meiryo, system-ui, sans-serif; }
 .banner { position: sticky; top: 0; z-index: 30; background: #17161f; color: #fff; font-size: 13px; padding: 10px 16px; display: flex; flex-direction: column; gap: 8px; }
 .banner.warn { background: var(--pink); text-align: center; }
 .banner-actions { display: flex; gap: 8px; }
-.chip { background: rgba(255, 255, 255, .15); color: #fff; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
+.chip { background: rgba(255, 255, 255, .15); color: #fff; border-radius: 999px; padding: 8px 14px; min-height: 40px; font-size: 13px; }
 
 /* intro */
 .hero { text-align: center; margin-top: 36px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
@@ -83,7 +85,7 @@ html:lang(ja) body { font-family: -apple-system, "Hiragino Sans", "Hiragino Kaku
 .swatch.xl { width: 96px; height: 96px; }
 
 /* face */
-.face-wrap { position: relative; width: min(78vw, 300px); aspect-ratio: 1; margin: 8px auto 0; }
+.face-wrap { position: relative; width: min(78vw, 300px, 52vh); aspect-ratio: 1; margin: 8px auto 0; }
 .face-wrap video { position: absolute; inset: 14%; width: 72%; height: 72%; border-radius: 50%; object-fit: cover; transform: scaleX(-1); background: #fff; }
 .face-ring { position: absolute; inset: 0; width: 100%; height: 100%; }
 .face-ring line { stroke-width: 5; stroke-linecap: round; stroke: #d9d6e6; transition: stroke .2s; }
@@ -114,7 +116,7 @@ html:lang(ja) body { font-family: -apple-system, "Hiragino Sans", "Hiragino Kaku
 .screen.draw { gap: 14px; }
 .draw-head { display: flex; align-items: center; gap: 12px; margin-top: 30px; padding: 12px 14px; background: var(--card); border-radius: 18px; box-shadow: var(--shadow); }
 .time { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.finish { background: var(--ink); color: #fff; border-radius: 12px; padding: 10px 18px; font-weight: 700; }
+.finish { background: var(--ink); color: #fff; border-radius: 12px; min-height: 44px; padding: 0 18px; font-weight: 700; white-space: nowrap; }
 .tools { display: flex; flex-direction: column; gap: 8px; }
 .seg { display: flex; background: rgba(255, 255, 255, .7); border: 1px solid var(--line); border-radius: 14px; padding: 4px; }
 .seg button { flex: 1; min-height: 40px; border-radius: 10px; font-weight: 600; font-size: 15px; color: var(--muted); }
@@ -130,7 +132,7 @@ html:lang(ja) body { font-family: -apple-system, "Hiragino Sans", "Hiragino Kaku
 }
 .hold.active { transform: scale(.94); box-shadow: 0 0 0 14px color-mix(in srgb, var(--me) 25%, transparent), 0 10px 30px color-mix(in srgb, var(--me) 55%, transparent); }
 .hold.eraser { background: repeating-linear-gradient(45deg, #fff 0 12px, #eceaf3 12px 24px); color: var(--ink); text-shadow: none; border: 3px dashed #b5b2c4; }
-.small-btn { width: auto; min-height: 40px; padding: 0 18px; }
+.small-btn { width: auto; min-height: 44px; padding: 0 18px; }
 .touch-area { display: flex; flex-direction: column; gap: 8px; }
 /* 터치 패드 = 그림 영역과 같은 비율. --paint-aspect는 /api/config의 paint로 phone.js가 정한다 */
 /* 손가락을 받는 네모난 바깥 상자 (Q1): 패드보다 사방 10px 크고, 음수 여백으로 배치는 그대로. 좌표는 캔버스 기준으로 0~1로 자른다 */
@@ -273,7 +275,8 @@ body.fill-light .face-wrap { filter: drop-shadow(0 0 40px #fff); }
 .ov-dots i { width: 16px; height: 16px; border-radius: 50%; margin-left: -4px; box-shadow: 0 0 0 2px #fff; }
 .ov-dots:empty { display: none; }
 .ov-toast { position: fixed; left: 50%; top: calc(max(12px, env(safe-area-inset-top)) + 42px); transform: translateX(-50%); z-index: 40; width: max-content; max-width: calc(100vw - 32px); text-align: center; display: flex; flex-direction: column;
-  align-items: center; gap: 8px; padding: 12px 20px; border-radius: 20px; background: rgba(23, 22, 31, .92); color: #fff; box-shadow: 0 12px 40px rgba(0,0,0,.3); }
+  align-items: center; gap: 8px; padding: 12px 20px; border-radius: 20px; background: rgba(23, 22, 31, .92); color: #fff; box-shadow: 0 12px 40px rgba(0,0,0,.3);
+  pointer-events: none; /* 알림이 떠 있어도 아래의 완료·도구 버튼은 눌린다 */ }
 .ov-toast b { font-size: 16px; }
 .ov-toast .eq { display: flex; align-items: center; gap: 8px; font-weight: 800; }
 .ov-toast.pop { animation: toast-pop .5s cubic-bezier(.2,.9,.3,1.3); }
@@ -307,8 +310,8 @@ body.fill-light .face-wrap { filter: drop-shadow(0 0 40px #fff); }
   [data-screen="intro"] .hero h1 { font-size: 40px; }
   [data-screen="intro"] .tagline { font-size: 15px; }
 }
-/* 개선안: 주요 버튼(시작하기·그림 그리러 가기·다시 참여하기)은 설명이 길어도 늘 화면 아래에 보이게 */
-[data-screen="intro"] .actions, [data-screen="color"] .actions, [data-screen="done"] .actions {
+/* 개선안: 주요 버튼(시작하기·그림 그리러 가기·기준점 맞추기·다시 참여하기 등)은 설명이 길어도 늘 화면 아래에 보이게 */
+.screen > .actions {
   position: sticky; bottom: 0; z-index: 5; margin-left: -20px; margin-right: -20px;
   padding: 18px 20px max(14px, env(safe-area-inset-bottom));
   background: linear-gradient(rgba(244, 242, 251, 0), rgba(244, 242, 251, .97) 18px);
@@ -322,4 +325,106 @@ body.fill-light .face-wrap { filter: drop-shadow(0 0 40px #fff); }
   [data-screen="intro"] .weave-demo { height: 30px; }
   .rules.steps small { display: none; }
   .rules.steps li { padding: 9px 12px; font-size: 14px; }
+}
+
+/* ───────── UX 점검 (작은 폰·가로 화면·누르기 쉬움) ───────── */
+/* 한국어는 낱말 중간에서 줄을 바꾸지 않는다 ('생/겨요' 같은 줄바꿈 방지) */
+html:lang(ko) body { word-break: keep-all; overflow-wrap: break-word; }
+/* 얼굴 화면을 밝힐 때는 버튼 띠의 바탕색을 빼서 흰 조명을 가리지 않게 */
+body.fill-light .screen > .actions { background: none; }
+
+/* 알림 띠: 그리기 화면에서는 화면 위에 겹쳐 띄운다 (띠가 생겨도 버튼·패드가 밀리지 않게 = 그리는 중 선이 튀지 않게) */
+body[data-screen="draw"] .banner { position: fixed; left: 0; right: 0; top: 0; padding-top: max(10px, env(safe-area-inset-top));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+/* 앱 안 브라우저 안내는 그리기 중에는 숨긴다 (지금 옮기면 참여가 끊긴다) */
+body[data-screen="draw"] #inapp { display: none; }
+
+/* 그리기 화면: 스크롤 없이 한 화면에. 작은 폰에서도 '누르는 동안 그리기'·완료·다시 맞추기·터치로 그리기가 보이게 */
+.screen.draw { gap: 8px; touch-action: pan-y; /* 두 손가락 확대로 화면이 커지지 않게 */
+  height: calc(100vh - max(20px, env(safe-area-inset-top)) - max(24px, env(safe-area-inset-bottom))); min-height: 0; }
+@supports (height: 100svh) {
+  /* 주소창이 접혔다 펴져도 버튼 크기가 바뀌지 않게 '작은' 화면 높이 기준 */
+  .screen.draw { height: calc(100svh - max(20px, env(safe-area-inset-top)) - max(24px, env(safe-area-inset-bottom))); }
+}
+.draw-head { margin-top: 26px; padding: 8px 12px; gap: 10px; } /* 위 26px = 언어 버튼 자리 */
+/* 도구: [펜·지우개 | 굵기] 한 줄, 붓은 그 아래 (넓으면 한 줄, 좁으면 두 줄 = phone.js fitStyleRow) */
+.tools { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px; }
+#tool-seg { grid-column: 1; grid-row: 1; }
+#width-seg { grid-column: 2; grid-row: 1; }
+#style-seg { grid-column: 1 / -1; grid-row: 2; }
+.seg button { white-space: nowrap; padding: 0 4px; min-height: 44px; }
+#style-seg.one-row { flex-wrap: nowrap; }
+#style-seg.one-row button { flex: 1 1 0; min-width: 0; padding: 0 2px; }
+#style-seg.one-row.fs13 button { font-size: 13px; }
+#style-seg.one-row.fs12 button { font-size: 12px; letter-spacing: -.01em; }
+/* 아주 작은 화면(높이 600px 이하): 붓·굵기 줄만 조금 낮게 (원 버튼 자리를 남긴다) */
+@media (max-height: 600px) { #style-seg button, #width-seg button { min-height: 40px; } }
+/* 지우개 안내는 겹침 칩 자리에 (높이가 같아서 아래 버튼이 움직이지 않음) */
+#eraser-note { min-height: 36px; display: flex; align-items: center; justify-content: center; margin: 0; padding: 4px 14px; border-radius: 999px;
+  background: rgba(255, 255, 255, .7); font-size: 12px; line-height: 1.3; text-align: center; }
+.ov-chip { line-height: 1.3; }
+#eraser-note:not([hidden]) + .ov-chip { display: none; }
+/* 45초 동안 겹치지 않았을 때: 겹침 칩이 잠깐 빛나 '다른 색 위를 지나가 보기'를 권한다 */
+.ov-chip.nudge { animation: ov-nudge 1.2s ease-in-out 3; border-style: solid; border-color: var(--violet); color: var(--ink); }
+@keyframes ov-nudge { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--violet) 25%, transparent); transform: scale(1.03); } }
+
+/* 누르는 동안 그리기: 남은 높이에 맞춰 원 크기를 정한다 (최소 132px, 최대 250px) */
+.aim-area { gap: 10px; justify-content: safe center; }
+.aim-actions { flex-wrap: nowrap; width: 100%; }
+.aim-actions .small-btn { flex: 0 1 auto; min-width: 0; padding: 4px 14px; line-height: 1.2; }
+.hold { padding: 0 16px; line-height: 1.25; }
+.hold, .pad-hit { -webkit-touch-callout: none; } /* 길게 눌러도 iOS 메뉴(복사·저장)가 뜨지 않게 */
+/* 폭이 아주 좁은 폰(320~360px): 아래 두 버튼이 한 줄에 들어가게 글자를 조금 작게 */
+@media (max-width: 360px) { .aim-actions .small-btn { font-size: 14px; padding: 4px 10px; } }
+@supports (width: 1cqh) {
+  /* 남은 높이 = 원을 놓을 자리. 내용이 아니라 남은 높이로 크기를 정하므로 원이 버튼 줄을 밀어내지 않는다 */
+  .aim-area { container-type: size; flex: 1 1 0; min-height: 192px; }
+  .hold { width: clamp(128px, 100cqh - 64px, min(64vw, 250px)); }
+  .aim-area:has(> .warn-chip:not([hidden]), > .cam-hint:not([hidden])) { min-height: 260px; }
+  .aim-area:has(> .warn-chip:not([hidden]), > .cam-hint:not([hidden])) .hold { width: clamp(128px, 100cqh - 128px, min(64vw, 250px)); }
+  .aim-area.fused .hold { width: clamp(128px, 100cqh - 128px, min(72vw, 290px)); }
+  /* 아주 낮은 화면(iPhone SE 2·3세대 Safari 등 560px 이하): 원 최소 크기를 조금 줄여 아래 버튼까지 한 화면에 */
+  @media (max-height: 560px) {
+    .screen.draw { gap: 6px; }
+    .aim-area { min-height: 180px; }
+    .hold { width: clamp(116px, 100cqh - 64px, min(64vw, 250px)); }
+  }
+  /* 원이 작아지면 글자도 작게 (글자가 한두 자씩 끊기지 않게) */
+  @container (max-height: 240px) { .hold { font-size: 17px; } }
+}
+
+/* 가로로 든 폰: 그리기 화면은 왼쪽(정보·도구)·오른쪽(그리기 버튼·패드) 두 칸, 다른 화면은 위쪽 여백을 줄이고 버튼을 옆으로 */
+@media (orientation: landscape) and (max-height: 500px) {
+  main { max-width: 900px; padding: max(10px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
+  .screen { min-height: calc(100dvh - 20px); gap: 12px; }
+  h2 { margin-top: 4px; font-size: 21px; margin-right: 150px; /* 언어 버튼과 겹치지 않게 */ }
+  .screen > .actions { flex-direction: row; flex-wrap: wrap; padding-top: 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .screen > .actions > * { flex: 1 1 220px; }
+  .screen > .actions > p { flex-basis: 100%; }
+  .calib-figure { height: 92px; margin: 0; }
+  .calib-wall { height: 88px; }
+  .calib-phone { display: none; }
+  .center-block { margin-top: 4vh; }
+  .done-block { margin-top: 2vh; }
+  [data-screen="intro"] .hero { flex-direction: row; justify-content: center; gap: 14px; margin-top: 0; }
+  [data-screen="intro"] .logo svg { width: 48px; height: 48px; }
+  [data-screen="intro"] .hero h1 { font-size: 32px; }
+  [data-screen="intro"] .eyebrow { display: none; }
+  [data-screen="intro"] .weave-demo { display: none; }
+  .rules.steps { display: grid; grid-template-columns: repeat(3, 1fr); }
+
+  .screen.draw { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20px; row-gap: 8px;
+    grid-template-rows: auto auto 1fr auto; align-content: stretch;
+    grid-template-areas: "head main" "tools main" "chip main" "chip mode"; /* 터치로 그리기는 오른쪽 아래 */
+    height: calc(100vh - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom))); }
+  @supports (height: 100svh) {
+    .screen.draw { height: calc(100svh - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom))); }
+  }
+  .draw-head { grid-area: head; margin-top: 0; }
+  .tools { grid-area: tools; }
+  #eraser-note, .ov-chip { grid-area: chip; align-self: start; } /* 지우개 안내는 겹침 칩 자리에 (둘 중 하나만 보임) */
+  .aim-area, .touch-area { grid-area: main; min-height: 0; padding-top: 40px; /* 오른쪽 위 언어 버튼 아래부터 */ }
+  .touch-area { justify-content: center; }
+  .mode-btn { grid-area: mode; align-self: end; justify-self: center; }
+  .hold { font-size: 17px; }
 }

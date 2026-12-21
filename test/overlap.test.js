@@ -171,3 +171,50 @@ test('리허설 요약: 겹친 비율·망설인 단계·터치 전환을 센다
   assert.match(md, /다른 사람과 겹친 사람 1명\(33%\)/);
   assert.match(toMarkdown(summarize([]), 'x'), /참여 기록이 없습니다/);
 });
+
+// ── UX 점검에서 찾은 버그 ──
+test('겹침 칸 unmark: 지운 선의 칸에서 그 사람만 빠진다', () => {
+  const grid = createOverlapGrid({ W: 1920, H: 800, cell: 12 });
+  grid.mark('a', '#ff0000', 1, 100, 400, 900, 400, 9);
+  grid.mark('c', '#00ff00', 3, 500, 100, 500, 700, 9); // a와 (500,400)에서 겹침
+  grid.unmark('a', 100, 400, 900, 400, 9);
+  assert.deepEqual(grid.ownersAt(300, 400), [], 'a만 있던 칸은 비었다');
+  assert.deepEqual(grid.ownersAt(500, 400), ['c'], '같은 칸의 다른 사람은 그대로');
+  assert.deepEqual(grid.mark('b', '#0000ff', 2, 300, 100, 300, 700, 9), [], '지운 자리를 지나도 겹침 아님');
+});
+
+test('지우개로 지운 선과는 더 겹치지 않는다 (보이지 않는 선과 겹쳤다는 알림 방지), 남은 내 선과는 겹친다', () => {
+  const { g, events, advance } = setup();
+  g.join('alice', { hue: 20 });
+  g.join('bob', { hue: 220 });
+  line(g, 'alice', hline(0.3)); // 지울 선
+  line(g, 'alice', hline(0.6)); // 남길 선
+  advance(500);
+  g.pointer('alice', { x: 0.5, y: 0.3, down: true, tool: 'eraser' });
+  g.pointer('alice', { x: 0.5, y: 0.3, down: false, tool: 'eraser' });
+  assert.ok(events.some((e) => e.type === 'strokes:remove'), '선이 지워졌다');
+  advance(1000);
+  line(g, 'bob', vline(0.5, 0.2, 0.4)); // 지운 선 자리만 지남
+  assert.equal(events.filter((e) => e.type === 'overlap').length, 0, '지운 선과는 겹침 알림 없음');
+  advance(3000);
+  line(g, 'bob', vline(0.45, 0.5, 0.7)); // 남은 선을 지남
+  assert.equal(events.filter((e) => e.type === 'overlap').length, 1, '남은 선과는 겹친다');
+});
+
+test('한 선분이 두 사람 선을 한꺼번에 지나도 두 사람 모두 처음 겹침 알림·함께한 사람에 남는다', () => {
+  const { g, events, advance } = setup();
+  g.join('alice', { hue: 20 });
+  g.join('carol', { hue: 120 });
+  g.join('bob', { hue: 220 });
+  line(g, 'alice', hline(0.45));
+  line(g, 'carol', hline(0.55));
+  advance(1000);
+  line(g, 'bob', [[0.5, 0.3], [0.5, 0.7]]); // 긴 선분 하나가 두 선을 동시에 지난다
+  const ov = events.filter((e) => e.type === 'overlap').map((e) => e.payload);
+  const firsts = ov.filter((o) => o.first).map((o) => o.b.id).sort();
+  assert.deepEqual(firsts, ['alice', 'carol'], `처음 겹침 알림 둘 다 (${JSON.stringify(ov.map((o) => [o.b.id, o.first]))})`);
+  g.finish('alice');
+  g.finish('carol');
+  const ended = events.filter((e) => e.type === 'ended').map((e) => [e.id, e.payload.summary.partners.length]);
+  assert.deepEqual(Object.fromEntries(ended), { alice: 1, carol: 1 }, '두 사람 요약에 bob이 함께한 사람으로');
+});

@@ -4,7 +4,7 @@
 
 설계와 일정은 [`docs/개발계획서.md`](docs/개발계획서.md)를 보세요.
 
-> **개선안 (이 fork의 `improvements` 브랜치)**: 겹침 감지·관객 번호(No.N)·겹침 빛과 실·완료 서명·대기 화면·오늘의 색·수채/스프레이 붓·폰 색 화면과 3단계 안내·겹침 알림·완료 요약·어두운 방 조명·촬영 안내·리허설 요약. 무엇을 왜 어떻게 바꿨는지는 [`docs/개선안.md`](docs/개선안.md), 관객·운영자 입장에서 원본과 무엇이 다른지는 [`docs/사용자_변경점.md`](docs/사용자_변경점.md).
+> **개선안 (이 fork의 `improvements` 브랜치)**: 겹침 감지·관객 번호(No.N)·겹침 빛과 실·완료 서명·대기 화면·오늘의 색·수채/스프레이 붓·폰 색 화면과 3단계 안내·겹침 알림·완료 요약·어두운 방 조명·촬영 안내·리허설 요약. 무엇을 왜 어떻게 바꿨는지는 [`docs/개선안.md`](docs/개선안.md), 관객·운영자 입장에서 원본과 무엇이 다른지는 [`docs/사용자_변경점.md`](docs/사용자_변경점.md), 작은 폰·가로 화면·두 손가락 터치 등 UX 점검과 고친 점은 [`docs/UX_점검.md`](docs/UX_점검.md).
 
 > **폰 시험은 배포 주소로.** 폰이 열 주소는 Fly에 올린 `https://light-overlap.fly.dev`입니다 (HTTPS라 카메라·움직임 센서가 켜집니다).
 > 표시 화면은 노트북에서 `/display?token=…`으로 열고(토큰은 `config/fly.secrets.local`), 코드를 고쳤으면 `npm run fly:deploy`(시험 통과 뒤 배포)로 올립니다. 자세한 순서: [`docs/배포_Fly.md`](docs/배포_Fly.md).
@@ -405,6 +405,7 @@ npm run dev:phone -- --config config/tokyo.env
   - 전체 기간: `npm run timelapse -- all` → 모든 날짜를 날짜순으로 이어 `gyeopbit-all.mp4`
   - 뒤에 fps를 붙일 수 있습니다 (기본 24): `npm run timelapse -- all 30`
   - 예전 1920×1080 스냅샷과 지금 1920×800 스냅샷이 섞여 있어도, 비율을 지킨 채 1920×1080 영상 가운데에 놓습니다 (위아래 검은 여백).
+- (개선안) 폰 화면 자동 점검: `npm run ux-audit` (Playwright 필요) → 폰 11종 × 한·日·EN에서 화면 밖 버튼·작은 버튼·가려진 버튼을 찾는다 ([`docs/UX_점검.md`](docs/UX_점검.md))
 - (개선안) 리허설 요약: `npm run rehearsal` (오늘) · `npm run rehearsal -- all` (전체) → 겹친 사람 비율, 단계별 걸린 시간, 터치로 바꾼 사람, 끝난 이유를 마크다운으로. `--out 파일.md`로 저장
 
 ## 테스트

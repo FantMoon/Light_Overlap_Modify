@@ -594,8 +594,17 @@ function renderQr(url) {
 const cursorEls = new Map(); // id → { el, track, down }
 const interpOn = q.get('interp') !== '0';
 function placeCursor(c, pos) {
-  c.el.style.transform = `translate(${pos.x * W}px, ${pos.y * H}px)`;
-  c.pos = { x: pos.x * W, y: pos.y * H };
+  const x = pos.x * W, y = pos.y * H;
+  c.el.style.transform = `translate(${x}px, ${y}px)`;
+  c.pos = { x, y };
+  // 이름표(No.N)가 그림 영역 가장자리에서 잘리지 않게: 아래 끝이면 위로, 왼쪽·오른쪽 끝이면 안쪽으로 붙인다
+  const edge = `${y > H - 56 ? 'b' : ''}${x < 48 ? 'l' : x > W - 48 ? 'r' : ''}`;
+  if (c.edge !== edge) {
+    c.edge = edge;
+    c.el.classList.toggle('tag-up', edge.includes('b'));
+    c.el.classList.toggle('tag-l', edge.includes('l'));
+    c.el.classList.toggle('tag-r', edge.includes('r'));
+  }
 }
 /** 누르고 있는 펜 커서면 그 획의 마지막 점 (그림 영역 0~1), 아니면 null */
 function strokeTip(id, c) {
@@ -874,9 +883,11 @@ socket.on('signature', (s) => {
     const tag = document.createElement('div');
     tag.className = 'sig-tag';
     tag.style.setProperty('--c', s.color);
-    tag.style.transform = `translate(${Math.min(W - 160, Math.max(10, last[0]))}px, ${Math.min(H - 60, Math.max(10, last[1]))}px)`;
     tag.innerHTML = `<b>No.${s.no}</b> <span>${DT.signed}</span>${s.partners ? ` <em>${DT.signedWith(s.partners)}</em>` : ''}`;
     $('fx').appendChild(tag);
+    // 이름표 실제 폭·높이로 그림 영역 안에 넣는다 ('함께 그린 사람' 글이 붙으면 160px보다 넓어 오른쪽 끝에서 잘렸다)
+    const tw = tag.offsetWidth || 160, th = tag.offsetHeight || 44;
+    tag.style.transform = `translate(${Math.max(10, Math.min(W - tw - 10, last[0]))}px, ${Math.max(10, Math.min(H - th - 26, last[1]))}px)`;
     setTimeout(() => tag.remove(), SIG_MS + 300);
   }
 });

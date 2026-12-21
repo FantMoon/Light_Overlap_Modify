@@ -588,15 +588,18 @@ export class Gallery {
     for (const h of hits) {
       const known = p.partners.has(h.owner);
       if (!known && p.partners.size < this.ov.maxPartners) p.partners.set(h.owner, { color: h.color, no: h.no });
+      // 함께 그린 사람은 알림 간격과 상관없이 양쪽에 다 적는다 (한 선분이 두 사람과 동시에 겹쳐도 둘 다 남게)
+      const other = this.participants.get(h.owner);
+      if (other && !other.partners.has(p.clientId) && other.partners.size < this.ov.maxPartners) other.partners.set(p.clientId, { color: p.color, no: p.no });
       const last = p.lastOverlap;
       const near = last && Math.hypot(h.x - last.x, h.y - last.y) < this.ov.minDistPx;
       if (known && last && now - last.at < this.ov.minIntervalMs && near) continue;
-      if (last && now - last.at < 120) continue; // 한 선분이 여러 사람과 겹쳐도 알림은 짧게 한 번씩
+      // 한 선분이 여러 사람과 겹쳐도 알림은 짧게 한 번씩. 단, 처음 만난 사람은 건너뛰지 않는다 (아니면 '처음 겹침' 알림을 영영 못 받음)
+      if (known && last && now - last.at < 120) continue;
       p.lastOverlap = { at: now, x: h.x, y: h.y };
       p.overlaps++;
       p.firstOverlapAt ??= now;
       this.overlapTotal++;
-      const other = this.participants.get(h.owner);
       this.emit('overlap', {
         x: round4(h.x / W), y: round4(h.y / H),
         a: { id: p.clientId.slice(0, 8), no: p.no, color: p.color },
@@ -604,7 +607,6 @@ export class Gallery {
         first: !known, // 이 사람과 처음 겹침
         to: other ? [p.clientId, h.owner] : [p.clientId],
       });
-      if (other && !other.partners.has(p.clientId) && other.partners.size < this.ov.maxPartners) other.partners.set(p.clientId, { color: p.color, no: p.no });
       if (other) other.overlaps++;
     }
     this.emitState();
@@ -1086,12 +1088,38 @@ export class Gallery {
     if (!removed.length) return [];
     this.wetVersion++;
     this.wetOrder = this.wetOrder.filter((id) => !removed.includes(id));
+    const gone = removed.map((id) => this.strokes.get(id)).filter(Boolean);
     removed.forEach((id) => {
       this.strokes.delete(id);
       this.testStrokes.delete(id);
     });
+    this.unmarkOverlap(clientId, gone);
     this.emit('strokes:remove', { ids: removed });
     return removed;
+  }
+
+  /**
+   * 개선안(UX 점검): 지운 선이 있던 칸에서 그 사람을 빼고, 같은 사람의 남은 선(메모리)으로 다시 채운다.
+   * 안 그러면 지운 자리 위를 다른 사람이 지나갈 때 '보이지 않는 선과 겹쳤어요' 알림이 뜬다.
+   */
+  unmarkOverlap(clientId, gone) {
+    const W = this.cfg.canvasW, H = this.cfg.canvasH;
+    let any = false;
+    for (const s of gone) {
+      if (s.test || !s.points?.length) continue;
+      any = true;
+      const r = (s.width || 18) / 2;
+      for (let i = 0; i < s.points.length; i++) {
+        const a = s.points[Math.max(0, i - 1)], b = s.points[i];
+        this.overlapGrid.unmark(clientId, a[0] * W, a[1] * H, b[0] * W, b[1] * H, r);
+      }
+    }
+    if (!any) return;
+    const no = this.colors.get(clientId)?.no ?? this.participants.get(clientId)?.no ?? null;
+    for (const s of this.strokes.values()) {
+      if (s.clientId !== clientId || s.test || !s.points?.length) continue;
+      for (let i = 0; i < s.points.length; i++) this.markOverlap(null, s, s.points[Math.max(0, i - 1)], s.points[i], no);
+    }
   }
 
   /**
