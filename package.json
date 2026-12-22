@@ -17,12 +17,14 @@
     "ux-audit": "node scripts/ux-audit.mjs",
     "kiosk": "node scripts/display-kiosk.mjs",
     "restore": "node scripts/restore.mjs",
+    "fly:setup": "node scripts/fly.mjs setup",
     "fly:deploy": "npm test && node scripts/fly.mjs deploy",
     "fly:status": "node scripts/fly.mjs status",
     "fly:logs": "node scripts/fly.mjs logs",
     "fly:smoke": "node scripts/fly.mjs smoke",
     "fly:backup": "node scripts/fly.mjs backup",
-    "fly:secrets": "node scripts/fly.mjs secrets"
+    "fly:secrets": "node scripts/fly.mjs secrets",
+    "fly:display": "node scripts/fly.mjs display"
   },
   "engines": {
     "node": ">=20"

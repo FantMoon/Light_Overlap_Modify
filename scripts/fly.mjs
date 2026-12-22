@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// Fly.io 운영 도구 (P6). npm run fly:deploy | fly:status | fly:logs | fly:smoke | fly:backup | fly:secrets
+// Fly.io 운영 도구 (P6). npm run fly:setup | fly:deploy | fly:status | fly:logs | fly:smoke | fly:backup | fly:secrets | fly:display
+//   setup    처음 한 번: 로그인 확인 → 앱 만들기 → 볼륨 → 비밀값 → npm test → 배포 → 머신 1대 → 주소 확인.
+//            이미 된 단계는 건너뛰므로 몇 번 다시 돌려도 된다. --name <앱이름>이면 fly.toml의 app·PUBLIC_URL을 먼저 바꾼다
+//   display  표시 화면(/display?token=…)을 브라우저로 연다. 토큰은 화면에 쓰지 않는다
 //   deploy   fly deploy (npm test는 package.json의 fly:deploy가 먼저 돌린다). 머신 1대(--ha=false)
 //   status   fly status + machine list + volumes list
 //   logs     fly logs (--no-tail이면 최근만)
@@ -18,6 +21,32 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRETS_FILE = path.join(ROOT, 'config', 'fly.secrets.local');
 
 export const appName = () => (fs.readFileSync(path.join(ROOT, 'fly.toml'), 'utf8').match(/^app\s*=\s*"([^"]+)"/m) || [])[1];
+
+// ─── fly.toml 읽기·이름 바꾸기 (test/p6-fly.test.js) ───
+/** fly.toml에서 앱 이름·지역·공개 주소·볼륨 이름 */
+export function flyTomlInfo(text) {
+  const g = (re) => (text.match(re) || [])[1];
+  return {
+    app: g(/^app\s*=\s*"([^"]+)"/m),
+    region: g(/^primary_region\s*=\s*"([^"]+)"/m),
+    publicUrl: g(/^\s*PUBLIC_URL\s*=\s*"([^"]+)"/m),
+    volume: g(/^\[mounts\][^[]*?\bsource\s*=\s*"([^"]+)"/m),
+  };
+}
+/** Fly 앱 이름 규칙: 소문자·숫자·하이픈, 하이픈으로 시작·끝나지 않음 */
+export const validAppName = (n) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(n || '');
+/** app과 PUBLIC_URL을 함께 바꾼다 (둘이 어긋나면 QR이 다른 주소를 가리킨다) */
+export function renameApp(text, name) {
+  if (!validAppName(name)) throw new Error(`앱 이름은 소문자·숫자·하이픈만 (예: gyeopbit-moon): ${name}`);
+  return text.replace(/^app\s*=\s*"[^"]*"/m, `app = "${name}"`).replace(/^(\s*PUBLIC_URL\s*=\s*)"[^"]*"/m, `$1"https://${name}.fly.dev"`);
+}
+/** fly … --json 목록에서 이름(·지역)만. flyctl 버전마다 Name/name이 달라 둘 다 본다. JSON이 아니면 null */
+export function listFromJson(text) {
+  let a;
+  try { a = JSON.parse(text); } catch { return null; }
+  if (!Array.isArray(a)) return null;
+  return a.map((x) => ({ name: x?.Name ?? x?.name, region: x?.Region ?? x?.region })).filter((x) => x.name);
+}
 
 export function findFly() {
   const names = process.platform === 'win32' ? ['fly.exe', 'flyctl.exe'] : ['fly', 'flyctl'];
@@ -46,7 +75,8 @@ export function readSecrets(file = SECRETS_FILE) {
 export const randomSecret = (len) => crypto.randomBytes(Math.ceil((len * 3) / 4) + 2).toString('base64url').slice(0, len);
 
 function secrets(rotate) {
-  if (fs.existsSync(SECRETS_FILE) && !rotate) { console.log('비밀값 파일이 이미 있습니다 (config/fly.secrets.local). 바꾸려면 npm run fly:secrets -- --rotate'); }
+  const made = !fs.existsSync(SECRETS_FILE) || rotate;
+  if (!made) { console.log('비밀값 파일이 이미 있습니다 (config/fly.secrets.local). 바꾸려면 npm run fly:secrets -- --rotate'); }
   else {
     fs.mkdirSync(path.dirname(SECRETS_FILE), { recursive: true });
     fs.writeFileSync(SECRETS_FILE, `ADMIN_PASSWORD=${randomSecret(20)}\nDISPLAY_TOKEN=${randomSecret(24)}\n`, { mode: 0o600 });
@@ -54,7 +84,83 @@ function secrets(rotate) {
   const s = readSecrets();
   const r = fly(['secrets', 'import', '--stage', '-a', appName()], { input: `ADMIN_PASSWORD=${s.ADMIN_PASSWORD}\nDISPLAY_TOKEN=${s.DISPLAY_TOKEN}\n`, capture: true });
   if (r.status !== 0) { console.error('비밀값 올리기 실패:', (r.stderr || '').replace(/(PASSWORD|TOKEN)=\S+/g, '$1=***').trim()); process.exit(1); }
-  console.log('비밀값 생성됨·Fly에 올림 (다음 배포에 적용). 값은 config/fly.secrets.local에만 있습니다.');
+  console.log(`${made ? '비밀값 생성됨·' : '있는 비밀값을 '}Fly에 올림 (다음 배포에 적용). 값은 config/fly.secrets.local에만 있습니다.`);
+}
+
+// ─── setup (처음 한 번) ───
+async function setup(args) {
+  const tomlPath = path.join(ROOT, 'fly.toml');
+  const i = args.indexOf('--name');
+  if (i >= 0) {
+    if (!validAppName(args[i + 1])) { console.error(`앱 이름은 소문자·숫자·하이픈만 씁니다 (예: npm run fly:setup -- --name gyeopbit-moon). 받은 값: ${args[i + 1] ?? '(없음)'}`); process.exit(2); }
+    fs.writeFileSync(tomlPath, renameApp(fs.readFileSync(tomlPath, 'utf8'), args[i + 1]));
+    console.log(`fly.toml: 앱 이름 → ${args[i + 1]} (주소 https://${args[i + 1]}.fly.dev)`);
+  }
+  const { app, region = 'nrt', volume = 'gyeopbit_data', publicUrl } = flyTomlInfo(fs.readFileSync(tomlPath, 'utf8'));
+  const base = (process.env.FLY_BASE_URL || `https://${app}.fly.dev`).replace(/\/+$/, ''); // FLY_BASE_URL: 자기 도메인을 붙였을 때
+  if (publicUrl?.replace(/\/+$/, '') !== base) console.log(`⚠ fly.toml의 PUBLIC_URL(${publicUrl})이 ${base}와 다릅니다. QR이 그 주소를 가리킵니다`);
+  const git = (a) => spawnSync('git', a, { cwd: ROOT, encoding: 'utf8' }).stdout?.trim();
+  console.log(`\n앱 ${app} · 주소 ${base} · 지역 ${region}`);
+  const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (branch) console.log(`올릴 코드: 브랜치 ${branch} · ${git(['log', '-1', '--format=%h %s'])}${git(['status', '--porcelain']) ? ' (+ 아직 커밋 안 한 변경도 같이 올라감)' : ''}`);
+  const step = (n, t) => console.log(`\n[${n}/7] ${t}`);
+  const stop = (...lines) => { for (const l of lines) console.error(l); console.error('\n고친 뒤 npm run fly:setup 을 다시 돌리면 된 단계는 건너뛰고 이어서 합니다.'); process.exit(1); };
+
+  step(1, 'Fly 로그인 확인');
+  if (fly(['auth', 'whoami'], { capture: true }).status !== 0) stop('Fly에 로그인되어 있지 않습니다. 먼저:  fly auth login');
+  console.log('로그인됨');
+
+  step(2, `앱 ${app}`);
+  let r = fly(['apps', 'list', '--json'], { capture: true });
+  if (listFromJson(r.stdout || '')?.some((a) => a.name === app)) console.log('이미 있음 → 건너뜀');
+  else if (fly(['apps', 'create', app]).status !== 0) { // 조직을 묻는 질문이 나오면 그대로 답하면 된다
+    stop(`앱을 만들지 못했습니다. 흔한 이유:`,
+      `  · 이름이 이미 쓰이는 중 → 다른 이름으로:  npm run fly:setup -- --name ${app}-2`,
+      '  · 결제 수단이 없음 → https://fly.io/dashboard 의 Billing에서 카드 등록');
+  }
+
+  step(3, `볼륨 ${volume} (${region}, 1GB: 캔버스·기록이 여기에 남는다)`);
+  r = fly(['volumes', 'list', '-a', app, '--json'], { capture: true });
+  if (listFromJson(r.stdout || '')?.some((v) => v.name === volume && (!v.region || v.region === region))) console.log('이미 있음 → 건너뜀');
+  else if (fly(['volumes', 'create', volume, '--region', region, '--size', '1', '--yes', '-a', app]).status !== 0) stop('볼륨을 만들지 못했습니다.');
+
+  step(4, '비밀값 (운영자 비밀번호·표시 화면 토큰)');
+  secrets(false);
+
+  step(5, '시험 (npm test, 1분쯤)');
+  if (spawnSync(process.execPath, ['--test-reporter=dot', 'test/run-all.mjs'], { cwd: ROOT, stdio: 'inherit' }).status !== 0) stop('시험이 실패해서 배포하지 않았습니다.');
+
+  step(6, '배포 (Fly가 이미지를 만들어 올림, 몇 분 걸림) → 머신 1대');
+  if (fly(['deploy', '-a', app, '--ha=false']).status !== 0) stop('배포가 실패했습니다. 위 메시지를 보고, 상태는 npm run fly:status');
+  fly(['scale', 'count', '1', '--yes', '-a', app]);
+
+  step(7, '주소 확인');
+  let h = null;
+  for (let t = 0; t < 18 && !h?.ok; t++) {
+    h = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(8000) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    if (!h?.ok) await new Promise((res) => setTimeout(res, 5000));
+  }
+  if (!h?.ok) stop(`${base}/healthz 가 응답하지 않습니다. 로그: npm run fly:logs`);
+  const c = await fetch(`${base}/api/config`).then((x) => x.json()).catch(() => null);
+  console.log(`✔ 서버 켜짐 (선 ${h.strokes}개)${c?.publicUrl ? ` · QR 주소 ${c.publicUrl}` : ''}`);
+  console.log(`\n완료.
+  관객 폰 (QR):  ${base}/
+  표시 화면:     npm run fly:display   (브라우저로 열림. 토큰은 config/fly.secrets.local의 DISPLAY_TOKEN)
+  운영자:        ${base}/admin   (비밀번호는 config/fly.secrets.local의 ADMIN_PASSWORD)
+  다음부터 고친 코드를 올릴 때:  npm run fly:deploy
+  전체 점검(가짜 폰이 선 5개를 실제로 그림):  npm run fly:smoke`);
+}
+
+/** 표시 화면을 기본 브라우저로 연다 (토큰은 화면·로그에 쓰지 않는다) */
+function openDisplay() {
+  let t;
+  try { t = readSecrets().DISPLAY_TOKEN; } catch { /* 아래 */ }
+  if (!t) { console.error('config/fly.secrets.local이 없습니다. 처음이면 npm run fly:setup'); process.exit(1); }
+  const url = `https://${appName()}.fly.dev/display?token=${encodeURIComponent(t)}`;
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
+  const r = spawnSync(cmd, args, { stdio: 'ignore' });
+  if (r.status !== 0 && r.error) { console.error(`브라우저를 열지 못했습니다. 주소: https://${appName()}.fly.dev/display?token=<DISPLAY_TOKEN>`); process.exit(1); }
+  console.log(`표시 화면을 브라우저로 열었습니다 (https://${appName()}.fly.dev/display?token=${t.slice(0, 2)}…). 전체 화면: F11`);
 }
 
 function backup() {
@@ -144,7 +250,9 @@ async function main() {
     case 'smoke': { const r = await smoke({ url: rest.find((a) => a.startsWith('http')), displayToken: process.env.FLY_SMOKE_TOKEN }); process.exit(r.ok ? 0 : 1); }
     case 'backup': backup(); break;
     case 'secrets': secrets(rest.includes('--rotate')); break;
-    default: console.error('사용: node scripts/fly.mjs deploy|status|logs|smoke|backup|secrets'); process.exit(2);
+    case 'setup': await setup(rest); break;
+    case 'display': openDisplay(); break;
+    default: console.error('사용: node scripts/fly.mjs setup|deploy|status|logs|smoke|backup|secrets|display'); process.exit(2);
   }
 }
 

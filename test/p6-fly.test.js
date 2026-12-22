@@ -63,3 +63,33 @@ test('/healthz: 인증 없이 200, 정해진 칸만, 비밀값 없음', async (t
   const text = JSON.stringify(j);
   for (const secret of ['admin-test-password', 'display-test-token']) assert.ok(!text.includes(secret));
 });
+
+// 개선안: 처음 배포 한 번에 (npm run fly:setup). fly.toml 읽기·이름 바꾸기·flyctl --json 목록
+test('fly.toml: 앱 이름과 PUBLIC_URL(QR 주소)이 같은 앱을 가리키고, 볼륨·지역이 있다', async () => {
+  const fs = await import('node:fs');
+  const { flyTomlInfo } = await import('../scripts/fly.mjs');
+  const info = flyTomlInfo(fs.readFileSync(new URL('../fly.toml', import.meta.url), 'utf8'));
+  assert.equal(info.publicUrl, `https://${info.app}.fly.dev`);
+  assert.equal(info.region, 'nrt');
+  assert.equal(info.volume, 'gyeopbit_data');
+  assert.notEqual(info.app, 'light-overlap', 'fork는 팀 원본 앱(light-overlap)에 올리지 않는다');
+});
+
+test('fly:setup --name: app과 PUBLIC_URL을 함께 바꾸고, 규칙에 안 맞는 이름은 거부', async () => {
+  const { flyTomlInfo, renameApp, validAppName } = await import('../scripts/fly.mjs');
+  const toml = 'app = "a-b"\nprimary_region = "nrt"\n[env]\n  PUBLIC_URL = "https://a-b.fly.dev"\n[mounts]\n  source = "gyeopbit_data"\n  destination = "/data"\n';
+  const out = flyTomlInfo(renameApp(toml, 'gyeopbit-moon'));
+  assert.deepEqual(out, { app: 'gyeopbit-moon', region: 'nrt', publicUrl: 'https://gyeopbit-moon.fly.dev', volume: 'gyeopbit_data' });
+  for (const ok of ['a', 'gyeopbit-moon', 'x2']) assert.ok(validAppName(ok), ok);
+  for (const bad of ['', 'Bad_Name', '-a', 'a-', 'a b', 'ㄱ', undefined]) assert.ok(!validAppName(bad), String(bad));
+  assert.throws(() => renameApp(toml, 'Bad_Name'));
+});
+
+test('flyctl --json 목록: Name/name·Region/region 둘 다 읽고, JSON이 아니면 null', async () => {
+  const { listFromJson } = await import('../scripts/fly.mjs');
+  assert.deepEqual(listFromJson('[{"Name":"app1","Status":"deployed"},{"name":"app2"}]'), [{ name: 'app1', region: undefined }, { name: 'app2', region: undefined }]);
+  assert.deepEqual(listFromJson('[{"name":"gyeopbit_data","region":"nrt"}]'), [{ name: 'gyeopbit_data', region: 'nrt' }]);
+  assert.deepEqual(listFromJson('[]'), []);
+  assert.equal(listFromJson('Error: not logged in'), null);
+  assert.equal(listFromJson('{"a":1}'), null);
+});

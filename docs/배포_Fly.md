@@ -25,7 +25,9 @@
 
 | 하고 싶은 것 | 명령 |
 |---|---|
+| **처음 한 번** (앱·볼륨·비밀값·시험·배포·확인을 차례로, 된 단계는 건너뜀) | `npm run fly:setup` (이름이 쓰이는 중이면 `-- --name 다른이름`) |
 | 배포 (시험 `npm test`가 통과해야만 올라감) | `npm run fly:deploy` |
+| 표시 화면을 브라우저로 열기 (토큰은 화면에 안 나옴) | `npm run fly:display` |
 | 상태 (앱·머신·볼륨) | `npm run fly:status` |
 | 로그 (실시간 / 최근만) | `npm run fly:logs` / `npm run fly:logs -- --no-tail` |
 | 배포 주소 점검 | `npm run fly:smoke` (healthz·publicUrl·`/`·`/display`·소켓·가짜 폰 선 5개) |
@@ -36,7 +38,7 @@
 
 ## 3. 처음 올리는 순서 (이 fork는 아직 안 했다. 처음 한 번만)
 
-`fly auth login`으로 본인 Fly 계정에 로그인한 뒤, 이 저장소 폴더에서:
+`fly auth login`으로 본인 Fly 계정에 로그인한 뒤 **`npm run fly:setup`** 한 줄이면 아래를 차례로 한다 (처음부터 따라 하기: [`배포_따라하기.md`](배포_따라하기.md)). 손으로 할 때의 순서:
 
 ```powershell
 fly apps create light-overlap-modify   # 앱 이름 확보 (이미 쓰이는 이름이면 실패 → fly.toml의 app·PUBLIC_URL을 다른 이름으로)
