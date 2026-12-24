@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { Gallery } from './gallery.js';
+import { Gallery, strokeTouchesBox, insideShare } from './gallery.js';
 import { createStore } from './store.js';
 import { createCanvasLog } from './canvas.js';
 import { createSettings } from './settings.js';
@@ -272,14 +272,87 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       displays.emit('canvas:full', fullState());
       return { count: memDry.length + wetIds.length, error: e.message };
     }
-    if (r.disk) gallery.dryTotal = canvas.dryTotal;
-    if (r.dry) {
-      const B = canvas.bakeRef();
-      // 표시 화면: B(없으면 빈 종이)에서 시작해 상자와 겹치는 획만 다시 그려 그 상자만 바꿔 끼운다
-      displays.emit('canvas:repair', { boxes: r.boxes, bake: B, from: (B?.n ?? 0) + 1, to: canvas.head, epoch: canvas.epoch, deleted: r.dry, invalidated: r.invalidated });
-      maybeRequestBake(true);
-    }
+    repairDisplays(r);
     return r;
+  }
+  /** 마른 획을 지운 뒤: 표시 화면이 B(없으면 빈 종이)에서 시작해 상자와 겹치는 획만 다시 그려 그 상자만 바꿔 끼운다 */
+  function repairDisplays(r) {
+    if (r.disk) gallery.dryTotal = canvas.dryTotal;
+    if (!r.dry) return;
+    const B = canvas.bakeRef();
+    displays.emit('canvas:repair', { boxes: r.boxes, bake: B, from: (B?.n ?? 0) + 1, to: canvas.head, epoch: canvas.epoch, deleted: r.dry, invalidated: r.invalidated });
+    maybeRequestBake(true);
+  }
+  /** 디스크(기록 파일)에만 있는 마른 획 읽기: 번호 목록 중 상자 box(px)와 겹치는 것 */
+  async function readDiskStrokes(ns, box) {
+    if (!ns.length) return [];
+    const want = new Set(ns);
+    const chunks = [];
+    await canvas.streamRange({ from: Math.min(...ns), to: Math.max(...ns), boxes: [box] }, (c) => { chunks.push(c); }, () => []);
+    const out = [];
+    for (const line of chunks.join('').split('\n')) {
+      if (!line) continue;
+      try { const st = JSON.parse(line); if (want.has(st.n)) out.push({ ...st, dry: true }); } catch { /* 깨진 줄은 건너뜀 */ }
+    }
+    return out;
+  }
+  /** 화면에 보낼 만큼 점을 솎는다 (운영자 미리 보기 강조용) */
+  const thinPoints = (pts, max = 160) => (pts.length <= max ? pts : Array.from({ length: max }, (_, i) => pts[Math.round((i * (pts.length - 1)) / (max - 1))]));
+  /**
+   * 개선안(2차 피드백): 운영자 획 고르기. box = [x0,y0,x1,y1] (그림 영역 0~1). 누른 자리면 작은 상자, 끌어서 고르면 큰 상자.
+   * 메모리(그리는 중·최근 마른 획) + 기록 파일(오래된 마른 획) 모두에서, 위에 그려진 것부터.
+   */
+  async function pickStrokes(box) {
+    const W = cfg.canvasW, H = cfg.canvasH;
+    const b = box.map((v, i) => Math.min(1, Math.max(0, Number(v))) * (i % 2 ? H : W));
+    const px = [Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[0], b[2]), Math.max(b[1], b[3])];
+    const mem = gallery.strokesInBox(px);
+    const memN = new Set(mem.map((st) => st.n).filter((n) => n != null));
+    const ns = canvas.strokesIn(px).filter((n) => !memN.has(n));
+    const disk = (await readDiskStrokes(ns.slice(0, 150), px)).filter((st) => strokeTouchesBox(st, px, W, H)).sort((a, c) => c.n - a.n);
+    const all = [...mem, ...disk];
+    const max = cfg.admin?.pickMax ?? 60;
+    const items = all.slice(0, max).map((st) => ({
+      id: st.id, n: st.n ?? null, dry: !!st.dry, clientId: st.clientId, no: gallery.colors.get(st.clientId)?.no ?? null,
+      color: st.color, style: st.style ?? 'brush', width: st.width, inside: +insideShare(st, px, W, H).toFixed(2), points: thinPoints(st.points),
+    }));
+    return { items, more: Math.max(0, all.length - max) };
+  }
+  /** 운영자가 고른 획들을 지운다. items = [{ id, n }]. 메모리의 획은 갤러리에서, 기록 파일의 획은 canvas에서, 표시 화면은 한 번에 고친다 */
+  async function deleteStrokes(items) {
+    const ids = [], ns = [], mem = [];
+    let wet = 0;
+    const diskNs = [];
+    for (const it of items.slice(0, 300)) {
+      const st = typeof it?.id === 'string' ? gallery.deleteStroke(it.id) : null;
+      if (st) {
+        ids.push(st.id);
+        if (st.dry && st.n != null) { ns.push(st.n); mem.push(st.n); } else if (!st.dry) wet++;
+      } else if (Number.isInteger(it?.n)) diskNs.push(it.n);
+    }
+    // 기록 파일에만 있는 획: 겹침 칸에서도 빼려고 한 번 읽는다 (지운 자리 위를 지나가도 '겹쳤어요'가 뜨지 않게)
+    if (diskNs.length) {
+      const W = cfg.canvasW, H = cfg.canvasH;
+      const disk = await readDiskStrokes(diskNs, [0, 0, W, H]);
+      for (const st of disk) {
+        ids.push(st.id);
+        ns.push(st.n);
+        gallery.unmarkOverlap(st.clientId, [st]);
+        const r = gallery.recent.get(st.clientId);
+        if (r) r.strokeCount = Math.max(0, r.strokeCount - 1);
+      }
+    }
+    let r;
+    try {
+      r = canvas.deleteStrokes({ ns, ids, wet, mem });
+    } catch (e) {
+      console.error(`[canvas] ⚠ 삭제 기록 실패 (${e.message}) — 표시 화면은 지금 메모리 기준으로 다시 그림`);
+      displays.emit('canvas:full', fullState());
+      return { deleted: ids.length, error: e.message };
+    }
+    repairDisplays(r);
+    gallery.emitState();
+    return { deleted: r.count, ...(r.invalidated?.length && { rebake: r.invalidated.length }) };
   }
   /** 서버 메모리의 마른 획이 memMax를 넘으면 (기록 파일에 쓴 것만) 마지막 fullMaxDry개만 남긴다 */
   function trimMemory() {
@@ -762,6 +835,17 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       const total = r?.count ?? n;
       log(`선 삭제 ${clientId.slice(0, 8)} (${total}개${r?.disk ? `, 메모리 밖 ${r.disk}` : ''}${r?.invalidated?.length ? `, 구운 층 ${r.invalidated.length}개 다시 굽기` : ''})`);
       ack?.({ deleted: total, ...(r?.invalidated?.length && { rebake: r.invalidated.length }) });
+    });
+    // 개선안(2차 피드백): 특정 획만 골라 지우기 — 미리 보기에서 누르거나 끌어서 고른 자리의 획 목록 → 고른 획만 삭제
+    socket.on('strokesIn', async ({ box } = {}, ack) => {
+      if (!Array.isArray(box) || box.length !== 4 || !box.every((v) => Number.isFinite(Number(v)))) return ack?.({ items: [], more: 0 });
+      try { ack?.(await pickStrokes(box)); } catch (e) { console.warn(`[admin] 획 고르기 실패 (${e.message})`); ack?.({ items: [], more: 0, error: e.message }); }
+    });
+    socket.on('deleteStrokes', async ({ items } = {}, ack) => {
+      if (!Array.isArray(items) || !items.length) return ack?.({ deleted: 0 });
+      const r = await deleteStrokes(items);
+      log(`획 ${r.deleted}개 골라 삭제${r.rebake ? ` (구운 층 ${r.rebake}개 다시 굽기)` : ''}`);
+      ack?.(r);
     });
     socket.on('endSession', ({ clientId }) => gallery.finish(clientId, 'admin'));
     // P5 AY-2 비상 스위치 { key: 'joinPaused'|'touchOnly'|'camOff'|'maintenance', on }

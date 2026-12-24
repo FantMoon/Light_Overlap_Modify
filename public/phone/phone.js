@@ -7,6 +7,7 @@ import { solveTwoPoint, quickCalibration, GYRO_DEFAULTS, OneEuro, postureFor } f
 import { randomColor } from './face-color.js';
 import { lchToHex } from '/shared/color.js';
 import { colorName } from '/shared/colorname.js';
+import { PALETTE, PALETTE_SIZE, paletteHue, paletteLightness, nearestSlot, PREVIEW_RANGE, COLOR_V } from '/shared/palette.js';
 import { logoSvg } from '/shared/logo.js';
 import { createClock } from '/shared/clock.js';
 import * as account from './account.js';
@@ -30,7 +31,9 @@ const uuid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(ne
 let clientId = store.get('clientId') || uuid(); // ?reset(디버그)일 때만 바뀐다
 store.set('clientId', clientId);
 
-let myColor = store.get('color'); // { hue, family, source } — 서버가 기억하는 색이 기준
+let myColor = store.get('color'); // { hue, slot, source, v, L } — 서버가 기억하는 색이 기준
+// 개선안(2차 피드백 1): 예전 얼굴 색 방식(청색 쏠림 버그)으로 받은 색은 한 번 버리고 얼굴을 다시 본다 (palette.js COLOR_V)
+if (myColor?.source === 'face' && myColor.v !== COLOR_V) { myColor = null; store.del('color'); }
 let myHex = null; // 서버가 정해 준 실제 색 (명도 포함)
 // 입력 방식 (= pointer.src): 'aim'(방향 센서, aim.js) | 'gyro'(자이로 엔진, P1) | 'touch' | 'cam'(뒷면 카메라, P2 실험)
 //   | 'fused'(자이로 + 카메라 융합, P3 T1). 'auto' = 기기 등급 판단으로 정한다 (P3 AH, capability.js)
@@ -181,7 +184,8 @@ function setMe(hex) {
   document.documentElement.style.setProperty('--me', hex);
   document.body.dataset.me = hex ? '1' : ''; // 개선안: 내 색이 정해지면 버튼의 '빛의 실'·바탕의 은은한 빛이 내 색으로
 }
-const previewHex = (c) => lchToHex(72, c.hue);
+// 개선안(2차): 미리 보기도 실제와 같은 밝기로 (서버가 정한 L이 있으면 그것, 없으면 팔레트의 밝기)
+const previewHex = (c) => lchToHex(Number.isFinite(c.L) ? c.L : paletteLightness(c.hue, PREVIEW_RANGE), c.hue);
 
 // ── 첫 화면 ──
 $('logo').innerHTML = logoSvg(96);
@@ -314,7 +318,7 @@ async function startFace() {
     }, faceAbort.signal);
     clearTimeout(skipTimer);
     markFunnel('faceMs');
-    setColor({ hue: res.hue, family: res.family, source: 'face' });
+    setColor({ hue: res.hue, slot: res.slot, source: 'face' }, res);
   } catch (e) {
     clearTimeout(skipTimer);
     if (e.name === 'AbortError') return;
@@ -326,7 +330,7 @@ async function startFace() {
 $('btn-skip').onclick = () => {
   faceAbort?.abort();
   const r = randomColor();
-  setColor({ hue: r.hue, family: r.family, source: 'random' });
+  setColor({ hue: r.hue, slot: r.slot, source: 'random' }, r);
 };
 
 function setFillLight(on) {
@@ -334,7 +338,7 @@ function setFillLight(on) {
   $('face-light').hidden = !on;
 }
 
-const familyKey = (c) => (c.source === 'random' ? 'familyRandom' : c.family === 'warm' ? 'familyWarm' : 'familyCool');
+const familyKey = (c) => (c.source === 'random' ? 'familyRandom' : 'familyFace');
 /** 언어를 바꿨을 때: data-i18n이 아닌 (코드가 넣은) 글을 다시 쓴다 */
 function refreshLangText() {
   if (myColor) {
@@ -343,16 +347,24 @@ function refreshLangText() {
     $('color-family').textContent = t(familyKey(myColor));
     if ($('me-name').textContent) $('me-name').textContent = name;
     if ($('done-name').textContent) $('done-name').textContent = name;
+    if (!$('why').hidden) renderWhy();
   }
   renderOv();
+  if (current === 'draw' && inputMode === 'touch') sizePad(); // '전체 보기'·안내 글
   if (lastQueuePos != null) $('queue-pos').textContent = t('queuePos', lastQueuePos);
   if (lastDone) {
     $('done-title').textContent = t(doneTitleKey(lastDone.reason));
     $('done-msg').textContent = lastDone.partners ? t('doneMsgOverlap', lastDone.partners) : t('doneMsgNone');
   }
 }
-function setColor(c) {
+/**
+ * @param c 저장·전송하는 색 { hue, slot, source } (얼굴 비율은 넣지 않는다)
+ * @param [res] 얼굴 결과 (이유 설명용 why·t). 메모리에만 두고 화면을 떠나면 버린다
+ */
+function setColor(c, res = null) {
+  c = { ...c, v: COLOR_V };
   myColor = c;
+  lastWhy = res && { why: res.why, t: res.t, slot: res.slot, source: c.source };
   store.set('color', c);
   account.accountEnabled() && account.saveColor(c);
   const hex = previewHex(c);
@@ -361,6 +373,7 @@ function setColor(c) {
   $('color-hex').textContent = hex.toUpperCase();
   $('color-family').textContent = t(familyKey(c));
   renderColorReveal(c, hex);
+  renderWhy();
   markFunnel('colorMs');
   show('color');
 }
@@ -376,11 +389,44 @@ function renderColorReveal(c, hex) {
   void card.offsetWidth; // 애니메이션 다시
   card.classList.add('reveal');
   const draw = () => {
-    const others = [lchToHex(72, (c.hue + 130) % 360), lchToHex(72, (c.hue + 220) % 360)];
+    // 다른 관객도 팔레트 색이므로, 색상환에서 멀리 떨어진 팔레트 색 둘과 섞어 보인다
+    const s0 = Number.isInteger(c.slot) ? c.slot : nearestSlot(c.hue);
+    const others = [4, 8].map((d) => { const h = paletteHue(s0 + d); return lchToHex(paletteLightness(h, PREVIEW_RANGE), h); });
     $('mix-rows').innerHTML = others.map((o) => `<div class="mix-row"><i style="background:${hex}"></i><span>+</span><i style="background:${o}"></i><span>=</span><i class="new" style="background:${mixOf(hex, o)}"></i></div>`).join('');
   };
   draw();
   if (!mixFn) loadMix().then(() => current === 'color' && draw());
+}
+
+// 개선안(2차 피드백 '색이 배정된 이유'): 얼굴 비율 6가지 → 평균과의 차이 → 합 → 13칸 중 한 칸
+let lastWhy = null;
+function renderWhy() {
+  const box = $('why');
+  const w = lastWhy;
+  box.hidden = !w || (w.source !== 'face' && w.source !== 'random');
+  if (box.hidden) return;
+  const name = colorName(paletteHue(w.slot), getLang());
+  $('why-strip').innerHTML = PALETTE.map(([h], i) => `<i class="${i === w.slot ? 'on' : ''}" style="background:${lchToHex(paletteLightness(h, PREVIEW_RANGE), h)}"></i>`).join('')
+    + (w.t != null ? `<b class="why-pin" style="left:${(w.t * 100).toFixed(1)}%"></b>` : '');
+  if (w.source === 'random') {
+    $('why-lead').textContent = t('whyRandom');
+    $('why-rows').innerHTML = '';
+    $('why-result').textContent = '';
+    $('why-note').textContent = '';
+    return;
+  }
+  $('why-lead').textContent = t('whyLead');
+  const big = [...w.why].sort((a, b) => b.share - a.share).slice(0, 2).map((x) => x.key);
+  $('why-rows').innerHTML = w.why.map((x) => {
+    const [label, lo, hi] = t(`why_${x.key}`).split('|');
+    const pos = 50 + Math.max(-2.5, Math.min(2.5, x.z)) * 18; // ±2.5 표준편차를 막대 양 끝(5%~95%)으로
+    const lvl = x.level < 0 ? lo : x.level > 0 ? hi : t('whyMid');
+    return `<div class="why-row${big.includes(x.key) ? ' big' : ''}"><span class="wf">${label}</span>`
+      + `<span class="wt"><i class="avg"></i><i class="dot" style="left:${pos.toFixed(1)}%"></i></span>`
+      + `<span class="wl">${lvl}${big.includes(x.key) ? `<em>${t('whyBig')}</em>` : ''}</span></div>`;
+  }).join('');
+  $('why-result').textContent = t('whyResult', w.slot + 1, PALETTE_SIZE, name);
+  $('why-note').textContent = t('whyNote');
 }
 $('btn-join').onclick = () => join();
 
@@ -557,8 +603,8 @@ document.addEventListener('visibilitychange', () => {
 
 // 한 사람에게 한 색: 서버가 기억하는 색이 기준이다. 다르면 서버 값으로 맞추고 기기에도 저장한다.
 function syncColor(status) {
-  if (status.hue == null || status.hue === myColor?.hue) return;
-  myColor = { ...myColor, hue: status.hue, family: status.family ?? myColor?.family };
+  if (status.hue == null || (status.hue === myColor?.hue && (!Number.isFinite(status.L) || status.L === myColor?.L))) return;
+  myColor = { ...myColor, hue: status.hue, family: status.family ?? myColor?.family, ...(Number.isFinite(status.L) && { L: status.L }) };
   store.set('color', myColor);
   if (current === 'intro') renderIntro();
 }
@@ -829,6 +875,8 @@ function enterDraw() {
   $('btn-recalib').hidden = CAM_ENGINES.includes(inputMode); // 카메라는 보정 단계가 없다 (융합은 FALLBACK에서만, renderFusionUi)
   if (inputMode !== 'gyro') hideChip();
   refreshDynamicText(); // 카메라 안내(renderCamHint)도
+  placeStatus();
+  renderToolState(); // 지우개였으면 붓 줄을 숨긴 채로 (안에서 터치 패드 크기도 맞춘다)
   if (inputMode === 'touch') sizePad();
   fitStyleRow();
   updateTimer();
@@ -908,10 +956,19 @@ function bindSeg(id, key) {
     if (!b) return;
     tool[key] = b.dataset[key];
     $(id).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-    $('hold').classList.toggle('eraser', tool.tool === 'eraser');
-    $('eraser-note').hidden = tool.tool !== 'eraser';
+    renderToolState();
     refreshDynamicText();
   });
+}
+// 개선안(2차 피드백): 지우개일 때는 붓 종류(붓·마커·크레용…) 줄을 숨긴다 (지우개에는 붓 종류가 없다). 굵기는 지우개 크기라 남긴다.
+function renderToolState() {
+  const erasing = tool.tool === 'eraser';
+  $('hold').classList.toggle('eraser', erasing);
+  $('eraser-note').hidden = !erasing;
+  $('style-seg').hidden = erasing;
+  document.querySelector('.tools').classList.toggle('erasing', erasing);
+  if (current === 'draw' && inputMode === 'touch') sizePad(); // 붓 줄이 빠진 만큼 패드가 커진다
+  if (!erasing) fitStyleRow();
 }
 bindSeg('tool-seg', 'tool');
 bindSeg('style-seg', 'style');
@@ -951,14 +1008,64 @@ hold.addEventListener('contextmenu', (e) => e.preventDefault());
 const pad = $('pad');
 const padHit = $('pad-hit');
 const padCtx = pad.getContext('2d');
+const padMap = $('pad-map');
+const padMapCv = $('pad-map-cv');
+const padMapCtx = padMapCv.getContext('2d');
 let touchPos = null;
 let touching = false;
-let trail = [];
+let trail = []; // 그림 영역 기준 0~1 좌표 (창을 옮겨도 선 자리가 맞게)
+// 개선안(2차 피드백 '터치 화면이 훨씬 커져야'): 크게 그리기 = 패드가 남은 높이를 모두 쓰고, 그림 영역의 한 부분(창)을 맡는다.
+// 창 높이 = 그림 영역 전체 높이, 창 너비 = 패드 비율만큼 (세로 폰에서 그림 영역의 약 1/3). 아래 띠(미니맵)를 밀어 창을 옮긴다.
+// '전체 보기'를 누르면 예전처럼 패드 = 그림 영역 전체(같은 비율). 고른 방식은 이 기기에 기억한다.
+let padZoom = store.get('padZoom') !== false;
+const view = { x0: 0, ww: 1, placed: false }; // 창 왼쪽 끝·너비 (그림 영역 너비 기준 0~1)
 function sizePad() {
-  const r = pad.getBoundingClientRect();
+  const area = $('touch-area');
+  area.classList.toggle('full', !padZoom);
+  let r = pad.getBoundingClientRect();
+  let ww = padZoom && r.height > 0 ? Math.min(1, r.width / r.height / (PW / PH)) : 1;
+  if (ww > 0.9) { // 패드가 이미 그림 영역만큼 넓으면(가로 폰 등) 창을 쓸 까닭이 없다
+    ww = 1;
+    area.classList.add('full');
+    r = pad.getBoundingClientRect();
+  }
+  area.classList.toggle('zoomed', ww < 1);
+  const center = view.placed ? view.x0 + view.ww / 2 : 0.5;
+  view.ww = ww;
+  view.x0 = Math.min(1 - ww, Math.max(0, center - ww / 2));
+  view.placed = true;
   pad.width = Math.round(r.width * devicePixelRatio);
   pad.height = Math.round(r.height * devicePixelRatio);
+  const m = padMap.getBoundingClientRect();
+  padMapCv.width = Math.round(m.width * devicePixelRatio);
+  padMapCv.height = Math.round(m.height * devicePixelRatio);
+  $('pad-zoom').textContent = t(padZoom ? 'padWhole' : 'padZoom');
+  $('pad-zoom').setAttribute('aria-label', t(padZoom ? 'padWholeAria' : 'padZoomAria'));
+  $('pad-zoom').hidden = padZoom && ww === 1; // 크게 그릴 자리가 없으면(가로 폰 등) 버튼을 숨긴다
+  $('touch-hint').textContent = t('touchHint');
+  renderPadWin();
+  // 처음 크게 그리기를 쓰는 기기: 아래 띠를 밀어 옮긴다는 안내를 한 번
+  if (ww < 1 && !store.get('padHintShown')) { store.set('padHintShown', true); notice('touchHintZoom', 5000); }
 }
+/** 터치 모드: 겹침 현황·지우개 안내를 패드 위(가운데 위)에 얹어 패드가 그만큼 커지게. 다른 모드는 원래 자리 */
+function placeStatus() {
+  const st = $('draw-status');
+  const onPad = current === 'draw' && inputMode === 'touch';
+  if (onPad && st.parentElement !== padHit) padHit.appendChild(st);
+  else if (!onPad && st.parentElement === padHit) $('touch-area').parentElement.insertBefore(st, $('aim-area'));
+  st.classList.toggle('on-pad', onPad);
+}
+function renderPadWin() {
+  const w = $('pad-win');
+  w.style.left = `${view.x0 * 100}%`;
+  w.style.width = `${view.ww * 100}%`;
+  padMap.setAttribute('aria-valuenow', String(Math.round((view.x0 / Math.max(1e-6, 1 - view.ww)) * 100)));
+}
+$('pad-zoom').onclick = () => {
+  padZoom = !padZoom;
+  store.set('padZoom', padZoom);
+  sizePad();
+};
 addEventListener('resize', () => {
   if (current !== 'draw') return;
   if (inputMode === 'touch') sizePad();
@@ -966,8 +1073,33 @@ addEventListener('resize', () => {
 });
 const padPoint = (e) => {
   const r = pad.getBoundingClientRect();
-  return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  const u = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  return { x: view.x0 + u * view.ww, y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
 };
+// 미니맵: 누른 자리로 창 가운데를 옮기고, 끌면 따라간다. 큰 화면의 내 커서도 창 가운데로 옮겨 '어디를 그리는지' 보이게
+let mapPointer = null;
+function moveWindowTo(e) {
+  const r = padMap.getBoundingClientRect();
+  const cx = (e.clientX - r.left) / r.width;
+  view.x0 = Math.min(1 - view.ww, Math.max(0, cx - view.ww / 2));
+  renderPadWin();
+  if (!touching) touchPos = { x: view.x0 + view.ww / 2, y: touchPos?.y ?? 0.5 };
+}
+padMap.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  mapPointer = e.pointerId;
+  padMap.setPointerCapture(e.pointerId);
+  moveWindowTo(e);
+});
+padMap.addEventListener('pointermove', (e) => { if (e.pointerId === mapPointer) moveWindowTo(e); });
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) padMap.addEventListener(ev, (e) => { if (e.pointerId === mapPointer) mapPointer = null; });
+padMap.addEventListener('keydown', (e) => { // 키보드·보조 기기: 왼쪽·오른쪽 화살표로 창의 절반씩
+  const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+  if (!d) return;
+  e.preventDefault();
+  view.x0 = Math.min(1 - view.ww, Math.max(0, view.x0 + (d * view.ww) / 2));
+  renderPadWin();
+});
 // 한 손가락만 따라간다: 두 번째 손가락이 닿아도 선이 손가락 사이로 건너뛰지 않고, 그 손가락을 떼도 그리기가 끊기지 않는다
 let padPointer = null;
 padHit.addEventListener('pointerdown', (e) => {
@@ -1005,19 +1137,35 @@ function drawTrail(now) {
   const w = pad.width, h = pad.height;
   padCtx.clearRect(0, 0, w, h);
   trail = trail.filter((p) => now - p.t < 2500);
-  padCtx.lineCap = padCtx.lineJoin = 'round';
-  padCtx.lineWidth = ({ s: 3, m: 6, l: 11 })[tool.width] * devicePixelRatio;
+  // 패드: 창 안의 선만 (창 기준 좌표로). 굵기는 그림 영역에 그려지는 굵기와 같은 비율로 (크게 그리면 굵게 보인다)
+  const lw = ({ s: 3, m: 6, l: 11 })[tool.width] * devicePixelRatio / view.ww ** 0.5;
+  strokeTrail(padCtx, now, (p) => [((p.x - view.x0) / view.ww) * w, p.y * h], lw);
+  if (view.ww < 1) { // 미니맵: 그림 영역 전체에 내 최근 선
+    const mw = padMapCv.width, mh = padMapCv.height;
+    padMapCtx.clearRect(0, 0, mw, mh);
+    strokeTrail(padMapCtx, now, (p) => [p.x * mw, p.y * mh], 2 * devicePixelRatio);
+    if (touchPos) {
+      padMapCtx.fillStyle = myHex || '#888';
+      padMapCtx.beginPath();
+      padMapCtx.arc(touchPos.x * mw, touchPos.y * mh, 3 * devicePixelRatio, 0, Math.PI * 2);
+      padMapCtx.fill();
+    }
+  }
+}
+function strokeTrail(ctx, now, xy, lw) {
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = tool.tool === 'eraser' ? '#999' : myHex;
   for (let i = 1; i < trail.length; i++) {
     const a = trail[i - 1], b = trail[i];
     if (b.start) continue;
-    padCtx.globalAlpha = Math.max(0, 1 - (now - b.t) / 2500);
-    padCtx.strokeStyle = tool.tool === 'eraser' ? '#999' : myHex;
-    padCtx.beginPath();
-    padCtx.moveTo(a.x * w, a.y * h);
-    padCtx.lineTo(b.x * w, b.y * h);
-    padCtx.stroke();
+    ctx.globalAlpha = Math.max(0, 1 - (now - b.t) / 2500);
+    ctx.beginPath();
+    ctx.moveTo(...xy(a));
+    ctx.lineTo(...xy(b));
+    ctx.stroke();
   }
-  padCtx.globalAlpha = 1;
+  ctx.globalAlpha = 1;
 }
 
 // 좌표 전송 루프 (P1): 그리는 중 최대 sendHzDraw(30)회/초, 겨누는 중(누르지 않음) 최대 sendHzAim(30)회/초.

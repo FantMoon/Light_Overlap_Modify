@@ -91,6 +91,15 @@
         <div class="muted small"><span id="color-hex" class="hex-sm"></span> · <span id="color-family"></span></div>
       </div>
     </div>
+    <!-- 개선안(2차): 이 색이 나온 이유 — 얼굴 비율 6가지가 평균과 얼마나 다른지, 그 합이 13칸 중 어디를 가리켰는지 (값은 저장하지 않음) -->
+    <div id="why" class="why card" hidden>
+      <b data-i18n="whyTitle"></b>
+      <p id="why-lead" class="muted small"></p>
+      <div id="why-rows" class="why-rows"></div>
+      <div id="why-strip" class="why-strip" aria-hidden="true"></div>
+      <p id="why-result" class="why-result"></p>
+      <p id="why-note" class="muted small"></p>
+    </div>
     <div class="explain card">
       <div class="ex-row"><span class="ex-ico hue"></span><div><b data-i18n="exHueTitle"></b><p data-i18n="exHueDesc"></p></div></div>
       <div class="ex-row"><span class="ex-ico light"></span><div><b data-i18n="exLightTitle"></b><p data-i18n="exLightDesc"></p></div></div>
@@ -217,9 +226,12 @@
         <button data-width="l" aria-label="L"><i style="--d:20px"></i></button>
       </div>
     </div>
-    <p id="eraser-note" class="small muted center" hidden data-i18n="eraserNote"></p>
-    <!-- 개선안: 겹침 현황 (아직 없으면 '다른 색 위에 겹쳐 보세요') -->
-    <div id="ov-chip" class="ov-chip"><span id="ov-dots" class="ov-dots"></span><span id="ov-text"></span></div>
+    <!-- 지우개 안내 / 겹침 현황 (둘 중 하나). 터치 모드에서는 패드 위에 얹는다 (phone.js placeStatus) -->
+    <div id="draw-status" class="draw-status">
+      <p id="eraser-note" class="small muted center" hidden data-i18n="eraserNote"></p>
+      <!-- 개선안: 겹침 현황 (아직 없으면 '다른 색 위에 겹쳐 보세요') -->
+      <div id="ov-chip" class="ov-chip"><span id="ov-dots" class="ov-dots"></span><span id="ov-text"></span></div>
+    </div>
 
     <div id="aim-area" class="aim-area">
       <button id="gyro-chip" class="warn-chip" hidden></button>
@@ -233,7 +245,12 @@
     </div>
     <div id="touch-area" class="touch-area" hidden>
       <div id="pad-hit" class="pad-hit"><canvas id="pad" class="pad"></canvas></div>
-      <p class="small muted center" data-i18n="touchHint"></p>
+      <!-- 개선안(2차): 크게 그리기 — 아래 띠 = 그림 영역 전체, 밝은 네모 = 지금 패드가 맡은 부분 (밀어서 옮김) -->
+      <div class="pad-nav">
+        <div id="pad-map" class="pad-map" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-i18n-aria="padMapAria"><canvas id="pad-map-cv"></canvas><i id="pad-win" class="pad-win"></i></div>
+        <p id="touch-hint" class="small muted touch-hint"></p>
+        <button id="pad-zoom" class="ghost pad-zoom" aria-pressed="true"></button>
+      </div>
     </div>
 
     <button id="btn-mode" class="ghost mode-btn"></button>

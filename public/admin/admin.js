@@ -6,6 +6,7 @@ import { mountMeasure } from './measure.js';
 import { mountBoard } from './board.js';
 import { mountTuning } from './tuning.js';
 import { mountSiteCheck } from './sitecheck.js';
+import { mountStrokePick } from './strokepick.js';
 const $ = (id) => document.getElementById(id);
 const short = (id) => id.slice(0, 8);
 const fmtMs = (ms) => (ms == null ? '∞ (작가)' : `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`);
@@ -273,7 +274,8 @@ function drawChart(log, th) {
 
 // 스냅샷 미리보기 (10초마다). 운영자 비밀번호를 key로 붙여야 받을 수 있다.
 // P4 AR-2: 스냅샷이 없으면(404) 깨진 그림 대신 '표시 화면이 연결되면 나타나요'
-$('preview').onload = () => { $('preview').hidden = false; $('preview-empty').hidden = true; };
+$('preview').addEventListener('load', () => { $('preview').hidden = false; $('preview-empty').hidden = true; });
+mountStrokePick(ctx, { img: $('preview'), overlay: $('pick-ov'), panel: $('pick-panel') }); // 개선안(2차): 특정 획만 골라 지우기
 $('preview').onerror = () => { $('preview').hidden = true; $('preview-empty').hidden = false; };
 const refreshPreview = () => {
   const key = sessionStorage.getItem('gyeopbit.admin');

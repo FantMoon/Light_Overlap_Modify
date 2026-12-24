@@ -9,6 +9,7 @@
 //
 // 바깥으로 나가는 알림은 모두 emit(type, payload, clientId?) 하나로 보낸다.
 import { lchToHex } from '../public/shared/color.js';
+import { paletteLightness, COLOR_V } from '../public/shared/palette.js';
 import { LAYOUT_VERSION } from './layout.js';
 import { createRing, summarize } from '../public/shared/latency.js';
 import { cleanDeviceName } from '../public/shared/devicetest.js';
@@ -294,7 +295,7 @@ export class Gallery {
     }
     // 대기·idle이어도 이미 정해진 색이 있으면 알려 준다 (폰은 서버 값을 기준으로 맞춘다).
     const c = this.colors.get(clientId);
-    const color = c ? { hue: c.hue, family: c.family, ...(Number.isInteger(c.no) && { no: c.no }) } : {};
+    const color = c ? { hue: c.hue, family: c.family, ...(Number.isInteger(c.no) && { no: c.no }), ...(Number.isFinite(c.L) && { L: c.L }) } : {};
     const qi = this.queue.findIndex((q) => q.clientId === clientId);
     if (qi >= 0) return { state: 'queued', position: qi + 1, queueLength: this.queue.length, ...color };
     // P5 AY-2: 새 참여를 멈췄으면 paused (폰은 '잠시 참여를 멈췄어요' 한 줄). 멈추지 않았으면 P4와 같은 모양
@@ -312,9 +313,17 @@ export class Gallery {
   }
 
   /** 이 사람의 색. 처음이면 msg로 정해 저장하고, 이미 있으면 msg를 무시한다. 거절하면 { error }. */
-  colorFor(clientId, { hue, family, source, debugToken } = {}) {
+  colorFor(clientId, { hue, family, source, debugToken, v } = {}) {
     const saved = this.colors.get(clientId);
-    if (saved) return saved;
+    if (saved) {
+      // 개선안(2차 피드백 1): 예전 얼굴 색 방식(청색 쏠림 버그)으로 정해진 색은 새 방식 얼굴 색이 오면 한 번만 바꾼다.
+      // 관객 번호·처음 온 시각은 그대로, 밝기는 새 색상으로 다시 정함. 그 뒤로는 다시 바뀌지 않는다 (같은 기기 = 같은 색)
+      if (saved.source === 'face' && saved.v !== COLOR_V && source === 'face' && Number(v) === COLOR_V && hue !== '' && Number.isFinite(Number(hue))) {
+        Object.assign(saved, { hue: normHue(hue), family: null, v: COLOR_V });
+        delete saved.L;
+      }
+      return saved;
+    }
     // 색상 직접 지정(테스트·시연용)은 운영자가 정한 디버그 토큰이 있을 때만
     if (source === 'test' && !(this.cfg.debugToken && debugToken === this.cfg.debugToken)) return { error: 'debug-only' };
     // 한 번 저장하면 바뀌지 않으므로 잘못된 값은 저장하지 않는다.
@@ -325,6 +334,7 @@ export class Gallery {
       source: typeof source === 'string' ? source.slice(0, 16) : null,
       firstAt: this.now(),
       no: ++this.visitorSeq, // 개선안: 관객 번호. 색처럼 한 번 정해지면 바뀌지 않는다
+      ...(Number(v) === COLOR_V && { v: COLOR_V }),
     };
     this.colors.set(clientId, color);
     return color;
@@ -350,10 +360,17 @@ export class Gallery {
     return this.statusOf(clientId);
   }
 
-  /** 명도는 참여 시점의 캔버스 상태(모드)로 정한다. 색상(hue)은 얼굴로 고정. */
-  pickLightness() {
-    const [lo, hi] = this.mode === 'recovery' ? this.cfg.lightnessRecovery : this.cfg.lightnessBasic;
-    return Math.round(lo + (hi - lo) * this.random());
+  /**
+   * 명도(L). 개선안(2차 피드백 '같은 기기면 늘 같은 색'): 예전에는 참여할 때마다 범위 안에서 무작위로 골라
+   * 같은 사람도 참여마다 밝기가 달랐다. 이제는 처음 참여할 때 한 번 정해 색 기록(colors)에 같이 저장한다.
+   * 처음 값은 그때 캔버스 상태(기본/회복)의 범위 안에서 팔레트 색마다 정한 위치 (palette.js) → 같은 얼굴이면 같은 밝기.
+   */
+  lightnessFor(clientId, hue) {
+    const c = this.colors.get(clientId);
+    if (c && Number.isFinite(c.L)) return c.L;
+    const L = paletteLightness(hue, this.mode === 'recovery' ? this.cfg.lightnessRecovery : this.cfg.lightnessBasic);
+    if (c) c.L = L;
+    return L;
   }
 
   /** 관객 번호 (예전 색 기록에는 번호가 없으므로 처음 참여할 때 매김) */
@@ -365,7 +382,7 @@ export class Gallery {
   }
 
   activate(entry) {
-    const L = this.pickLightness();
+    const L = this.lightnessFor(entry.clientId, entry.hue);
     const now = this.now();
     const p = {
       no: this.numberOf(entry.clientId),
@@ -1190,6 +1207,46 @@ export class Gallery {
     return mine.length;
   }
 
+  /**
+   * 개선안(2차 피드백 '특정 획만 골라 지우기'): 운영자 획 고르기 — 메모리의 획(그리는 중·마른 획) 가운데
+   * 상자 [x0,y0,x1,y1](그림 영역 px)를 지나가는 것. 위에 그려진(나중) 것부터. 디스크에만 있는 획은 app.js가 canvas에서 더 찾는다.
+   */
+  strokesInBox(box) {
+    const out = [];
+    const pick = (id) => {
+      const st = this.strokes.get(id);
+      if (st && !st.test && st.points?.length && strokeTouchesBox(st, box, this.cfg.canvasW, this.cfg.canvasH)) out.push(st);
+    };
+    for (let i = this.wetOrder.length - 1; i >= 0; i--) pick(this.wetOrder[i]);
+    for (let i = this.dryOrder.length - 1; i >= 0; i--) pick(this.dryOrder[i]);
+    return out;
+  }
+
+  /**
+   * 운영자: 메모리에 있는 획 하나를 지운다 (그리는 중이든 마른 획이든). 없으면 null (디스크에만 있는 획은 app.js가 canvas로).
+   * 젖은 획은 strokes:remove로 바로 지운다. 마른 획의 기록·구운 층·표시 화면 그림은 app.js가 여러 획을 모아 한 번에 고친다.
+   */
+  deleteStroke(id) {
+    const st = this.strokes.get(id);
+    if (!st || st.test) return null;
+    const p = this.participants.get(st.clientId);
+    if (p?.current === id) { this.endStroke(p); p.current = null; }
+    this.strokes.delete(id);
+    if (st.dry) {
+      this.dryOrder = this.dryOrder.filter((x) => x !== id);
+      this.dryTotal = Math.max(0, this.dryTotal - 1);
+    } else {
+      this.wetOrder = this.wetOrder.filter((x) => x !== id);
+    }
+    this.wetVersion++;
+    this.unmarkOverlap(st.clientId, [st]);
+    const r = this.recent.get(st.clientId);
+    if (r) r.strokeCount = Math.max(0, r.strokeCount - 1);
+    if (!st.dry) this.emit('strokes:remove', { ids: [id] });
+    this.emitState();
+    return st; // 기록 파일·구운 층·표시 화면 그림(마른 획)은 부르는 쪽(app.js deleteStrokes)이 한 번에
+  }
+
   /** 표시 화면 커서 목록. 보정 중인 사람은 커서 대신 보정 링을 보이므로 뺀다. t = 보낸 쪽 시각 (있을 때만) */
   cursors() {
     return [...this.participants.values()]
@@ -1301,6 +1358,30 @@ export class Gallery {
 }
 
 /** 점(px,py)과 정규화 좌표 폴리라인 사이의 최소 거리(px) */
+/** 획이 상자 [x0,y0,x1,y1](px)를 지나가는가: 점이 상자 안이거나, 선분이 상자 가운데에서 (굵기/2 + 상자 반지름) 안 */
+export function strokeTouchesBox(st, box, W, H) {
+  const [x0, y0, x1, y1] = box;
+  const r = (st.width || 18) / 2;
+  for (const p of st.points) {
+    const x = p[0] * W, y = p[1] * H;
+    if (x >= x0 - r && x <= x1 + r && y >= y0 - r && y <= y1 + r) return true;
+  }
+  // 점 사이가 먼 긴 선분이 상자를 가로지르는 경우
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, half = Math.hypot(x1 - x0, y1 - y0) / 2;
+  return distToPolyline(cx, cy, st.points, W, H) <= r + half * 0.5;
+}
+
+/** 획의 점 중 상자 안 비율 (0~1). 운영자 영역 고르기에서 '통째로 안에 든 획'을 미리 골라 두는 데 쓴다 */
+export function insideShare(st, box, W, H) {
+  if (!st.points?.length) return 0;
+  let k = 0;
+  for (const p of st.points) {
+    const x = p[0] * W, y = p[1] * H;
+    if (x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]) k++;
+  }
+  return k / st.points.length;
+}
+
 export function distToPolyline(px, py, pts, W, H) {
   let best = Infinity;
   for (let i = 0; i < pts.length; i++) {

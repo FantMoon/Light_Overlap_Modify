@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LAYOUT_VERSION } from './layout.js';
+import { strokeReach, BOX_VERSION } from '../public/shared/brushreach.js';
 
 export const STATE_VERSION = 3;
 const LOG_RE = /^strokes-(\d{4}-\d{2}-\d{2})\.jsonl$/;
@@ -27,9 +28,9 @@ const N_RE = /^\{"n":(\d+),/;
 const pad9 = (n) => String(n).padStart(9, '0');
 const stampNow = () => new Date().toISOString().replace(/[:.]/g, '-');
 
-/** 획이 덮는 그림 영역 px 상자 [x0, y0, x1, y1] (렌더러 선분 상자와 같은 여유: 반지름 + 3px) */
+/** 획이 덮는 그림 영역 px 상자 [x0, y0, x1, y1] (렌더러 선분 상자와 같은 여유: 붓이 닿는 거리 + 3px. 번짐·스프레이는 반지름보다 넓다) */
 export function strokeBox(s, W, H) {
-  const pad = (Number(s.width) || 0) / 2 + 3;
+  const pad = strokeReach(s.style, s.width) + 3;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of s.points || []) {
     const x = p[0] * W, y = p[1] * H;
@@ -111,7 +112,7 @@ export function createCanvasLog(cfg, { store, now = Date.now }) {
   const st = { lastAppendAt: null, lastSaveAt: null, lastBakeAt: null, appendError: null, saveError: null, wetSavedAt: null };
 
   const freshState = (head = 0) => ({
-    version: STATE_VERSION, layoutVersion: LAYOUT_VERSION, savedAt: null, mode: 'basic', colors: [],
+    version: STATE_VERSION, layoutVersion: LAYOUT_VERSION, boxVersion: BOX_VERSION, savedAt: null, mode: 'basic', colors: [],
     head, floor: head, epoch: 1, delCount: 0, bakes: [], // floor: 이 번호까지는 지금 캔버스에 없음 ('캔버스 초기화' 앞)
   });
 
@@ -175,6 +176,37 @@ export function createCanvasLog(cfg, { store, now = Date.now }) {
       }
     }
     return true;
+  }
+
+  /**
+   * 획 상자 목록(index.jsonl)을 기록 파일 전체에서 다시 만든다 (BOX_VERSION이 바뀐 뒤 처음 켤 때 한 번).
+   * 예전 상자는 번짐 획의 넓은 번짐을 덮지 못해, 지운 뒤 상자 밖에 번짐 자국이 남을 수 있었다. 끝나면 가장 큰 번호를 돌려준다
+   */
+  function rebuildIndex() {
+    const before = readBytes;
+    let max = 0;
+    const byClient = new Map();
+    readLinesSync(null, (line) => {
+      const m = N_RE.exec(line);
+      const n = m ? Number(m[1]) : NaN;
+      if (!Number.isFinite(n) || boxes.has(n)) return;
+      let s;
+      try { s = JSON.parse(line); } catch { return; }
+      const box = strokeBox(s, W, H);
+      indexAdd(s.clientId, n, box);
+      if (!byClient.has(s.clientId)) byClient.set(s.clientId, []);
+      byClient.get(s.clientId).push([n, ...box]);
+      if (n > max) max = n;
+    });
+    readBytes = before; // 시작 측정(구운 층 뒤만 읽는지)에는 넣지 않는다: 이 한 번만 전체를 읽는다
+    try {
+      writeAtomic(indexFile, [...byClient].map(([c, s]) => JSON.stringify({ c, s }) + '\n').join(''));
+      state.boxVersion = BOX_VERSION; // 다음 saveState 때 저장
+      console.log(`[canvas] 획 상자 목록을 다시 만듦 (${boxes.size}개, 붓이 닿는 거리 반영)`);
+    } catch (e) {
+      console.warn(`[canvas] ⚠ 획 상자 목록을 다시 쓰지 못함 (${e.message}). 다음에 켤 때 다시 함`);
+    }
+    return max;
   }
 
   /** 이전 형식(version 2 이하) → 기록 파일로 한 번만. 원본은 archive/에 그대로 */
@@ -245,7 +277,7 @@ export function createCanvasLog(cfg, { store, now = Date.now }) {
     let migrated = null;
     let migratedRecs = null;
     const r = readState();
-    if (r.state) state = { ...freshState(), ...r.state };
+    if (r.state) state = { ...freshState(), boxVersion: 1, ...r.state }; // boxVersion이 없는 저장 상태 = 예전 상자 (다시 만듦)
     else if (r.legacy || (!listLogs().length && store.load)) {
       // 이전 형식: current.json(version 2) 또는 그 백업. store.load가 이전 파일 이름·화면 구조 이전까지 맡는다
       let data = r.legacy ?? null;
@@ -268,9 +300,11 @@ export function createCanvasLog(cfg, { store, now = Date.now }) {
     state.delCount = delLines.length;
     // 획 상자 목록 (index.jsonl)
     let indexMax = 0;
-    for (const e of store.readJsonlFile(indexFile)) {
-      for (const [n, ...b] of e.s || []) { indexAdd(e.c, n, b); if (n > indexMax) indexMax = n; }
-    }
+    if ((state.boxVersion ?? 1) === BOX_VERSION) {
+      for (const e of store.readJsonlFile(indexFile)) {
+        for (const [n, ...b] of e.s || []) { indexAdd(e.c, n, b); if (n > indexMax) indexMax = n; }
+      }
+    } else indexMax = rebuildIndex(); // 상자 여유가 바뀜 (번짐이 넓어짐): 기록 파일에서 한 번 다시 만든다
     // 구운 층: 파일이 있고, 그 뒤 삭제가 그 안 획을 건드리지 않은 것만
     const valid = [];
     for (const b of (state.bakes || []).slice().sort((a, b2) => a.n - b2.n)) {
@@ -432,8 +466,24 @@ export function createCanvasLog(cfg, { store, now = Date.now }) {
     const disk = (owners.get(clientId) || []).filter((n) => !deleted.has(n) && !memNs.has(n));
     const ns = [...disk, ...memNs].sort((a, b) => a - b);
     const ids = [...memDry.map((s) => s.id), ...wetIds];
+    return applyDelete({ clientId, ns, ids, disk: disk.length, wet: wetIds.length });
+  }
+
+  /**
+   * 개선안(2차 피드백): 운영자가 고른 획만 지운다 (건전하지 않은 그림 하나만 지울 때). 사람 단위 삭제(deleteUser)와 같은 기록·처리.
+   * @param {{ ns?: number[], ids?: string[], clientId?: string|null, wet?: number, mem?: number[] }} q
+   *   ns = 지울 마른 획 번호, ids = 그 획들의 id와 젖은 획 id, wet = 그중 젖은 획 수, mem = ns 중 메모리에 있던 번호
+   */
+  function deleteStrokes({ ns = [], ids = [], clientId = null, wet = 0, mem = [] } = {}) {
+    const floor = state.floor ?? 0;
+    const memSet = new Set(mem);
+    ns = [...new Set(ns)].filter((n) => Number.isInteger(n) && n > floor && n <= state.head && !deleted.has(n) && (boxes.has(n) || memSet.has(n))).sort((a, b) => a - b);
+    return applyDelete({ clientId, ns, ids: [...new Set(ids)], disk: ns.filter((n) => !memSet.has(n)).length, wet, kind: 'strokes' });
+  }
+
+  function applyDelete({ clientId, ns, ids, disk, wet, kind }) {
     if (!ns.length && !ids.length) return { count: 0, ns: [], boxes: [], invalidated: [] };
-    const rec = { t: now(), clientId, ns, ids };
+    const rec = { t: now(), clientId, ns, ids, ...(kind && { kind }) };
     fs.appendFileSync(deletedFile, JSON.stringify(rec) + '\n'); // 실패하면 예외 → 부르는 쪽이 알림
     for (const n of ns) deleted.add(n);
     for (const id of ids) deletedIds.add(id);
@@ -452,7 +502,15 @@ export function createCanvasLog(cfg, { store, now = Date.now }) {
     }
     saveState();
     const bx = ns.map((n) => boxes.get(n)).filter(Boolean);
-    return { count: ns.length + wetIds.length, dry: ns.length, disk: disk.length, ns, boxes: mergeBoxes(bx), invalidated: invalid.map((b) => b.n) };
+    return { count: ns.length + wet, dry: ns.length, disk, ns, boxes: mergeBoxes(bx), invalidated: invalid.map((b) => b.n) };
+  }
+
+  /** 운영자 획 고르기: 상자 [x0,y0,x1,y1](그림 영역 px)와 겹치는 마른 획 번호 (지운 것·초기화 앞 뺌). 나중에 그린 것부터 */
+  function strokesIn(box, limit = 300) {
+    const floor = state.floor ?? 0;
+    const out = [];
+    for (const [n, b] of boxes) if (n > floor && !deleted.has(n) && boxHit(b, box)) out.push(n);
+    return out.sort((a, b) => b - a).slice(0, limit);
   }
 
   // ── 구운 층 ──
@@ -628,7 +686,7 @@ export function createCanvasLog(cfg, { store, now = Date.now }) {
   }
 
   return {
-    open, append, writeWet, saveState, deleteUser, acceptBake, wantBake, fullInfo, streamRange, reset, status, latestBake, trimTo,
+    open, append, writeWet, saveState, deleteUser, deleteStrokes, strokesIn, acceptBake, wantBake, fullInfo, streamRange, reset, status, latestBake, trimTo,
     /** 마지막 구운 층 { n, url } (없으면 null) */
     bakeRef: () => bakeInfo(latestBake()),
     bakePath: (n) => { const b = state.bakes.find((x) => x.n === Number(n)); return b ? path.join(dir, b.file) : null; },

@@ -258,6 +258,23 @@ body.fill-light .face-wrap { filter: drop-shadow(0 0 40px #fff); }
 .ex-ico.hue { background: conic-gradient(#ff5d7a, #ffb340, #e6e04a, #4cd38a, #3ac0d8, #5d7cff, #b06cff, #ff5d7a);
   -webkit-mask: radial-gradient(circle, transparent 38%, #000 40%); mask: radial-gradient(circle, transparent 38%, #000 40%); }
 .ex-ico.light { background: linear-gradient(90deg, #2b2b38, color-mix(in srgb, var(--me) 80%, #fff), #fff); box-shadow: inset 0 0 0 1px var(--line); }
+/* 개선안(2차): 이 색이 나온 이유 — 비율마다 '평균' 눈금과 내 위치(점), 아래에 팔레트 13칸과 가리킨 자리 */
+.why { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.why > b { font-size: 15px; }
+.why-rows { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.why-row { display: grid; grid-template-columns: minmax(0, 7.4em) minmax(40px, 1fr) minmax(0, 6.4em); align-items: center; gap: 10px; font-size: 13px; line-height: 1.25; }
+.why-row .wf { color: var(--ink); }
+.why-row.big .wf { font-weight: 700; }
+.wt { position: relative; height: 6px; border-radius: 3px; background: linear-gradient(90deg, rgba(28, 27, 33, .07), rgba(28, 27, 33, .16) 50%, rgba(28, 27, 33, .07)); }
+.wt .avg { position: absolute; left: 50%; top: -4px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; background: rgba(28, 27, 33, .3); }
+.wt .dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--me); box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0, 0, 0, .25); }
+.why-row .wl { color: var(--muted); text-align: right; }
+.why-row .wl em { display: block; font-style: normal; font-size: 11px; font-weight: 700; color: var(--ink); }
+.why-strip { position: relative; display: flex; gap: 3px; height: 20px; margin: 10px 0 2px; }
+.why-strip i { flex: 1; border-radius: 5px; opacity: .5; }
+.why-strip i.on { opacity: 1; transform: scaleY(1.4); box-shadow: 0 0 0 2px #fff, 0 2px 8px rgba(0, 0, 0, .2); }
+.why-pin { position: absolute; top: -13px; margin-left: -6px; border: 6px solid transparent; border-top-color: var(--ink); }
+.why-result { font-size: 14px; font-weight: 600; line-height: 1.45; }
 .mix-demo { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .mix-demo p { margin: 0; }
 .mix-rows { display: flex; flex-direction: column; gap: 8px; }
@@ -368,6 +385,36 @@ body[data-screen="draw"] #inapp { display: none; }
 .ov-chip.nudge { animation: ov-nudge 1.2s ease-in-out 3; border-style: solid; border-color: var(--violet); color: var(--ink); }
 @keyframes ov-nudge { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--violet) 25%, transparent); transform: scale(1.03); } }
 
+/* 개선안(2차): 터치 패드 크게 — 남은 높이를 모두 쓰고(크게 그리기), 아래 띠로 그릴 곳을 옮긴다. '전체 보기'면 예전 모양(.full) */
+.touch-area { flex: 1 1 0; min-height: 0; }
+.touch-area .pad-hit { position: relative; flex: 1 1 0; min-height: 120px; }
+.touch-area .pad { position: absolute; left: 10px; top: 10px; width: calc(100% - 20px); height: calc(100% - 20px); aspect-ratio: auto; } /* 캔버스는 inset만으로 늘어나지 않는다 */
+.touch-area.full { justify-content: center; }
+.touch-area.full .pad-hit { flex: 0 0 auto; min-height: 0; }
+.touch-area.full .pad { position: static; width: 100%; aspect-ratio: var(--paint-aspect, 1920 / 800); }
+.pad-nav { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.pad-map { position: relative; flex: 1 1 auto; height: 44px; border-radius: 12px; background: #f6f2ea; touch-action: none; cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(28, 27, 33, .12); -webkit-touch-callout: none; }
+.pad-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; pointer-events: none; }
+.pad-win { position: absolute; top: 3px; bottom: 3px; border-radius: 9px; background: rgba(255, 255, 255, .5); pointer-events: none;
+  box-shadow: 0 0 0 2px var(--ink), 0 2px 8px rgba(0, 0, 0, .15); }
+.pad-map:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+.pad-win::before, .pad-win::after { content: '‹'; position: absolute; top: 50%; left: 4px; transform: translateY(-52%); font-size: 18px; line-height: 1; color: var(--ink); opacity: .55; }
+.pad-win::after { content: '›'; left: auto; right: 4px; }
+.touch-hint { flex: 1 1 auto; margin: 0; line-height: 1.3; }
+.touch-area:not(.zoomed) .pad-map { display: none; }
+.touch-area.zoomed .touch-hint { display: none; }
+.pad-zoom { flex: none; width: auto; min-width: 64px; min-height: 44px; padding: 0 14px; font-size: 14px; white-space: nowrap; }
+/* 터치 모드: 겹침 현황·지우개 안내는 패드 위 가운데 위에 작게 얹는다 (손가락은 그대로 패드로) */
+.draw-status { display: flex; flex-direction: column; min-height: 36px; } /* 예전처럼 아주 작은 화면에서는 칩 높이(36px)까지 줄어들 수 있게 */
+.draw-status:not(.on-pad) > * { flex-shrink: 1; }
+.draw-status.on-pad { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); z-index: 1; pointer-events: none;
+  width: max-content; max-width: calc(100% - 36px); opacity: .9; }
+.draw-status.on-pad .ov-chip, .draw-status.on-pad #eraser-note { min-height: 30px; padding: 4px 12px; font-size: 12px; }
+.draw-status.on-pad .ov-dots i { width: 13px; height: 13px; }
+/* 지우개: 붓 종류 줄이 빠진다 (phone.js renderToolState) */
+.tools.erasing #style-seg { display: none; }
+
 /* 누르는 동안 그리기: 남은 높이에 맞춰 원 크기를 정한다 (최소 132px, 최대 250px) */
 .aim-area { gap: 10px; justify-content: safe center; }
 .aim-actions { flex-wrap: nowrap; width: 100%; }
@@ -422,7 +469,7 @@ body[data-screen="draw"] #inapp { display: none; }
   }
   .draw-head { grid-area: head; margin-top: 0; }
   .tools { grid-area: tools; }
-  #eraser-note, .ov-chip { grid-area: chip; align-self: start; } /* 지우개 안내는 겹침 칩 자리에 (둘 중 하나만 보임) */
+  .draw-status { grid-area: chip; align-self: start; } /* 지우개 안내는 겹침 칩 자리에 (둘 중 하나만 보임) */
   .aim-area, .touch-area { grid-area: main; min-height: 0; padding-top: 40px; /* 오른쪽 위 언어 버튼 아래부터 */ }
   .touch-area { justify-content: center; }
   .mode-btn { grid-area: mode; align-self: end; justify-self: center; }

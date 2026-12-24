@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Gallery } from '../server/gallery.js';
 import { rgbToLab, lchToHex, hexToRgb, maxChroma } from '../public/shared/color.js';
-import { colorFromSamples, normCdf, NORMS } from '../public/phone/face-color.js';
+import { colorFromSamples, normCdf, NORMS, randomColor } from '../public/phone/face-color.js';
+import { PALETTE, PALETTE_SIZE, nearestSlot, paletteLightness, COLOR_V } from '../public/shared/palette.js';
 import { pointingAngles } from '../public/phone/aim.js';
 import { markerLayout, config } from '../server/config.js';
 
@@ -42,6 +43,19 @@ test('명도는 참여 시점의 모드로 정해진다 (기본 60~80, 회복 85
   g.setBrightness({ mean: 40, median: 40 });
   assert.equal(g.mode, 'recovery');
   assert.equal(g.join('b', { hue: 0 }).L, 90);
+});
+
+test('같은 기기(clientId)는 다음 참여에도 색상·밝기·색이 그대로 (캔버스 모드가 바뀌어도)', () => {
+  const { g } = setup();
+  const first = g.join('a', { hue: PALETTE[4][0], source: 'face' });
+  assert.equal(first.L, paletteLightness(PALETTE[4][0], [60, 80]));
+  g.finish('a');
+  g.setBrightness({ mean: 40, median: 40 }); // 회복 모드로 바뀜
+  const again = g.join('a', { hue: PALETTE[10][0], source: 'face' }); // 다시 재서 다른 색이 와도
+  assert.deepEqual([again.hue, again.L, again.color], [first.hue, first.L, first.color]);
+  assert.equal(g.statusOf('a').L, first.L);
+  // 처음 오는 사람은 그때 모드(회복)로 밝게
+  assert.ok(g.join('b', { hue: PALETTE[10][0], source: 'face' }).L >= 85);
 });
 
 test('밝기 모드: 45 미만이면 회복, 60 이상이 되어야 기본으로 돌아온다 (히스테리시스)', () => {
@@ -149,6 +163,29 @@ test('한 사람에게 한 색: 완료 후 다른 hue로 다시 참여해도 처
   assert.equal(g.participants.get('a').source, 'face');
 });
 
+test('예전 얼굴 색(청색 쏠림 버그, v 없음)은 새 방식 얼굴 색이 오면 한 번만 바뀐다 (번호는 그대로)', () => {
+  const { g } = setup();
+  g.join('old', { hue: 285, family: 'cool', source: 'face' }); // 예전 폰: v 없음
+  const no = g.statusOf('old').no;
+  const L0 = g.colors.get('old').L;
+  g.finish('old');
+  assert.equal(g.join('old', { hue: 285, family: 'cool', source: 'face' }).hue, 285, '예전 폰이 다시 와도 그대로');
+  g.finish('old');
+  const st = g.join('old', { hue: 57, slot: 2, source: 'face', v: COLOR_V }); // 새 폰: 얼굴을 다시 보고 새 방식 색
+  assert.equal(st.hue, 57);
+  assert.equal(st.no, no, '관객 번호 그대로');
+  assert.equal(g.colors.get('old').v, COLOR_V);
+  assert.notEqual(g.colors.get('old').L, L0, '밝기도 새 색상으로');
+  g.finish('old');
+  assert.equal(g.join('old', { hue: 182, slot: 7, source: 'face', v: COLOR_V }).hue, 57, '그 뒤로는 바뀌지 않음 (같은 기기 = 같은 색)');
+  g.finish('old');
+  // 무작위 색·새 방식 색은 바뀌지 않는다
+  g.join('rnd', { hue: 200, source: 'random' }); g.finish('rnd');
+  assert.equal(g.join('rnd', { hue: 57, source: 'face', v: COLOR_V }).hue, 200);
+  g.join('new', { hue: 10, source: 'face', v: COLOR_V }); g.finish('new');
+  assert.equal(g.join('new', { hue: 57, source: 'face', v: COLOR_V }).hue, 10);
+});
+
 test('한 사람에게 한 색: 대기 중에 다른 hue로 다시 join해도 처음 hue가 유지된다', () => {
   const { g } = setup();
   g.join('a', { hue: 0 });
@@ -222,16 +259,56 @@ test('색 변환: 흰색 L*=100, 검정 L*=0, 지정 명도대로 색이 나온�
   assert.ok(maxChroma(90, 300) < maxChroma(60, 300) + 1);
 });
 
-test('얼굴 색: 같은 측정이면 같은 색, 비율이 평균이면 계열의 가운데', () => {
+test('얼굴 색: 같은 측정이면 같은 색, 비율이 평균이면 팔레트 가운데 칸, 피부색은 쓰지 않는다', () => {
   const ratios = Object.fromEntries(Object.entries(NORMS).map(([k, v]) => [k, v.mean]));
-  const warmSkin = { skin: [224, 172, 140], ratios };
-  const coolSkin = { skin: [205, 170, 175], ratios };
-  const a = colorFromSamples([warmSkin, warmSkin]);
-  assert.equal(a.family, 'warm');
-  assert.ok(Math.abs(a.fine - 0.5) < 0.01);
-  assert.deepEqual(colorFromSamples([warmSkin]), a);
-  assert.equal(colorFromSamples([coolSkin]).family, 'cool');
+  const a = colorFromSamples([{ ratios }, { ratios }]);
+  assert.ok(Math.abs(a.t - 0.5) < 0.01);
+  assert.equal(a.slot, Math.floor(PALETTE_SIZE / 2));
+  assert.equal(a.hue, PALETTE[a.slot][0]);
+  assert.deepEqual(colorFromSamples([{ ratios }]), a);
+  // 피부색(예전 방식)을 넣어도 결과가 같다 — 조명·화이트밸런스에 흔들리지 않게
+  assert.deepEqual(colorFromSamples([{ ratios, skin: [224, 172, 140] }]).hue, colorFromSamples([{ ratios, skin: [120, 140, 210] }]).hue);
+  // 이유 설명: 비율 6가지, 기여도 합 1, 평균이면 '보통'
+  assert.equal(a.why.length, 6);
+  assert.ok(a.why.every((w) => w.level === 0));
   assert.ok(Math.abs(normCdf(0) - 0.5) < 1e-6 && normCdf(3) > 0.99);
+});
+
+test('얼굴 색: 비율이 달라지면 색상환 전체로 퍼진다 (한 계열에 몰리지 않음)', () => {
+  // 비율마다 평균 ± 표준편차 안에서 고르게 흩은 얼굴 2000개 → 13칸이 모두 쓰이고, 한 칸이 20%를 넘지 않는다
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+  const bins = Array(PALETTE_SIZE).fill(0);
+  for (let i = 0; i < 2000; i++) {
+    const ratios = Object.fromEntries(Object.entries(NORMS).map(([k, v]) => [k, v.mean + v.sd * gauss()]));
+    bins[colorFromSamples([{ ratios }]).slot]++;
+  }
+  assert.ok(bins.every((n) => n > 0), bins.join(','));
+  assert.ok(Math.max(...bins) / 2000 < 0.2, bins.join(','));
+  const blue = bins.slice(8, 11).reduce((s, n) => s + n, 0) / 2000; // 물빛·하늘·수국
+  assert.ok(blue < 0.35, `파랑 계열 ${blue}`);
+  // 같은 얼굴을 조금 다르게 재도(비율마다 ±0.1 표준편차) 대부분 같은 칸
+  let same = 0;
+  for (let i = 0; i < 500; i++) {
+    const base = Object.fromEntries(Object.entries(NORMS).map(([k, v]) => [k, v.mean + v.sd * gauss()]));
+    const jit = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, v + NORMS[k].sd * 0.1 * gauss()]));
+    if (colorFromSamples([{ ratios: base }]).slot === colorFromSamples([{ ratios: jit }]).slot) same++;
+  }
+  assert.ok(same / 500 > 0.65, `같은 칸 ${same / 500}`); // 비율마다 따로 흔든 최악의 경우. 실제 재측정(합성 얼굴)은 62% 같은 칸, 97% 같은 칸이나 바로 옆
+});
+
+test('팔레트: 칸마다 색상·밝기가 정해져 있고, 아무 색상각도 가장 가까운 칸으로', () => {
+  assert.equal(PALETTE_SIZE, 13);
+  assert.equal(nearestSlot(PALETTE[3][0] + 2), 3);
+  assert.equal(nearestSlot(359), nearestSlot(PALETTE[0][0] - 9 + 360));
+  const lemon = paletteLightness(PALETTE[4][0], [60, 80]), violet = paletteLightness(PALETTE[10][0], [60, 80]);
+  assert.ok(lemon > violet, '노랑은 밝게, 보라는 깊게');
+  assert.equal(paletteLightness(PALETTE[4][0], [60, 80]), paletteLightness(PALETTE[4][0], [60, 80]));
+  assert.equal(paletteLightness(123.4, [60, 80]), 70); // 팔레트 밖 색상각은 가운데
+  const r = randomColor(() => 0.99);
+  assert.equal(r.slot, PALETTE_SIZE - 1);
+  assert.equal(r.hue, PALETTE[PALETTE_SIZE - 1][0]);
 });
 
 test('겨누기: 오른쪽으로 돌리면 yaw 증가, 위로 들면 pitch 증가', () => {

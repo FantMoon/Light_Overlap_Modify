@@ -97,7 +97,7 @@ function applyBg() {
 
 /** 렌더러와 다시 그리기 도구를 만든다 (처음, 그리고 WebGL 컨텍스트를 되살린 뒤). lutTexture: 새 mixbox 모듈의 LUT */
 function makeRenderer(lutTexture) {
-  renderer = new PaintRenderer($('paint'), { w: W, h: H, mixT: Number(q.get('mixT') ?? 0.5), glaze: Number(q.get('glaze') ?? 0.22), vivid: Number(q.get('vivid') ?? 0.6), ...(lutTexture && { lutTexture }) });
+  renderer = new PaintRenderer($('paint'), { w: W, h: H, mixT: Number(q.get('mixT') ?? 0.5), glaze: Number(q.get('glaze') ?? 0.22), vivid: Number(q.get('vivid') ?? 0.6), distinct: Number(q.get('distinct') ?? (q.get('vivid') === '0' ? 0 : 0.15)), ...(lutTexture && { lutTexture }) });
   renderer.bg = bgDark ? BG_DARK : null; // 개선안: 어두운 배경 (화면에만)
   try {
     const gl = renderer.gl;

@@ -53,9 +53,21 @@
   a.btn-link { font-size: 13px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-decoration: none; }
   .scroll { overflow-x: auto; }
   .muted { color: var(--muted); }
+  .small { font-size: 12px; }
   #chart { width: 100%; height: 180px; display: block; }
   .preview-empty { margin: 0; min-height: 80px; display: grid; place-items: center; background: var(--bg); border-radius: 8px; }
   #preview { width: 100%; height: auto; min-height: 80px; background: #ddd; border-radius: 8px; display: block; } /* 그림 영역 비율 그대로 */
+  .pick-wrap { position: relative; }
+  .pick-ov { position: absolute; left: 0; top: 0; cursor: crosshair; touch-action: none; border-radius: 8px; }
+  #preview[hidden] + .pick-ov { display: none; }
+  .pick-panel { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  .pick-panel .spacer { flex: 1; }
+  .pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 12px; max-height: 260px; overflow: auto; margin-bottom: 8px; }
+  .pick-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  .pick-row:hover { background: var(--bg); }
+  .pick-row .sw { width: 16px; height: 16px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px var(--line); }
+  .pick-row span { color: var(--muted); }
+  #pick-result:empty { display: none; }
   #login { max-width: 360px; margin: 18vh auto; background: var(--card); padding: 24px; border-radius: 14px; border: 1px solid var(--line); display: grid; gap: 10px; }
   #login input { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
   .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: #3bb273; }
@@ -155,11 +167,23 @@
       <svg id="chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="캔버스 명도 추이"></svg>
     </section>
 
-    <section>
-      <h2>현재 캔버스 <small>마지막 스냅샷</small></h2>
-      <img id="preview" alt="캔버스 스냅샷" hidden>
+    <section class="wide">
+      <h2>현재 캔버스 <small>마지막 스냅샷 · 그림을 <b>누르면</b> 그 자리 획, <b>끌면</b> 네모 안 획을 골라 지울 수 있어요</small></h2>
+      <!-- 개선안(2차 피드백): 특정 획만 골라 지우기 (strokepick.js) -->
+      <div class="pick-wrap">
+        <img id="preview" alt="캔버스 스냅샷" hidden>
+        <canvas id="pick-ov" class="pick-ov" aria-label="지울 획 고르기 (누르거나 끌기)"></canvas>
+      </div>
       <!-- P4 AR-2: 스냅샷이 아직 없으면(표시 화면이 한 번도 안 붙음) 깨진 그림 대신 -->
       <p id="preview-empty" class="preview-empty muted">표시 화면이 연결되면 나타나요</p>
+      <div id="pick-panel" class="pick-panel" hidden>
+        <div class="row"><b id="pick-title"></b><span class="spacer"></span>
+          <button id="pick-all">모두 선택</button><button id="pick-none">선택 해제</button><button id="pick-close">닫기</button></div>
+        <div id="pick-list" class="pick-list"></div>
+        <div class="row"><button id="pick-delete" class="danger" disabled>선택한 획 지우기</button>
+          <span class="muted small">목록에 마우스를 올리면 그 획이 그림에서 강조돼요. 지운 획은 되돌릴 수 없어요.</span></div>
+      </div>
+      <p id="pick-result" class="muted small"></p>
     </section>
 
     <section class="wide">
