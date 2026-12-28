@@ -6,7 +6,8 @@
 <meta name="theme-color" content="#f5f3ef">
 <title>겹빛</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<!-- 글꼴은 기다리지 않는다: CDN이 응답하지 않으면 스크립트까지 멈춰 빈 화면이 된다 (media=print는 막지 않음, 받으면 적용) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="/phone/phone.css">
 </head>
 <body>
