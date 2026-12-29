@@ -79,7 +79,7 @@ export function mountStrokePick(ctx, el) {
       const k = keyOf(it);
       return `<label class="pick-row" data-k="${esc(k)}"><input type="checkbox" data-k="${esc(k)}" ${checked.has(k) ? 'checked' : ''}>
         <i class="sw" style="background:${esc(it.color)}"></i>
-        <b>${it.no != null ? `No.${it.no}` : esc(String(it.clientId || '').slice(0, 8))}</b>
+        <b>${it.name ? `${esc(it.name)} · ` : ''}${it.no != null ? `No.${it.no}` : esc(String(it.clientId || '').slice(0, 8))}</b>
         <span>${esc(STYLE[it.style] || it.style)} · ${it.dry ? '고정됨' : '그리는 중'} · 점 ${it.points.length}${it.inside >= 0.9 ? ' · 네모 안' : it.inside > 0 ? ` · 네모 안 ${Math.round(it.inside * 100)}%` : ''}</span></label>`;
     }).join('');
     $('pick-delete').disabled = !checked.size;

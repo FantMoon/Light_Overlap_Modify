@@ -14,6 +14,8 @@ import { LAYOUT_VERSION } from './layout.js';
 import { createRing, summarize } from '../public/shared/latency.js';
 import { cleanDeviceName } from '../public/shared/devicetest.js';
 import { createOverlapGrid } from './overlap.js';
+import { cleanProfile } from '../public/shared/profile.js';
+import { zoomedWidth, zoomedEraser, ZOOM_MAX } from '../public/shared/zoomwidth.js';
 
 const round4 = (v) => Math.round(v * 10000) / 10000;
 const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
@@ -118,7 +120,9 @@ export class Gallery {
     this.recent = new Map(); // clientId → { clientId, color, strokeCount, lastSeen } (운영자 화면용)
     // clientId → { hue, family, source, firstAt }. 처음 참여할 때 정해지고 바뀌지 않는다.
     // 캔버스와 별개이므로 운영자 '캔버스 초기화'에도 지우지 않는다.
+    // 3차 피드백: name·cc(직접 적은 이름·국적), nameHidden(운영자가 숨김), lastAt(마지막으로 그린 시각, 명단 순서)도 여기에
     this.colors = new Map();
+    this.colorsVersion = 0; // 색·이름 기록이 바뀔 때마다 +1 (app.js가 곧 저장하려고)
 
     this.mode = 'basic';
     this.brightness = null;
@@ -176,7 +180,13 @@ export class Gallery {
     this.dryTotal = 0;
     this.wetVersion++;
     this.overlapGrid?.clear();
-    if (notify) this.emit('canvas:full', this.canvasState());
+    if (!notify) return;
+    this.emit('canvas:full', this.canvasState());
+    // 그림이 모두 없어졌으니 '누가 그렸는지' 명단도 비운다 (이름·색 기록은 그대로). 그리던 폰의 패드도 비운다
+    for (const c of this.colors.values()) if (c.lastAt) c.lastAt = 0;
+    for (const p of this.participants.values()) { p.drew = false; this.emit('own:remove', { all: true, left: 0 }, p.clientId); }
+    this.colorsVersion++;
+    this.emit('roster', null);
   }
 
   /**
@@ -337,13 +347,61 @@ export class Gallery {
       ...(Number(v) === COLOR_V && { v: COLOR_V }),
     };
     this.colors.set(clientId, color);
+    this.colorsVersion++;
     return color;
+  }
+
+  /**
+   * 3차 피드백: 관객이 적은 이름·국적 { name, country }를 색 기록에 적는다 (빈 값이면 지움: '이름 없이').
+   * 운영자가 숨긴 사람(nameHidden)은 이름을 다시 적어도 숨긴 채로 둔다. @returns 바뀌었는가
+   */
+  setProfile(clientId, profile) {
+    const c = this.colors.get(clientId);
+    if (!c || !profile || typeof profile !== 'object') return false;
+    const { name, cc } = cleanProfile(profile);
+    if ((c.name ?? null) === name && (c.cc ?? null) === cc) return false;
+    if (name) c.name = name; else delete c.name;
+    if (cc) c.cc = cc; else delete c.cc;
+    this.colorsVersion++;
+    this.emit('roster', null);
+    return true;
+  }
+
+  /** 운영자: 알맞지 않은 이름을 큰 화면에서 숨긴다 (No.번호로 보임) / 다시 보인다 */
+  setNameHidden(clientId, on) {
+    const c = this.colors.get(clientId);
+    if (!c || !!c.nameHidden === !!on) return false;
+    if (on) c.nameHidden = true; else delete c.nameHidden;
+    this.colorsVersion++;
+    this.emit('roster', null);
+    this.emitState();
+    return true;
+  }
+
+  /**
+   * 큰 화면 위 띠의 명단: 지금 그리는 사람 + 캔버스에 그림을 남긴 사람, 최근 순으로 roster.max명까지.
+   * { id(앞 8자), no, name|null, cc|null, color, on: 지금 그리는 중 }
+   */
+  roster() {
+    const rows = [];
+    for (const [clientId, c] of this.colors) {
+      const p = this.participants.get(clientId);
+      if (!p && !c.lastAt) continue;
+      rows.push({ clientId, c, p, at: p ? p.joinedAt : c.lastAt });
+    }
+    rows.sort((a, b) => !!b.p - !!a.p || b.at - a.at);
+    return rows.slice(0, this.cfg.roster?.max ?? 150).map(({ clientId, c, p }) => ({
+      id: clientId.slice(0, 8), no: c.no ?? null, name: (!c.nameHidden && c.name) || null, cc: c.cc ?? null,
+      color: p?.color ?? lchToHex(Number.isFinite(c.L) ? c.L : paletteLightness(c.hue, this.cfg.lightnessBasic), c.hue, this.cfg.maxChroma),
+      on: !!p,
+    }));
   }
 
   join(clientId, msg = {}) {
     if (!clientId) return { state: 'idle' };
     const color = this.colorFor(clientId, msg || {});
     if (color.error) return { state: 'idle', error: color.error };
+    this.setProfile(clientId, msg?.profile);
     const { hue, family, source } = color;
     if (this.participants.has(clientId)) return this.statusOf(clientId);
     const existing = this.queue.find((q) => q.clientId === clientId);
@@ -418,8 +476,12 @@ export class Gallery {
       input: null,
       inputAt: null, // 마지막 inputinfo 시각
       aim: null, // P3: 조준 상태 요약 { tier, state, lockRatio, at } (aimstate)
+      strokeK: null, strokeId: null, // 마지막에 시작한 획의 폰 쪽 번호와 서버 번호 (폰이 자기 패드의 획과 짝짓는다)
+      drew: false, // 이번 참여에서 획을 그었나 (명단의 lastAt)
+      lastAtBefore: this.colors.get(entry.clientId)?.lastAt ?? 0,
     };
     this.participants.set(p.clientId, p);
+    this.emit('roster', null);
     this.touchRecent(p.clientId, p.color, 0);
     this.emit('status', this.statusOf(p.clientId), p.clientId);
     return p;
@@ -464,6 +526,11 @@ export class Gallery {
     }
     this.emit('inputlog', this.inputLogRecord(p, reason, ids.length), clientId);
     this.participants.delete(clientId);
+    // 명단: 이번에 남긴 선이 없으면(모두 되돌림·지움) 참여 전 상태로
+    const c = this.colors.get(clientId), now = this.now();
+    if (c && p.drew) c.lastAt = ids.length ? now : p.lastAtBefore;
+    this.colorsVersion++;
+    this.emit('roster', null);
     this.emit('ended', { reason, strokeCount: ids.length, summary: this.summaryOf(p, ids.length) }, clientId);
     // 개선안: 표시 화면에 '이 사람의 선이 캔버스에 남았다' 연출 (선 id·번호·색만)
     if (ids.length) this.emit('signature', { id: clientId.slice(0, 8), no: p.no, color: p.color, ids, overlaps: p.overlaps, partners: p.partners.size });
@@ -537,19 +604,29 @@ export class Gallery {
     this.pointerTap?.(clientId, { x, y, down });
     const tool = msg.tool === 'eraser' ? 'eraser' : 'pen';
     const style = this.cfg.styles.includes(msg.style) ? msg.style : this.cfg.styles[0];
-    const width = this.cfg.widths[msg.width] || this.cfg.widths.m;
+    // 3차 피드백: 터치 패드를 확대해 그리면(z > 1) 선·지우개가 그만큼 가늘어진다 (zoomwidth.js). 확대하지 않으면 예전 그대로
+    const z = numIn(msg.z, 1, ZOOM_MAX) ?? 1;
+    const width = zoomedWidth(this.cfg.widths[msg.width] || this.cfg.widths.m, z);
+    const eraserR = zoomedEraser(this.cfg.eraserRadiusPx, z);
     // t = 보낸 쪽 시각 (P1): 표시 화면이 커서를 이 시각 기준으로 보간한다. 받아들인 t만 싣는다.
-    p.cursor = { x: round4(x), y: round4(y), down, tool, width, ...tag };
+    p.cursor = { x: round4(x), y: round4(y), down, tool, width, ...(tool === 'eraser' && z > 1 && { er: eraserR }), ...tag };
 
     if (tool === 'eraser' || !down) {
       this.endStroke(p);
       p.current = null;
-      if (tool === 'eraser' && down) this.eraseAt(clientId, x, y);
+      if (tool === 'eraser' && down) this.eraseAt(clientId, x, y, eraserR);
       return;
     }
 
     const pt = [round4(x), round4(y)];
-    const cur = p.current && this.strokes.get(p.current);
+    let cur = p.current && this.strokes.get(p.current);
+    // k = 폰이 획마다 매긴 번호. 번호가 바뀌었으면 뗌 신호를 못 받았어도 새 획이다 (두 획이 직선으로 이어지지 않게)
+    const k = intIn(msg.k, 0, Number.MAX_SAFE_INTEGER);
+    if (cur && k != null && p.strokeK != null && k !== p.strokeK) {
+      this.endStroke(p);
+      p.current = null;
+      cur = null;
+    }
     if (!cur) {
       const id = `s${this.now().toString(36)}${(this.seq++).toString(36)}`;
       const stroke = { id, clientId, color: p.color, style, width, points: [pt], dry: false };
@@ -575,6 +652,14 @@ export class Gallery {
       this.wetOrder.push(id);
       this.wetVersion++;
       p.current = id;
+      p.strokeK = k;
+      p.strokeId = id;
+      if (k != null) this.emit('own:start', { id, k }, clientId); // 그 사람 폰에: 패드의 k번 획 = 서버의 이 획
+      if (!p.drew && !stroke.test) {
+        p.drew = true;
+        const c = this.colors.get(clientId);
+        if (c) c.lastAt = this.now();
+      }
       this.touchRecent(clientId, p.color, stroke.test ? 0 : 1); // 시험 획은 곧 지워지므로 선 수에 넣지 않는다
       this.emit('stroke:start', { ...stroke, ...tag });
       if (!stroke.test) {
@@ -585,7 +670,7 @@ export class Gallery {
     }
     const last = cur.points[cur.points.length - 1];
     const dx = (pt[0] - last[0]) * this.cfg.canvasW, dy = (pt[1] - last[1]) * this.cfg.canvasH;
-    if (dx * dx + dy * dy < this.cfg.minPointDistPx ** 2) return;
+    if (dx * dx + dy * dy < (this.cfg.minPointDistPx / z) ** 2) return; // 확대해 그리면 더 촘촘한 점도 받는다
     cur.points.push(pt);
     this.wetVersion++;
     this.emit('stroke:point', { id: cur.id, p: pt, ...tag });
@@ -1008,13 +1093,41 @@ export class Gallery {
     const set = new Set(ids.filter((id) => this.strokes.has(id) && !this.strokes.get(id).dry));
     ids.forEach((id) => this.testStrokes.delete(id));
     if (!set.size) return [];
+    const byOwner = new Map();
+    for (const id of set) {
+      const who = this.strokes.get(id).clientId;
+      byOwner.set(who, [...(byOwner.get(who) || []), id]);
+    }
     this.wetOrder = this.wetOrder.filter((id) => !set.has(id));
     for (const id of set) this.strokes.delete(id);
     this.wetVersion++;
     for (const p of this.participants.values()) if (set.has(p.current)) p.current = null;
     this.emit('strokes:remove', { ids: [...set] });
+    for (const [who, gone] of byOwner) this.tellOwner(who, gone);
     this.emitState();
     return [...set];
+  }
+
+  /** 3차 피드백: 지운 획을 그 사람 폰의 터치 패드에서도 지우게 한다. left = 남은 되돌릴 수 있는 획 수 */
+  tellOwner(clientId, ids) {
+    if (ids.length && this.participants.has(clientId)) this.emit('own:remove', { ids, left: this.undoableOf(clientId) }, clientId);
+  }
+
+  /**
+   * 새로고침·재접속한 폰이 패드를 다시 채울 내 획 (아직 고정되지 않은 것). 오래 그린 사람은 최근 maxPoints점까지.
+   * @returns [{ id, style, width, pts: [x0, y0, x1, y1, …] (0~10000) }]
+   */
+  ownStrokes(clientId, maxPoints = 60000) {
+    const out = [];
+    let n = 0;
+    for (let i = this.wetOrder.length - 1; i >= 0; i--) {
+      const s = this.strokes.get(this.wetOrder[i]);
+      if (!s || s.clientId !== clientId) continue;
+      n += s.points.length;
+      if (n > maxPoints && out.length) break;
+      out.push({ id: s.id, style: s.style, width: s.width, pts: s.points.flatMap((q) => [Math.round(q[0] * 1e4), Math.round(q[1] * 1e4)]) });
+    }
+    return out.reverse();
   }
 
   // ───────────────────────── 입력 기록 ─────────────────────────
@@ -1120,6 +1233,12 @@ export class Gallery {
     }
     if (!id) return { ok: false, left: 0 };
     p.lastUndoAt = now;
+    return this.removeOwn(p, id);
+  }
+
+  /** 되돌리기·긋자마자 취소: 내 젖은 획 하나를 지운다 */
+  removeOwn(p, id) {
+    const clientId = p.clientId;
     if (p.current === id) { this.endStroke(p); p.current = null; }
     const gone = [this.strokes.get(id)];
     this.wetOrder = this.wetOrder.filter((x) => x !== id);
@@ -1128,19 +1247,33 @@ export class Gallery {
     this.unmarkOverlap(clientId, gone);
     this.touchRecent(clientId, p.color, -1);
     this.emit('strokes:remove', { ids: [id] });
+    this.tellOwner(clientId, [id]);
     this.emitState();
     return { ok: true, id, left: this.undoableOf(clientId) };
   }
 
+  /**
+   * 3차 피드백: 두 손가락으로 확대하려다 첫 손가락이 그은 짧은 획을 거둔다 (k = 폰이 매긴 획 번호, 지금·방금 그은 획만).
+   */
+  cancelStroke(clientId, k) {
+    const p = this.participants.get(clientId);
+    if (!p || intIn(k, 0, Number.MAX_SAFE_INTEGER) == null || p.strokeK !== k) return { ok: false, left: this.undoableOf(clientId) };
+    const id = p.strokeId;
+    p.strokeK = p.strokeId = null;
+    const s = id && this.strokes.get(id);
+    if (!s || s.dry || s.test) return { ok: false, left: this.undoableOf(clientId) };
+    return this.removeOwn(p, id);
+  }
+
   /** 지우개: 자기 선 중 아직 고정되지 않은 선만 지운다. */
-  eraseAt(clientId, x, y) {
+  eraseAt(clientId, x, y, radius = this.cfg.eraserRadiusPx) {
     const W = this.cfg.canvasW, H = this.cfg.canvasH;
     const px = x * W, py = y * H;
     const removed = [];
     for (const id of this.wetOrder) {
       const s = this.strokes.get(id);
       if (s.clientId !== clientId) continue;
-      const r = this.cfg.eraserRadiusPx + s.width / 2;
+      const r = radius + s.width / 2;
       if (distToPolyline(px, py, s.points, W, H) <= r) removed.push(id);
     }
     if (!removed.length) return [];
@@ -1153,6 +1286,7 @@ export class Gallery {
     });
     this.unmarkOverlap(clientId, gone);
     this.emit('strokes:remove', { ids: removed });
+    this.tellOwner(clientId, removed);
     return removed;
   }
 
@@ -1202,6 +1336,12 @@ export class Gallery {
     const r = this.recent.get(clientId);
     if (r) r.strokeCount = 0;
     if (wetIds.length) this.emit('strokes:remove', { ids: wetIds });
+    this.tellOwner(clientId, wetIds);
+    // 명단: 그림이 모두 지워졌으니 지금 그리는 중이 아니면 이름도 내린다
+    const c = this.colors.get(clientId);
+    if (c?.lastAt) { c.lastAt = 0; this.colorsVersion++; }
+    if (p) Object.assign(p, { drew: false, lastAtBefore: 0 });
+    this.emit('roster', null);
     this.emit('user:deleted', { clientId, memDry, wetIds: wetIds.filter((id) => !testIds.has(id)) });
     this.emitState();
     return mine.length;
@@ -1242,7 +1382,7 @@ export class Gallery {
     this.unmarkOverlap(st.clientId, [st]);
     const r = this.recent.get(st.clientId);
     if (r) r.strokeCount = Math.max(0, r.strokeCount - 1);
-    if (!st.dry) this.emit('strokes:remove', { ids: [id] });
+    if (!st.dry) { this.emit('strokes:remove', { ids: [id] }); this.tellOwner(st.clientId, [id]); }
     this.emitState();
     return st; // 기록 파일·구운 층·표시 화면 그림(마른 획)은 부르는 쪽(app.js deleteStrokes)이 한 번에
   }
@@ -1314,12 +1454,14 @@ export class Gallery {
 
   adminState() {
     const pub = this.publicState();
+    // 3차 피드백: 이름·국적은 운영자 화면에만 (숨긴 이름도 운영자는 본다)
+    const who = (clientId) => { const c = this.colors.get(clientId); return { no: c?.no ?? null, name: c?.name ?? null, cc: c?.cc ?? null, nameHidden: !!c?.nameHidden }; };
     return {
       ...pub,
       participants: pub.participants.map((x) => {
         const p = this.participants.get(x.clientId);
         return {
-          ...x, latency: summarize(p?.latency.values() || []), engine: p?.input?.engine ?? null, qMean: p?.qN ? round2(p.qSum / p.qN) : null,
+          ...x, ...who(x.clientId), latency: summarize(p?.latency.values() || []), engine: p?.input?.engine ?? null, qMean: p?.qN ? round2(p.qSum / p.qN) : null,
           // P3 AI-2: 등급, 조준 상태, 조준 유지 비율 (그리기 시간 중 LOCKED + COAST), 쥐는 자세
           tier: this.tierOf(p), aimState: p?.aim?.state ?? null, lockRatio: this.lockRatioOf(p), posture: p?.input?.posture ?? null,
           deviceName: p?.input?.deviceName ?? null, // P4: 측정 시험 대상 고르기
@@ -1341,7 +1483,7 @@ export class Gallery {
         moved: this.targetMoved,
       },
       brightnessLog: this.brightnessLog.slice(-120),
-      recent: [...this.recent.values()].reverse().slice(0, 50),
+      recent: [...this.recent.values()].reverse().slice(0, 50).map((r) => ({ ...r, ...who(r.clientId) })),
     };
   }
 

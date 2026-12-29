@@ -202,6 +202,8 @@ document.addEventListener('click', (e) => {
     socket.emit('endSession', { clientId: id });
   } else if (act === 'artist') {
     socket.emit('setArtist', { clientId: id, on: b.dataset.on === '1' });
+  } else if (act === 'name') {
+    socket.emit('setNameHidden', { clientId: id, on: b.dataset.on === '1' });
   }
 });
 
@@ -221,8 +223,11 @@ function render(s) {
   $('queue-info').textContent = `대기 ${s.queue.length}명`;
   $('chart-note').textContent = `5초마다 · 회복 진입 < ${s.thresholds.enter} · 복귀 ≥ ${s.thresholds.exit}`;
 
+  // 3차 피드백: 관객이 적은 국적·이름. 알맞지 않은 이름은 '이름 숨기기' → 큰 화면에는 번호로
+  const who = (p) => `${p.cc ? `<img src="/vendor/flags/${esc(p.cc.toLowerCase())}.svg" alt="${esc(p.cc)}" title="${esc(p.cc)}" width="21" height="14" style="vertical-align:-2px;border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.15)"> ` : ''}${p.name ? `<b>${esc(p.name)}</b>${p.nameHidden ? ' <span class="tag">이름 숨김</span>' : ''} ` : ''}<span class="muted">${p.no != null ? `No.${p.no} · ` : ''}${short(p.clientId)}</span>`;
+  const nameBtn = (p) => (p.name ? `<button data-act="name" data-id="${p.clientId}" data-on="${p.nameHidden ? 0 : 1}">${p.nameHidden ? '이름 보이기' : '이름 숨기기'}</button>` : '');
   $('active').innerHTML = s.participants.map((p) => `<tr>
-      <td><span class="sw" style="background:${p.color}"></span>${short(p.clientId)}
+      <td><span class="sw" style="background:${p.color}"></span>${who(p)}
         ${p.artist ? '<span class="tag">작가</span>' : ''}${p.connected ? '' : '<span class="tag">연결 끊김</span>'}</td>
       <td class="num">${p.L} <span class="muted">(${p.modeAtJoin === 'recovery' ? '회복' : '기본'})</span></td>
       <td>${{ face: '얼굴', random: '임의', account: '계정', test: '테스트' }[p.source] || esc(p.source || '-')}</td>
@@ -235,14 +240,15 @@ function render(s) {
       <td>
         <button data-act="artist" data-id="${p.clientId}" data-on="${p.artist ? 0 : 1}">${p.artist ? '작가 해제' : '작가 지정'}</button>
         <button data-act="end" data-id="${p.clientId}">종료·고정</button>
+        ${nameBtn(p)}
         <button data-act="delete" data-id="${p.clientId}" class="danger">선 삭제</button>
       </td></tr>`).join('') || '<tr><td colspan="10" class="muted">참여 중인 관객이 없습니다</td></tr>';
 
   $('recent').innerHTML = s.recent.map((r) => `<tr>
-      <td><span class="sw" style="background:${r.color}"></span>${short(r.clientId)}</td>
+      <td><span class="sw" style="background:${r.color}"></span>${who(r)}</td>
       <td class="num">${r.strokeCount}</td>
       <td class="num">${new Date(r.lastSeen).toLocaleTimeString('ko-KR')}</td>
-      <td><button data-act="delete" data-id="${r.clientId}" class="danger" ${r.strokeCount ? '' : 'disabled'}>선 삭제</button></td>
+      <td>${nameBtn(r)} <button data-act="delete" data-id="${r.clientId}" class="danger" ${r.strokeCount ? '' : 'disabled'}>선 삭제</button></td>
     </tr>`).join('') || '<tr><td colspan="4" class="muted">아직 없습니다</td></tr>';
 
   drawChart(s.brightnessLog, s.thresholds);

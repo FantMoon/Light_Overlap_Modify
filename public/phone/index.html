@@ -51,6 +51,8 @@
     <div id="saved" class="card saved" hidden>
       <div class="swatch-row"><span class="swatch" id="saved-swatch"></span>
         <div><b data-i18n="savedColorTitle"></b><p class="muted" data-i18n="savedColorDesc"></p></div></div>
+      <!-- 3차 피드백: 큰 화면에 보이는 내 이름·국기 (고치기) -->
+      <div id="saved-prof" class="saved-prof" hidden><span id="saved-prof-tag" class="prof-line"></span><button id="btn-prof-edit" class="ghost small-btn" data-i18n="profEdit"></button></div>
     </div>
     <div class="actions">
       <p class="muted small center join-privacy" data-i18n="camPrivacy" hidden></p>
@@ -58,6 +60,27 @@
       <button id="btn-join-saved" class="primary" hidden data-i18n="joinWithSaved"></button>
       <button id="btn-login" class="ghost" hidden data-i18n="login"></button>
       <p id="account-info" class="muted small center" hidden></p>
+    </div>
+  </section>
+
+  <!-- 1-2. 이름 · 국적 (3차 피드백): 큰 화면 위 띠에 국기·이름·색으로 보인다 -->
+  <section class="screen" data-screen="profile" hidden>
+    <h2 data-i18n="profTitle"></h2>
+    <div class="prof-preview"><p class="muted" data-i18n="profDesc"></p><span id="prof-tag" class="prof-tag"></span></div>
+    <form id="prof-form" class="prof" novalidate autocomplete="off">
+      <div class="card prof-card">
+        <label class="prof-label" for="prof-name" data-i18n="profName"></label>
+        <input id="prof-name" type="text" autocomplete="nickname" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="done" data-i18n-ph="profNamePh">
+        <div id="prof-cc-label" class="prof-label" data-i18n="profCountry"></div>
+        <div id="prof-chips" class="prof-chips" role="radiogroup" aria-labelledby="prof-cc-label"></div>
+        <select id="prof-cc" aria-labelledby="prof-cc-label"></select>
+      </div>
+      <p class="muted small center" data-i18n="profNote"></p>
+    </form>
+    <div class="actions">
+      <p id="prof-error" class="prof-error" role="alert" hidden></p>
+      <button id="prof-next" class="primary" type="submit" form="prof-form"></button>
+      <button id="prof-skip" class="link" type="button" data-i18n="profSkip"></button>
     </div>
   </section>
 
@@ -245,10 +268,13 @@
     </div>
     <div id="touch-area" class="touch-area" hidden>
       <div id="pad-hit" class="pad-hit"><canvas id="pad" class="pad"></canvas></div>
-      <!-- 개선안(2차): 크게 그리기 — 아래 띠 = 그림 영역 전체, 밝은 네모 = 지금 패드가 맡은 부분 (밀어서 옮김) -->
+      <!-- 개선안(2차·3차): 작은 지도 = 그림 영역 전체와 내 그림, 밝은 네모 = 지금 패드가 맡은 부분 (밀어서 옮김) · 확대 단추 -->
       <div class="pad-nav">
         <div id="pad-map" class="pad-map" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-i18n-aria="padMapAria"><canvas id="pad-map-cv"></canvas><i id="pad-win" class="pad-win"></i></div>
         <p id="touch-hint" class="small muted touch-hint"></p>
+        <div class="zoom-seg" role="group" data-i18n-aria="zoomAria">
+          <button id="zoom-out" data-i18n-aria="zoomOutAria">−</button><button id="zoom-label" data-i18n-aria="zoomResetAria">1.0×</button><button id="zoom-in" data-i18n-aria="zoomInAria">+</button>
+        </div>
         <button id="pad-zoom" class="ghost pad-zoom" aria-pressed="true"></button>
       </div>
     </div>

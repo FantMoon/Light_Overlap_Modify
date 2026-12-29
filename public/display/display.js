@@ -8,6 +8,7 @@ import { logoSvg } from '/shared/logo.js';
 import { createClock } from '/shared/clock.js';
 import { createRing, summarize } from '/shared/latency.js';
 import { createTrack } from '/shared/interp.js';
+import { createRoster } from './roster.js';
 import { createMarkerBand, createCalibDots } from './markers.js';
 import { qrWarning } from '/shared/publicurl.js';
 import { DISPLAY_TEXT, displayLang } from './text.js';
@@ -592,6 +593,9 @@ function renderQr(url) {
 // 누름·도구·굵기·색은 보간하지 않고 받은 즉시 바꾼다.
 // 그리는 중(펜을 누르고 있음)에는 커서 링을 보간 위치가 아니라 그 사람 획의 마지막 점에 붙인다 (P2 V-3).
 // 보간은 70ms쯤 뒤처지므로, 선 끝보다 링이 늦게 따라오는 것처럼 보이지 않게 한다. 손을 떼면 다시 보간한다. 렌더러는 그대로.
+// 3차 피드백: 위 띠의 명단 (국기 · 이름 · 색). 바뀐 때만 온다
+const rosterBand = createRoster({ el: $('roster'), band: $('band-top') });
+socket.on('roster', (list) => { rosterBand.set(list); });
 const cursorEls = new Map(); // id → { el, track, down }
 const interpOn = q.get('interp') !== '0';
 function placeCursor(c, pos) {
@@ -642,7 +646,8 @@ socket.on('cursors', (list) => {
     }
     const el = cur.el;
     cur.color = c.color;
-    if (c.no != null && cur.no !== c.no) { cur.no = c.no; el.querySelector('.tag').textContent = `No.${c.no}`; }
+    const tag = rosterBand.nameOf(c.id) ?? (c.no != null ? `No.${c.no}` : ''); // 이름을 적은 사람은 이름, 아니면 관객 번호
+    if (cur.tag !== tag) { cur.tag = tag; el.querySelector('.tag').textContent = tag; }
     const eraser = c.tool === 'eraser';
     const size = eraser ? 72 : Math.max(26, c.width + 14);
     el.style.setProperty('--c', c.color);
@@ -887,7 +892,9 @@ socket.on('signature', (s) => {
     const tag = document.createElement('div');
     tag.className = 'sig-tag';
     tag.style.setProperty('--c', s.color);
-    tag.innerHTML = `<b>No.${s.no}</b> <span>${DT.signed}</span>${s.partners ? ` <em>${DT.signedWith(s.partners)}</em>` : ''}`;
+    const name = rosterBand.nameOf(s.id);
+    tag.innerHTML = `<b></b> <span>${DT.signed}</span>${s.partners ? ` <em>${DT.signedWith(s.partners)}</em>` : ''}`;
+    tag.firstChild.textContent = name ? DT.named(name) : `No.${s.no}`; // 관객이 적은 글자는 늘 textContent로
     $('fx').appendChild(tag);
     // 이름표 실제 폭·높이로 그림 영역 안에 넣는다 ('함께 그린 사람' 글이 붙으면 160px보다 넓어 오른쪽 끝에서 잘렸다)
     const tw = tag.offsetWidth || 160, th = tag.offsetHeight || 44;
@@ -979,6 +986,7 @@ window.gyeopbit = {
   cursors: () => [...cursorEls].map(([id, c]) => ({ id, samples: c.track.samples.length, delay: c.track.delay() })),
   calibs: () => [...calibs].map(([id, c]) => ({ id, ...c })),
   measure: () => measure(renderer.readPixels()),
+  roster: () => rosterBand.debug(),
   markers: () => ({ camMode, shown: !!markerBand?.shown, dots: !!calibDots?.shown }),
   qr: () => ({ url: qrUrl, warn: qrWarning(qrUrl || '') }),
 };

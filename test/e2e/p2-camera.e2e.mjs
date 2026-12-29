@@ -99,6 +99,7 @@ async function openPhone(browser, name, { query = '', hue = 200, camera = true }
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, acceptDownloads: true, ...(camera && { permissions: ['camera'] }) });
   await ctx.addInitScript(({ hue }) => {
     localStorage.setItem('gyeopbit.color', JSON.stringify({ hue, family: 'warm', source: 'random' }));
+    localStorage.setItem('gyeopbit.profile', JSON.stringify({ name: null, country: null })); // 이름 화면(3차 피드백)은 '이름 없이'로 지나간 것으로
     localStorage.setItem('gyeopbit.lang', 'ko');
     // 카메라 권한을 묻는 순간 준비 화면 안내가 보였는지 기록한다
     window.__gum = [];

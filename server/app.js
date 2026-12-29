@@ -161,6 +161,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
   // ─── 규칙 엔진과 소켓 연결 ───
   let stateDirty = false;
+  let rosterDirty = false;
   let measure = null; // 측정 시험 (P4 AO). 아래에서 만든다
   // engineFallback: cam을 쓸 수 없을 때(camMode off) 내려갈 기본 엔진 = 환경변수·기본값 (cam이면 aim)
   const galleryCfg = { ...cfg, physicalWidthM: tuned.physicalWidthM, aimEngine: eff.aimEngine, camMode: eff.camMode, engineFallback: cfg.aimEngine !== 'cam' ? cfg.aimEngine : 'aim', targetTest: { ...cfg.targetTest, distanceM: eff.targetDistanceM } };
@@ -176,6 +177,14 @@ export function startServer(cfg, { port = cfg.port } = {}) {
           break;
         case 'state':
           stateDirty = true;
+          break;
+        // 3차 피드백: 명단은 바뀐 때만, 아래 0.25초 묶음에서 한 번에 (상태 요약에 매번 싣지 않는다)
+        case 'roster':
+          rosterDirty = true;
+          break;
+        case 'own:start': // 그 사람 폰에만: 패드의 획 번호 ↔ 서버 획, 지워진 내 획
+        case 'own:remove':
+          phones.to(`c:${clientId}`).emit(type, payload);
           break;
         case 'engine': // 운영자 토글 (P1): 폰은 새로 시작하는 참여부터 이 엔진을 쓴다
           console.log(`[engine] 기본 입력 엔진 → ${payload.engine}`);
@@ -313,7 +322,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     const all = [...mem, ...disk];
     const max = cfg.admin?.pickMax ?? 60;
     const items = all.slice(0, max).map((st) => ({
-      id: st.id, n: st.n ?? null, dry: !!st.dry, clientId: st.clientId, no: gallery.colors.get(st.clientId)?.no ?? null,
+      id: st.id, n: st.n ?? null, dry: !!st.dry, clientId: st.clientId, no: gallery.colors.get(st.clientId)?.no ?? null, name: gallery.colors.get(st.clientId)?.name ?? null,
       color: st.color, style: st.style ?? 'brush', width: st.width, inside: +insideShare(st, px, W, H).toFixed(2), points: thinPoints(st.points),
     }));
     return { items, more: Math.max(0, all.length - max) };
@@ -619,6 +628,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
   // 상태 요약은 최대 4회/초로 묶어서 보낸다.
   timers.push(setInterval(() => {
+    if (rosterDirty) { rosterDirty = false; displays.emit('roster', gallery.roster()); }
     if (!stateDirty) return;
     stateDirty = false;
     displays.emit('state', gallery.publicState());
@@ -691,9 +701,9 @@ export function startServer(cfg, { port = cfg.port } = {}) {
 
     socket.on('join', (msg, ack) => {
       if (!clientId) return;
-      const colorsBefore = gallery.colors.size;
+      const before = gallery.colorsVersion;
       ack?.(gallery.join(clientId, msg || {}));
-      if (gallery.colors.size !== colorsBefore) saveSoon(); // 새 색: 강제 종료돼도 남게 (P5 AW, 2초 안에 상태 저장)
+      if (gallery.colorsVersion !== before) saveSoon(); // 새 색·이름: 강제 종료돼도 남게 (P5 AW, 2초 안에 상태 저장)
     });
 
     socket.on('pointer', (msg) => {
@@ -704,6 +714,19 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     // 개선안: 되돌리기 (내 가장 최근 한 획). ack { ok, left }
     socket.on('undo', (ack) => {
       const r = clientId ? gallery.undo(clientId) : { ok: false, left: 0 };
+      if (typeof ack === 'function') ack(r);
+    });
+    // 3차 피드백: 터치 패드에 남는 내 그림. 새로고침·재접속한 폰이 다시 받아 간다 / 확대하려다 그어진 짧은 획 거두기
+    let ownAt = 0;
+    socket.on('mystrokes', (ack) => {
+      if (typeof ack !== 'function') return;
+      const now = Date.now();
+      if (!clientId || now - ownAt < 300) return ack({ ok: false });
+      ownAt = now;
+      ack({ ok: true, strokes: gallery.ownStrokes(clientId) });
+    });
+    socket.on('cancelStroke', (msg, ack) => {
+      const r = clientId ? gallery.cancelStroke(clientId, msg?.k) : { ok: false, left: 0 };
       if (typeof ack === 'function') ack(r);
     });
     socket.on('leaveQueue', () => clientId && gallery.leaveQueue(clientId));
@@ -797,6 +820,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
     // P5: 표시 화면이 다시 처음부터 그리고 싶을 때 (WebGL 컨텍스트 복구, 다시 그리기 실패)
     socket.on('canvas:sync', () => socket.emit('canvas:full', fullState()));
     socket.emit('state', gallery.publicState());
+    socket.emit('roster', gallery.roster());
     // 커서는 바뀔 때만 보내므로, 새로 붙은 화면에는 지금 목록을 바로 준다 (빈 목록이어도).
     socket.emit('cursors', gallery.cursors());
     lastCursorJson = '';
@@ -846,6 +870,12 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       const r = await deleteStrokes(items);
       log(`획 ${r.deleted}개 골라 삭제${r.rebake ? ` (구운 층 ${r.rebake}개 다시 굽기)` : ''}`);
       ack?.(r);
+    });
+    // 3차 피드백: 알맞지 않은 이름 숨기기·다시 보이기 (큰 화면에는 No.번호로)
+    socket.on('setNameHidden', ({ clientId, on } = {}, ack) => {
+      const ok = typeof clientId === 'string' && gallery.setNameHidden(clientId, !!on);
+      if (ok) { log(`이름 ${on ? '숨김' : '다시 보임'} ${clientId.slice(0, 8)}`); saveSoon(); }
+      ack?.({ ok });
     });
     socket.on('endSession', ({ clientId }) => gallery.finish(clientId, 'admin'));
     // P5 AY-2 비상 스위치 { key: 'joinPaused'|'touchOnly'|'camOff'|'maintenance', on }
@@ -1062,6 +1092,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
   app.get('/display', page('display/index.html'));
   app.get('/admin', page('admin/index.html'));
   app.get('/admin/poster', page('admin/poster.html')); // P5 AX-3 참여 포스터 (A4·A3)
+  app.use('/vendor/flags', express.static(path.join(pub, 'vendor/flags'), { maxAge: '7d' })); // 국기: 이름표가 흐를 때마다 다시 묻지 않게
   app.use(express.static(pub, { extensions: ['html'] }));
   app.use('/vendor/mixbox', express.static(path.join(root, 'node_modules/mixbox')));
   app.use('/vendor/tasks-vision', express.static(path.join(root, 'node_modules/@mediapipe/tasks-vision')));
@@ -1105,6 +1136,7 @@ export function startServer(cfg, { port = cfg.port } = {}) {
       devtest: { camMeasureMs: cfg.devtest.camMeasureMs }, // P4 AN: 폰 ?test=device 카메라 측정 시간
       lostLongMs: cfg.phone?.lostLongMs, // P5 AW: 오래 끊기면 QR 다시 찍기 안내
       qrOpenExternal: cfg.qr?.openExternalBrowser !== false, // P5 AX-2: QR 주소에 openExternalBrowser=1 (포스터가 같은 주소를 적음)
+      draw: { widths: cfg.widths, eraserRadiusPx: cfg.eraserRadiusPx, minPointDistPx: cfg.minPointDistPx }, // 3차 피드백: 폰 패드에 내 그림을 큰 화면과 같은 굵기로
       ...layoutConfig(),
     });
   });

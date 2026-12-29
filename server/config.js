@@ -239,6 +239,7 @@ export const config = {
   // 폰 한 대(소켓)당 pointer 상한 (토큰 버킷, 초당 perSec개). 넘치는 것(플러딩)은 버린다.
   pointerLimit: { perSec: 45 },
   // 서버 → 표시 화면 커서 묶음 전송 주기 (ms). 33ms = 30fps
+  roster: { max: num('ROSTER_MAX', 150) }, // 큰 화면 위 띠 명단에 도는 최대 인원 (최근 순, 3차 피드백)
   cursorMs: 33,
   // '내 커서 찾기' 확산 링: 사람당 minIntervalMs에 1번, 표시 화면에서 durationMs 동안
   pulse: { minIntervalMs: 2000, durationMs: 1200 },

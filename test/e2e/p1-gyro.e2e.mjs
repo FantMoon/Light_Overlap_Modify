@@ -114,6 +114,7 @@ async function openPhone(name, { query = '', sim = {}, hue = 200 } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, acceptDownloads: true });
   await ctx.addInitScript(({ hue }) => {
     localStorage.setItem('gyeopbit.color', JSON.stringify({ hue, family: 'warm', source: 'random' }));
+    localStorage.setItem('gyeopbit.profile', JSON.stringify({ name: null, country: null })); // 이름 화면(3차 피드백)은 '이름 없이'로 지나간 것으로
     localStorage.setItem('gyeopbit.lang', '"ko"'.slice(1, -1));
   }, { hue });
   if (sim) await ctx.addInitScript(SIM, sim);

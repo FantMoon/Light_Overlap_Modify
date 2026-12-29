@@ -15,6 +15,13 @@ import { createCamTrack } from './camtrack.js';
 import { createFusionCore, FUSION_DEFAULTS } from './fusion-core.js';
 import { ENGINES, CAM_ENGINES, engineAllowed as engineAllowedIn, pickEngine as pickEngineIn, decideTier, tierOf } from './capability.js';
 import { createSendState, decideSend } from './sendrule.js';
+// 3차 피드백: 이름·국적 / 터치 패드에 남는 내 그림 / 두 손가락 확대
+import { NAME_MAX, cleanName, cleanProfile } from '/shared/profile.js';
+import { COUNTRIES, commonFor, countryNamer, flagUrl } from '/shared/countries.js';
+import { zoomedEraser, ZOOM_MAX } from '/shared/zoomwidth.js';
+import { createPadView } from './padview.js';
+import { createMyDrawing } from './mydrawing.js';
+import { createPadPainter } from './padpaint.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -83,6 +90,9 @@ let gcfg = GYRO_DEFAULTS; // 전송 주기·움직임 문턱 등 (서버 config.
 let PW = 1920, PH = 800; // 그림 영역 px (전송 문턱 minMovePx 계산용)
 let ccfg = { oneEuro: { minCutoff: 1.0, beta: 0.02, dCutoff: 1.0 }, lostMs: 500 }; // 카메라 엔진 수치 (서버 config.cam)
 let fcfg = FUSION_DEFAULTS; // 융합 수치 (서버 config.fusion)
+// 터치 패드에 남는 내 그림 (3차 피드백, mydrawing.js): 서버와 같은 굵기·점 간격을 쓴다. 값은 설정이 오면 서버 것으로
+const drawCfg = { PW, PH, minDistPx: 2, widths: { s: 8, m: 18, l: 34 }, eraserPx: 36 };
+const drawing = createMyDrawing(drawCfg);
 let cfgCache = null; // 받은 서버 설정 (참여 탭 안에서 카메라를 await 없이 열 때 쓴다)
 configReady.then((cfg) => {
   cfgCache = cfg;
@@ -97,10 +107,12 @@ configReady.then((cfg) => {
   renderJoinPrivacy();
   if (cfg?.cam) ccfg = { ...ccfg, ...cfg.cam };
   if (cfg?.clock) clock.configure(cfg.clock); // 시계 재동기 주기 (서버 config.clock)
+  if (cfg?.draw) Object.assign(drawCfg, { widths: cfg.draw.widths, minDistPx: cfg.draw.minPointDistPx, eraserPx: cfg.draw.eraserRadiusPx });
   const p = cfg?.paint;
   if (!(p?.w > 0 && p?.h > 0)) return;
   aim.setAspect(p.w / p.h);
   PW = p.w; PH = p.h;
+  Object.assign(drawCfg, { PW, PH });
   gyro.core.setPaintSize(p.w, p.h);
   // 터치 패드 = 그림 영역과 같은 비율 (phone.css의 .pad)
   document.documentElement.style.setProperty('--paint-aspect', `${p.w} / ${p.h}`);
@@ -125,7 +137,7 @@ const debugReady = (async () => {
     params.delete('reset');
     params.delete('hue');
   } else if (params.has('reset')) {
-    ['color', 'clientId', 'inputMode'].forEach(store.del);
+    ['color', 'clientId', 'inputMode', 'profile'].forEach(store.del);
     clientId = uuid();
     store.set('clientId', clientId);
     myColor = null;
@@ -224,6 +236,7 @@ function renderIntro() {
   if (has) {
     $('saved-swatch').style.background = previewHex(myColor);
     setMe(previewHex(myColor));
+    renderSavedProfile();
   }
   renderJoinPrivacy();
 }
@@ -279,9 +292,96 @@ if (inApp) {
 $('btn-start').onclick = () => {
   // 테스트·시연용: ?debug=<토큰>&hue=200 처럼 주면 얼굴 인식을 건너뛰고 그 색상각을 쓴다
   if (debugToken && params.has('hue')) return setColor({ hue: Number(params.get('hue')), family: 'warm', source: 'test' });
+  if (!store.get('profile')) return openProfile('face'); // 3차 피드백: 얼굴을 보기 전에 이름·국적을 먼저
   startFace();
 };
-$('btn-join-saved').onclick = () => join();
+$('btn-join-saved').onclick = () => (store.get('profile') ? join() : openProfile('join'));
+
+// ── 이름 · 국적 (3차 피드백 '그린 게 누구인지'): 큰 화면 위 띠에 국기·이름·색으로 보인다. 이 기기에 기억하고 참여할 때 서버로 보낸다 ──
+let profNext = 'face'; // 적은 뒤 갈 곳: 'face' 얼굴 화면 | 'join' 바로 참여 (색이 이미 있음) | 'intro' 고치기
+let profCountry = null;
+function flagImg(cc) { return Object.assign(new Image(), { src: flagUrl(cc), alt: '', className: 'flag', draggable: false }); }
+function openProfile(next) {
+  profNext = next;
+  const p = cleanProfile(store.get('profile') || {});
+  $('prof-name').value = p.name || '';
+  profCountry = p.cc;
+  $('prof-error').hidden = true;
+  renderProfile();
+  show('profile');
+}
+function renderProfile() {
+  const lang = getLang();
+  const nameOf = countryNamer(lang);
+  const common = commonFor(lang);
+  $('prof-next').textContent = t({ face: 'profNext', join: 'join', intro: 'profSave' }[profNext]);
+  $('prof-chips').replaceChildren(...common.map((cc) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.cc = cc;
+    b.setAttribute('role', 'radio');
+    const n = document.createElement('span');
+    n.textContent = nameOf(cc);
+    b.append(flagImg(cc), n);
+    return b;
+  }));
+  const rest = COUNTRIES.filter((c) => !common.includes(c)).map((c) => [c, nameOf(c)]).sort((a, b) => a[1].localeCompare(b[1], lang));
+  $('prof-cc').replaceChildren(new Option(t('profOther'), ''), ...rest.map(([c, n]) => new Option(n, c)));
+  pickCountry(profCountry);
+}
+function pickCountry(cc) {
+  profCountry = cc;
+  let onChip = false;
+  for (const b of $('prof-chips').children) {
+    const on = b.dataset.cc === cc;
+    onChip ||= on;
+    b.setAttribute('aria-checked', String(on));
+  }
+  $('prof-cc').value = cc && !onChip ? cc : '';
+  $('prof-cc').classList.toggle('on', !!cc && !onChip);
+  if (cc) $('prof-error').hidden = true;
+  renderProfTag();
+}
+/** 큰 화면에 보일 모습 미리 보기 */
+function renderProfTag() {
+  const name = cleanName($('prof-name').value);
+  const label = document.createElement('b');
+  label.textContent = name || t('profNamePh');
+  label.classList.toggle('ph', !name);
+  const flag = profCountry ? flagImg(profCountry) : Object.assign(document.createElement('i'), { className: 'flag empty' });
+  $('prof-tag').replaceChildren(flag, label, Object.assign(document.createElement('i'), { className: 'dot' }));
+}
+function renderSavedProfile() {
+  const p = cleanProfile(store.get('profile') || {});
+  $('saved-prof').hidden = !store.get('profile');
+  $('saved-prof-tag').replaceChildren(...(p.cc ? [flagImg(p.cc)] : []), document.createTextNode(p.name || t('profNone')));
+}
+function saveProfile(profile) {
+  store.set('profile', profile);
+  $('prof-name').blur();
+  if (profNext === 'face') startFace();
+  else if (profNext === 'join') join(); // iOS 센서 권한은 이 탭 안에서 묻는다
+  else { renderIntro(); show('intro'); }
+}
+$('prof-form').onsubmit = (e) => { // '다음' 단추와 자판의 완료 키
+  e.preventDefault();
+  const name = cleanName($('prof-name').value);
+  const need = !name ? 'profNeedName' : !profCountry ? 'profNeedCountry' : null;
+  if (need) {
+    $('prof-error').textContent = t(need);
+    $('prof-error').dataset.key = need;
+    $('prof-error').hidden = false;
+    if (need === 'profNeedName') $('prof-name').focus(); else $('prof-name').blur(); // 자판을 닫아 나라 단추가 보이게
+    return;
+  }
+  saveProfile({ name, country: profCountry });
+};
+$('prof-skip').onclick = () => saveProfile({ name: null, country: null });
+$('prof-name').maxLength = NAME_MAX * 2; // 이모지처럼 두 칸을 쓰는 글자도 NAME_MAX자까지
+$('prof-name').oninput = () => { $('prof-error').hidden = true; renderProfTag(); };
+$('prof-chips').onclick = (e) => { const b = e.target.closest('button'); if (b) pickCountry(b.dataset.cc); };
+$('prof-cc').onchange = () => pickCountry($('prof-cc').value || null);
+$('btn-prof-edit').onclick = () => openProfile('intro');
 
 // ── 얼굴 등록 ──
 const ring = $('face-ring');
@@ -349,6 +449,9 @@ function refreshLangText() {
     if ($('done-name').textContent) $('done-name').textContent = name;
     if (!$('why').hidden) renderWhy();
   }
+  if (current === 'profile') renderProfile();
+  if (!$('prof-error').hidden) $('prof-error').textContent = t($('prof-error').dataset.key);
+  if (myColor) renderSavedProfile();
   renderOv();
   if (current === 'draw' && inputMode === 'touch') sizePad(); // '전체 보기'·안내 글
   if (lastQueuePos != null) $('queue-pos').textContent = t('queuePos', lastQueuePos);
@@ -563,12 +666,13 @@ function applyPendingTuning() {
 async function join() {
   markFunnel('joinMs');
   applyPendingTuning();
-  for (const b of [$('btn-join'), $('btn-join-saved'), $('btn-again')]) b.disabled = true;
+  for (const b of [$('btn-join'), $('btn-join-saved'), $('btn-again'), $('prof-next'), $('prof-skip')]) b.disabled = true;
   try {
     await decideInputMode(); // iOS 권한 요청은 버튼 탭 안에서 해야 한다
     requestWakeLock();
     // 색상 직접 지정(?hue)은 서버가 디버그 토큰을 확인한다
-    const msg = myColor?.source === 'test' ? { ...myColor, debugToken } : myColor;
+    const profile = store.get('profile'); // { name, country } — 이름 없이 참여하면 둘 다 null
+    const msg = { ...myColor, ...(myColor?.source === 'test' && { debugToken }), ...(profile && { profile }) };
     const status = await new Promise((r) => socket.emit('join', msg, r));
     if (status?.paused) notice('joinPaused'); // 새 참여 멈춤: 지금 화면 그대로 (띠는 route가)
     if (status?.error) {
@@ -581,7 +685,7 @@ async function join() {
     }
     route(status);
   } finally {
-    for (const b of [$('btn-join'), $('btn-join-saved'), $('btn-again')]) b.disabled = false;
+    for (const b of [$('btn-join'), $('btn-join-saved'), $('btn-again'), $('prof-next'), $('prof-skip')]) b.disabled = false;
   }
 }
 
@@ -1013,12 +1117,15 @@ const padMapCv = $('pad-map-cv');
 const padMapCtx = padMapCv.getContext('2d');
 let touchPos = null;
 let touching = false;
-let trail = []; // 그림 영역 기준 0~1 좌표 (창을 옮겨도 선 자리가 맞게)
 // 개선안(2차 피드백 '터치 화면이 훨씬 커져야'): 크게 그리기 = 패드가 남은 높이를 모두 쓰고, 그림 영역의 한 부분(창)을 맡는다.
-// 창 높이 = 그림 영역 전체 높이, 창 너비 = 패드 비율만큼 (세로 폰에서 그림 영역의 약 1/3). 아래 띠(미니맵)를 밀어 창을 옮긴다.
-// '전체 보기'를 누르면 예전처럼 패드 = 그림 영역 전체(같은 비율). 고른 방식은 이 기기에 기억한다.
+// '전체'를 누르면 패드 = 그림 영역 전체(같은 비율). 고른 방식은 이 기기에 기억한다.
+// 3차 피드백: 어느 쪽이든 두 손가락(또는 ＋/－)으로 5배까지 확대하고, 내가 그린 그림은 완료할 때까지 패드에 남는다.
+//   창 계산 padview.js · 내 그림 mydrawing.js · 그리기 padpaint.js
 let padZoom = store.get('padZoom') !== false;
-const view = { x0: 0, ww: 1, placed: false }; // 창 왼쪽 끝·너비 (그림 영역 너비 기준 0~1)
+const view = createPadView();
+const painter = createPadPainter(drawCfg);
+let viewPlaced = false;
+const dpr = () => Math.min(3, devicePixelRatio || 1);
 function sizePad() {
   const area = $('touch-area');
   area.classList.toggle('full', !padZoom);
@@ -1029,23 +1136,23 @@ function sizePad() {
     area.classList.add('full');
     r = pad.getBoundingClientRect();
   }
-  area.classList.toggle('zoomed', ww < 1);
-  const center = view.placed ? view.x0 + view.ww / 2 : 0.5;
-  view.ww = ww;
-  view.x0 = Math.min(1 - ww, Math.max(0, center - ww / 2));
-  view.placed = true;
-  pad.width = Math.round(r.width * devicePixelRatio);
-  pad.height = Math.round(r.height * devicePixelRatio);
-  const m = padMap.getBoundingClientRect();
-  padMapCv.width = Math.round(m.width * devicePixelRatio);
-  padMapCv.height = Math.round(m.height * devicePixelRatio);
+  view.setBase(ww, !viewPlaced);
+  viewPlaced = true;
+  const fit = (cv, box) => {
+    const w = Math.round(box.width * dpr()), h = Math.round(box.height * dpr());
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  };
+  fit(pad, r);
+  painter.resize(pad.width, pad.height);
   $('pad-zoom').textContent = t(padZoom ? 'padWhole' : 'padZoom');
   $('pad-zoom').setAttribute('aria-label', t(padZoom ? 'padWholeAria' : 'padZoomAria'));
   $('pad-zoom').hidden = padZoom && ww === 1; // 크게 그릴 자리가 없으면(가로 폰 등) 버튼을 숨긴다
   $('touch-hint').textContent = t('touchHint');
   renderPadWin();
-  // 처음 크게 그리기를 쓰는 기기: 아래 띠를 밀어 옮긴다는 안내를 한 번
-  if (ww < 1 && !store.get('padHintShown')) { store.set('padHintShown', true); notice('touchHintZoom', 5000); }
+  fit(padMapCv, padMap.getBoundingClientRect());
+  padKey = '';
+  // 처음 터치로 그리는 기기: 두 손가락 확대·작은 지도 안내를 한 번
+  if (!store.get('zoomHintShown')) { store.set('zoomHintShown', true); notice('touchHintZoom', 6000); }
 }
 /** 터치 모드: 겹침 현황·지우개 안내를 패드 위(가운데 위)에 얹어 패드가 그만큼 커지게. 다른 모드는 원래 자리 */
 function placeStatus() {
@@ -1055,15 +1162,32 @@ function placeStatus() {
   else if (!onPad && st.parentElement === padHit) $('touch-area').parentElement.insertBefore(st, $('aim-area'));
   st.classList.toggle('on-pad', onPad);
 }
+/** 작은 지도 위의 창·배율 글 (창이 움직일 때마다) */
 function renderPadWin() {
+  const area = $('touch-area');
+  if (area.classList.contains('zoomed') === view.whole) { // 창이 전체면 지도 대신 안내 글
+    area.classList.toggle('zoomed', !view.whole);
+    const m = padMap.getBoundingClientRect();
+    padMapCv.width = Math.round(m.width * dpr());
+    padMapCv.height = Math.round(m.height * dpr());
+  }
   const w = $('pad-win');
   w.style.left = `${view.x0 * 100}%`;
   w.style.width = `${view.ww * 100}%`;
+  w.style.top = `${view.y0 * 100}%`;
+  w.style.height = `${view.hh * 100}%`;
   padMap.setAttribute('aria-valuenow', String(Math.round((view.x0 / Math.max(1e-6, 1 - view.ww)) * 100)));
+  $('zoom-label').textContent = `${view.z.toFixed(1)}×`;
+  $('zoom-out').disabled = view.z <= 1;
+  $('zoom-in').disabled = view.z >= ZOOM_MAX;
 }
+$('zoom-in').onclick = () => { view.step(1); renderPadWin(); };
+$('zoom-out').onclick = () => { view.step(-1); renderPadWin(); };
+$('zoom-label').onclick = () => { view.zoomTo(1); renderPadWin(); };
 $('pad-zoom').onclick = () => {
   padZoom = !padZoom;
   store.set('padZoom', padZoom);
+  view.zoomTo(1);
   sizePad();
 };
 addEventListener('resize', () => {
@@ -1071,19 +1195,15 @@ addEventListener('resize', () => {
   if (inputMode === 'touch') sizePad();
   fitStyleRow(); // 가로·세로를 바꾸면 붓 줄 수가 달라질 수 있다
 });
-const padPoint = (e) => {
-  const r = pad.getBoundingClientRect();
-  const u = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-  return { x: view.x0 + u * view.ww, y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
-};
-// 미니맵: 누른 자리로 창 가운데를 옮기고, 끌면 따라간다. 큰 화면의 내 커서도 창 가운데로 옮겨 '어디를 그리는지' 보이게
+// 손가락 자리: 패드 기준 0~1 → 그림 영역 0~1
+const padUV = (x, y, r = pad.getBoundingClientRect()) => [Math.min(1, Math.max(0, (x - r.left) / r.width)), Math.min(1, Math.max(0, (y - r.top) / r.height))];
+const padPoint = (e) => view.toPaint(...padUV(e.clientX, e.clientY));
+// 작은 지도: 누른 자리로 창 가운데를 옮기고, 끌면 따라간다 (확대하면 위아래로도)
 let mapPointer = null;
 function moveWindowTo(e) {
   const r = padMap.getBoundingClientRect();
-  const cx = (e.clientX - r.left) / r.width;
-  view.x0 = Math.min(1 - view.ww, Math.max(0, cx - view.ww / 2));
+  view.moveTo((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
   renderPadWin();
-  if (!touching) touchPos = { x: view.x0 + view.ww / 2, y: touchPos?.y ?? 0.5 };
 }
 padMap.addEventListener('pointerdown', (e) => {
   e.preventDefault();
@@ -1093,79 +1213,114 @@ padMap.addEventListener('pointerdown', (e) => {
 });
 padMap.addEventListener('pointermove', (e) => { if (e.pointerId === mapPointer) moveWindowTo(e); });
 for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) padMap.addEventListener(ev, (e) => { if (e.pointerId === mapPointer) mapPointer = null; });
-padMap.addEventListener('keydown', (e) => { // 키보드·보조 기기: 왼쪽·오른쪽 화살표로 창의 절반씩
-  const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
-  if (!d) return;
+padMap.addEventListener('keydown', (e) => { // 키보드·보조 기기: 화살표로 창의 절반씩, +/-로 배율
+  const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] || [0, 0];
+  const dz = e.key === '+' || e.key === '=' ? 1 : e.key === '-' ? -1 : 0;
+  if (!dx && !dy && !dz) return;
   e.preventDefault();
-  view.x0 = Math.min(1 - view.ww, Math.max(0, view.x0 + (d * view.ww) / 2));
+  if (dz) view.step(dz);
+  else view.moveTo(view.center.x + (dx * view.ww) / 2, view.center.y + (dy * view.hh) / 2);
   renderPadWin();
 });
-// 한 손가락만 따라간다: 두 번째 손가락이 닿아도 선이 손가락 사이로 건너뛰지 않고, 그 손가락을 떼도 그리기가 끊기지 않는다
-let padPointer = null;
+
+// 패드 손가락 (3차 피드백): 한 손가락 = 그리기, 두 손가락 = 확대·이동.
+//   첫 손가락은 PEND_MS 동안 또는 PEND_PX만큼 움직일 때까지 기다렸다가 처음 닿은 자리부터 긋는다 (확대하려는 손가락이 점을 찍지 않게).
+//   그래도 막 시작한 짧은 획 위에 두 번째 손가락이 오면 그 획을 거두고 확대로 바꾼다. 한참 긋던 중이면 두 번째 손가락은 무시한다 (예전 그대로).
+//   확대한 뒤에는 손가락을 모두 뗐다가 다시 대야 그려진다.
+const PEND_MS = 70, PEND_PX = 6, YOUNG_MS = 250, YOUNG_PX = 24;
+const fingers = new Map(); // pointerId → { x, y }
+let pend = null; // 막 닿아 아직 선인지 확대인지 모르는 손가락 { id, x, y, at, p }
+let drawFinger = null; // 긋는 중인 손가락 { id, x, y, at, far }
+let strokeStart = null; // 아직 보내지 않은 새 획의 첫 점 (보낼 때까지 손을 떼도 남는다 → 톡 찍은 점도 그려진다)
+let pinch = null; // { ids, g }
+function padDown() {
+  touching = true;
+  touchPos = strokeStart = pend.p;
+  drawFinger = { id: pend.id, x: pend.x, y: pend.y, at: performance.now(), far: 0 };
+  drawing.breakStroke(); // 뗐다 바로 다시 대도 앞 획과 이어지지 않게
+  pend = null;
+}
+function padUp() { touching = false; drawFinger = null; }
+function startPinch() {
+  pend = null;
+  if (touching) { // 막 시작한 짧은 획: 없던 일로
+    padUp();
+    strokeStart = null;
+    const k = drawing.cancelLive();
+    if (k != null) {
+      setUndo(undoLeft - 1);
+      socket.emit('cancelStroke', { k }, (r) => { if (r) setUndo(r.left); });
+    }
+  }
+  const [a, b] = [...fingers.keys()];
+  pinch = { ids: [a, b], g: view.pinchStart(...pinchNow(a, b)) };
+}
+function pinchNow(a, b) {
+  const p = fingers.get(a), q = fingers.get(b);
+  return [Math.hypot(p.x - q.x, p.y - q.y), ...padUV((p.x + q.x) / 2, (p.y + q.y) / 2)];
+}
 padHit.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  if (touching && padPointer !== e.pointerId) return;
-  padPointer = e.pointerId;
+  if (fingers.size >= 2) return; // 셋째 손가락부터는 무시
+  const lifted = !fingers.size;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   padHit.setPointerCapture(e.pointerId);
-  touching = true;
-  touchPos = padPoint(e);
-  trail.push({ ...touchPos, t: performance.now(), start: true });
+  if (lifted) {
+    pend = { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now(), p: padPoint(e) };
+    if (e.pointerType !== 'touch') padDown(); // 마우스·펜은 확대 손짓이 없으니 바로
+  } else if (pend || (touching && performance.now() - drawFinger.at < YOUNG_MS && drawFinger.far < YOUNG_PX)) startPinch();
 });
 padHit.addEventListener('pointermove', (e) => {
-  if (!touching || e.pointerId !== padPointer) return;
+  const f = fingers.get(e.pointerId);
+  if (!f) return;
+  f.x = e.clientX; f.y = e.clientY;
+  if (pinch) {
+    if (!pinch.ids.includes(e.pointerId)) return;
+    view.pinchMove(pinch.g, ...pinchNow(...pinch.ids));
+    renderPadWin();
+    return;
+  }
+  if (pend?.id === e.pointerId && Math.hypot(f.x - pend.x, f.y - pend.y) >= PEND_PX) padDown();
+  if (!touching || e.pointerId !== drawFinger.id) return;
+  drawFinger.far = Math.max(drawFinger.far, Math.hypot(f.x - drawFinger.x, f.y - drawFinger.y));
   touchPos = padPoint(e);
-  trail.push({ ...touchPos, t: performance.now() });
 });
 for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   padHit.addEventListener(ev, (e) => {
-    if (e.pointerId !== padPointer) return;
-    padPointer = null;
-    touching = false;
+    if (!fingers.delete(e.pointerId)) return;
+    if (pinch?.ids.includes(e.pointerId)) { pinch = null; return; } // 남은 손가락은 뗄 때까지 그리지 않는다
+    if (pend?.id === e.pointerId) { if (ev === 'pointerup') padDown(); else pend = null; } // 톡 찍은 점
+    if (drawFinger?.id === e.pointerId) padUp();
   });
 }
 /** 그리기 화면을 떠나거나 앱이 가려질 때: 누르고 있던 상태를 모두 놓는다 */
 function stopDrawInput() {
   if (holding) setHold(false);
-  touching = false;
-  padPointer = null;
+  fingers.clear();
+  pend = pinch = strokeStart = null;
+  padUp();
 }
 // 전화·알림 센터·다른 앱으로 가면 손을 뗀 것으로 (pointerup이 오지 않는 기기가 있다)
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stopDrawInput(); });
 addEventListener('pagehide', stopDrawInput);
 
-function drawTrail(now) {
-  const w = pad.width, h = pad.height;
-  padCtx.clearRect(0, 0, w, h);
-  trail = trail.filter((p) => now - p.t < 2500);
-  // 패드: 창 안의 선만 (창 기준 좌표로). 굵기는 그림 영역에 그려지는 굵기와 같은 비율로 (크게 그리면 굵게 보인다)
-  const lw = ({ s: 3, m: 6, l: 11 })[tool.width] * devicePixelRatio / view.ww ** 0.5;
-  strokeTrail(padCtx, now, (p) => [((p.x - view.x0) / view.ww) * w, p.y * h], lw);
-  if (view.ww < 1) { // 미니맵: 그림 영역 전체에 내 최근 선
-    const mw = padMapCv.width, mh = padMapCv.height;
-    padMapCtx.clearRect(0, 0, mw, mh);
-    strokeTrail(padMapCtx, now, (p) => [p.x * mw, p.y * mh], 2 * devicePixelRatio);
-    if (touchPos) {
-      padMapCtx.fillStyle = myHex || '#888';
-      padMapCtx.beginPath();
-      padMapCtx.arc(touchPos.x * mw, touchPos.y * mh, 3 * devicePixelRatio, 0, Math.PI * 2);
-      padMapCtx.fill();
-    }
-  }
+// 패드에 내 그림을 그린다. 바뀐 것이 없으면 아무것도 하지 않는다
+let padKey = '';
+function drawPad(now) {
+  const eraser = tool.tool === 'eraser' && touching && touchPos ? { ...touchPos, r: zoomedEraser(drawCfg.eraserPx, view.z) } : null;
+  const tail = touching && !eraser ? touchPos : null;
+  const key = [view.x0, view.y0, view.ww, view.hh, drawing.epoch, drawing.list.length, drawing.live?.pts.length, touchPos?.x, touchPos?.y, touching, tool.tool, myHex, pad.width].join();
+  if (key === padKey) return;
+  padHit.classList.toggle('busy', touching || !!pinch);
+  painter.setColor(myHex);
+  const again = painter.draw(padCtx, drawing, view, now, { tail, eraser });
+  if (!view.whole) painter.drawMap(padMapCtx, drawing, touchPos);
+  padKey = again ? '' : key;
 }
-function strokeTrail(ctx, now, xy, lw) {
-  ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.lineWidth = lw;
-  ctx.strokeStyle = tool.tool === 'eraser' ? '#999' : myHex;
-  for (let i = 1; i < trail.length; i++) {
-    const a = trail[i - 1], b = trail[i];
-    if (b.start) continue;
-    ctx.globalAlpha = Math.max(0, 1 - (now - b.t) / 2500);
-    ctx.beginPath();
-    ctx.moveTo(...xy(a));
-    ctx.lineTo(...xy(b));
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
+/** 새로고침·재접속: 서버가 가진 내 그림으로 패드를 다시 채운다 (고정된 그림은 큰 화면에만) */
+function syncDrawing() {
+  const after = drawing.breakStroke();
+  socket.emit('mystrokes', (r) => { if (r?.ok) drawing.sync(r.strokes, after); });
 }
 
 // 좌표 전송 루프 (P1): 그리는 중 최대 sendHzDraw(30)회/초, 겨누는 중(누르지 않음) 최대 sendHzAim(30)회/초.
@@ -1209,6 +1364,10 @@ function loop(now) {
   if (current === 'gcalib') $('gcal-tap').disabled = gyro.running && !gyro.core.stats.ready;
   if (current === 'fstart' && fz.core) fz.core.read(now); // 융합 시작 화면: 상태를 움직인다 (첫 LOCKED → 그리기)
   if (current !== 'draw') return;
+  sendPointer(now);
+  if (inputMode === 'touch') drawPad(now);
+}
+function sendPointer(now) {
   let pos = null, down = false, q = 1;
   if (inputMode === 'aim') { pos = aim.read(now); down = holding && !!pos; }
   else if (inputMode === 'cam') {
@@ -1220,16 +1379,23 @@ function loop(now) {
   } else if (inputMode === 'fused') {
     const f = readFused(now); // 처음 기준을 잡기 전이면 null
     if (f) { pos = f.pos; q = f.q; down = f.down; }
-  } else { pos = touchPos; down = touching; drawTrail(now); }
+  } else {
+    if (pend && now - pend.at >= PEND_MS) padDown();
+    pos = strokeStart ?? touchPos;
+    down = touching || !!strokeStart;
+  }
   if (!pos) return;
-  const msg = { x: +pos.x.toFixed(4), y: +pos.y.toFixed(4), down, tool: tool.tool, style: tool.style, width: tool.width };
+  if (!socket.connected) { drawing.breakStroke(); strokeStart = null; sendSt.wasDown = false; return; } // 끊긴 동안의 좌표는 서버가 받지 못한다. 다시 붙으면 새 획부터
+  const msg = { x: +pos.x.toFixed(4), y: +pos.y.toFixed(4), down, tool: tool.tool, style: tool.style, width: tool.width, ...(inputMode === 'touch' && view.z > 1 && { z: +view.z.toFixed(2) }) }; // z: 확대 배율 (선이 그만큼 가늘게)
   if (!decideSend(sendSt, { now, msg, touch: inputMode === 'touch', PW, PH }, gcfg, testMode)) return;
   // 지연 측정(P0-2): t = 보낸 시각(서버 시계 기준), src = 입력 방식, q = 입력 품질
   // (gyro: 2점 보정 1.0, 빨리 시작 0.5, 화면에서 크게 벗어남 0.3. aim·touch는 1).
   // 시계를 맞추기 전에는 t를 빼고 보낸다 (서버는 t 없는 값은 지연 기록에서 무시).
-  socket.emit('pointer', { ...msg, src: inputMode, q, ...(clock.synced && { t: clock.now() }) });
-  if (down && !lastSentDown && tool.tool === 'pen') setUndo(undoLeft + 1); // 새 획 → 되돌리기 켬 (정확한 수는 서버 답으로)
-  lastSentDown = down;
+  // k = 이 획의 번호: 서버가 { id, k }로 답하면 패드의 획과 짝짓는다 (mydrawing.js)
+  const { k, started } = drawing.add(msg);
+  strokeStart = null;
+  socket.emit('pointer', { ...msg, ...(k != null && { k }), src: inputMode, q, ...(clock.synced && { t: clock.now() }) });
+  if (started) setUndo(undoLeft + 1); // 새 획 → 되돌리기 켬 (정확한 수는 서버 답으로)
   if (down && tool.tool === 'pen' && ov.firstStrokeAt == null) { ov.firstStrokeAt = Date.now(); markFunnel('firstStrokeMs'); }
   if (pulsePending && inputMode !== 'touch') { pulsePending = false; sendPulse(); } // 보정 직후 첫 좌표 뒤: 내 커서 찾기 링
 }
@@ -1245,7 +1411,7 @@ function updateTimer() {
 setInterval(() => current === 'draw' && updateTimer(), 500);
 
 // ── 되돌리기 (개선안): 내가 그은 선 중 아직 고정되지 않은 가장 최근 한 획. 서버가 남은 수(left)를 알려 준다 ──
-let undoLeft = 0, undoBusy = false, lastSentDown = false;
+let undoLeft = 0, undoBusy = false;
 function setUndo(n) { undoLeft = Math.max(0, n | 0); $('btn-undo').disabled = undoLeft === 0; }
 $('btn-undo').onclick = () => {
   if (undoBusy || holding || touching) return; // 그리는 중(누르는 중)에는 무시: 손을 뗀 뒤에
@@ -1256,7 +1422,7 @@ $('btn-undo').onclick = () => {
     undoBusy = false;
     if (!r || r.busy) return;
     setUndo(r.left);
-    if (r.ok) { trail = []; notice('undone', 1600); } else notice('undoNothing', 3000);
+    if (r.ok) notice('undone', 1600); else notice('undoNothing', 3000);
   });
 };
 
@@ -1274,7 +1440,9 @@ function showDone(reason, summary) {
   renderDoneSummary(summary);
   $('done-swatch').style.background = myHex || previewHex(myColor);
   $('done-title').textContent = t(doneTitleKey(reason));
-  setHold(false); touching = false; trail = [];
+  setHold(false);
+  stopDrawInput();
+  drawing.clear();
   setUndo(0);
   hideChip();
   camTrack?.stop('done');
@@ -1301,6 +1469,7 @@ socket.on('connect', () => {
     if (deviceTest) return; // 기기 시험: 참여 상태로 화면을 옮기지 않는다
     // 새로고침·재접속: 진행 중이던 상태로 복귀. idle도 넘겨야 그리던 화면이 멈추지 않는다.
     route(status);
+    if (status?.state === 'active') syncDrawing();
     // 끊긴 동안 서버가 지운 보정 링을 다시 띄운다
     if (current === 'gcalib' && gyro.running && calibStepSent != null) emitCalib(calibStepSent);
   });
@@ -1317,6 +1486,9 @@ socket.on('disconnect', () => {
 });
 socket.on('connect', () => clearTimeout(lostLongTimer));
 socket.on('status', route);
+// 3차 피드백: 내 획의 서버 번호 / 지워진 내 획 (되돌리기·지우개·운영자 삭제·새 캔버스) → 패드에서도 지운다
+socket.on('own:start', (m) => drawing.onStart(m));
+socket.on('own:remove', (m) => { drawing.remove(m); if (Number.isFinite(m?.left)) setUndo(m.left); });
 socket.on('joinPaused', ({ paused } = {}) => { joinPausedNow = !!paused; renderPaused(); }); // P5 AY-2
 socket.on('ended', ({ reason, summary } = {}) => showDone(reason, summary));
 
@@ -1501,6 +1673,7 @@ function readCam(now) {
  */
 function endStroke(src, q) {
   setHold(false);
+  drawing.breakStroke(); // 패드에 남는 내 그림도 여기서 끊는다
   if (!sendSt.wasDown || !sendSt.lastXY) return;
   socket.emit('pointer', { x: sendSt.lastXY.x, y: sendSt.lastXY.y, down: false, tool: tool.tool, style: tool.style, width: tool.width, src, q, ...(clock.synced && { t: clock.now() }) });
   Object.assign(sendSt, { wasDown: false, lastMsg: '', lastSent: performance.now(), stopPending: false });

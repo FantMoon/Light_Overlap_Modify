@@ -131,6 +131,7 @@ async function openPhone(browser, name, { query = '', camera = true, sim = {}, v
   await ctx.addInitScript(({ hue, deviceName }) => {
     localStorage.setItem('gyeopbit.lang', 'ko');
     if (hue != null) localStorage.setItem('gyeopbit.color', JSON.stringify({ hue, family: 'warm', source: 'random' })); // 저장된 색으로 바로 참여
+    localStorage.setItem('gyeopbit.profile', JSON.stringify({ name: null, country: null })); // 이름 화면(3차 피드백)은 '이름 없이'로 지나간 것으로
     if (deviceName) localStorage.setItem('gyeopbit.deviceName', JSON.stringify(deviceName));
   }, { hue, deviceName });
   if (sim) await ctx.addInitScript(SIM, sim);

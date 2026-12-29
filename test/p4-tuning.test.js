@@ -146,7 +146,9 @@ test('/api/config: 최상위 키 목록 고정, cam·fusion에 고급 설정이 
   const { base, connect } = start(t);
   const cfg0 = await (await fetch(`${base}/api/config`)).json();
   assert.deepEqual(Object.keys(cfg0).sort(), [
-    'aimEngine', 'band', 'calibDots', 'cam', 'camMode', 'clock', 'devtest', 'fusion', 'gyro',
+    'aimEngine', 'band', 'calibDots', 'cam', 'camMode', 'clock', 'devtest',
+    'draw', // 3차 피드백: 붓 굵기·지우개·점 간격 (폰 패드에 내 그림을 같은 굵기로, 추가만)
+    'fusion', 'gyro',
     'lostLongMs', // P5 AW: 폰이 오래 끊겼을 때 안내까지 (추가만)
     'markers', 'maxActive', 'paint', 'physicalWidthM', 'publicUrl',
     'qrOpenExternal', // P5 AX: QR 주소에 openExternalBrowser=1 (추가만)

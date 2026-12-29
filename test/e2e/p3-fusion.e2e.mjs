@@ -161,6 +161,7 @@ async function openPhone(browser, name, { query = '', hue = 200, camera = true, 
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, ...(camera && { permissions: ['camera'] }) });
   await ctx.addInitScript(({ hue }) => {
     localStorage.setItem('gyeopbit.color', JSON.stringify({ hue, family: 'warm', source: 'random' }));
+    localStorage.setItem('gyeopbit.profile', JSON.stringify({ name: null, country: null })); // 이름 화면(3차 피드백)은 '이름 없이'로 지나간 것으로
     localStorage.setItem('gyeopbit.lang', 'ko');
   }, { hue });
   if (sim) await ctx.addInitScript(SIM, sim);
@@ -217,7 +218,7 @@ try {
   const idF = await clientIdOf(F);
   check('F: 탭 전 첫 화면(저장된 색으로 참여)에 카메라 안내', (await F.evaluate(() => [...document.querySelectorAll('.join-privacy')].filter((e) => !e.hidden && e.offsetParent !== null).map((e) => e.textContent)))[0] === KO.privacy);
   await F.click('#btn-join-saved');
-  const fst = await until(async () => (await screen(F)) === 'fstart' && { title: await F.textContent('[data-screen="fstart"] h2'), status: await text(F, '#fstart-status'), svg: await F.evaluate(() => !!document.querySelector('[data-screen="fstart"] svg.posture-figure')), noCam: await text(F, '#btn-nocam-start') }, 3000, 20);
+  const fst = await until(async () => (await screen(F)) === 'fstart' && { title: await F.textContent('section[data-screen="fstart"] h2'), status: await text(F, '#fstart-status'), svg: await F.evaluate(() => !!document.querySelector('[data-screen="fstart"] svg.posture-figure')), noCam: await text(F, '#btn-nocam-start') }, 3000, 20);
   check('F: 자세 안내 화면 (문구 + 그림 + 찾는 중 + 카메라 없이 그리기)', fst && fst.title === KO.posture && fst.status === KO.starting && fst.svg && fst.noCam === KO.noCam, JSON.stringify(fst));
   const calls = await F.evaluate(() => window.__sim.calls);
   const want = ['DeviceMotionEvent', 'DeviceOrientationEvent', 'getUserMedia'];

@@ -392,18 +392,22 @@ body[data-screen="draw"] #inapp { display: none; }
 .touch-area.full { justify-content: center; }
 .touch-area.full .pad-hit { flex: 0 0 auto; min-height: 0; }
 .touch-area.full .pad { position: static; width: 100%; aspect-ratio: var(--paint-aspect, 1920 / 800); }
-.pad-nav { display: flex; align-items: center; gap: 8px; min-height: 44px; }
-.pad-map { position: relative; flex: 1 1 auto; height: 44px; border-radius: 12px; background: #f6f2ea; touch-action: none; cursor: pointer;
+.pad-nav { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; } /* 높이는 늘 같게: 확대하는 도중에 패드 크기가 바뀌지 않는다 */
+.pad-map { position: relative; flex: 1 1 100px; max-width: 220px; height: 48px; border-radius: 12px; background: #f6f2ea; touch-action: none; cursor: pointer;
   box-shadow: inset 0 0 0 1px rgba(28, 27, 33, .12); -webkit-touch-callout: none; }
 .pad-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; pointer-events: none; }
-.pad-win { position: absolute; top: 3px; bottom: 3px; border-radius: 9px; background: rgba(255, 255, 255, .5); pointer-events: none;
+.pad-win { position: absolute; box-sizing: border-box; min-width: 14px; min-height: 10px; border-radius: 7px; background: rgba(255, 255, 255, .25); pointer-events: none;
   box-shadow: 0 0 0 2px var(--ink), 0 2px 8px rgba(0, 0, 0, .15); }
 .pad-map:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
-.pad-win::before, .pad-win::after { content: '‹'; position: absolute; top: 50%; left: 4px; transform: translateY(-52%); font-size: 18px; line-height: 1; color: var(--ink); opacity: .55; }
-.pad-win::after { content: '›'; left: auto; right: 4px; }
 .touch-hint { flex: 1 1 auto; margin: 0; line-height: 1.3; }
 .touch-area:not(.zoomed) .pad-map { display: none; }
 .touch-area.zoomed .touch-hint { display: none; }
+/* 3차 피드백: 확대 단추 (−  2.0×  +). 가운데 글을 누르면 원래 크기 */
+.zoom-seg { flex: none; display: flex; align-items: center; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .62); }
+.zoom-seg button { min-width: 44px; min-height: 44px; font-size: 20px; line-height: 1; color: var(--ink); touch-action: manipulation; }
+.zoom-seg button:disabled { opacity: .3; }
+#zoom-label { min-width: 46px; font-size: 13px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 374px) { #zoom-label { display: none; } }
 .pad-zoom { flex: none; width: auto; min-width: 64px; min-height: 44px; padding: 0 14px; font-size: 14px; white-space: nowrap; }
 /* 터치 모드: 겹침 현황·지우개 안내는 패드 위 가운데 위에 작게 얹는다 (손가락은 그대로 패드로) */
 .draw-status { display: flex; flex-direction: column; min-height: 36px; } /* 예전처럼 아주 작은 화면에서는 칩 높이(36px)까지 줄어들 수 있게 */
@@ -577,3 +581,54 @@ html:lang(ko) .eyebrow, html:lang(ja) .eyebrow { letter-spacing: .22em; font-siz
 .done-stats div { background: rgba(255, 255, 255, .55); border: 1px solid var(--line); }
 .done-stats b { font-weight: 700; }
 .mix-chip { box-shadow: 0 0 0 1px var(--line); }
+
+/* 이름 · 국적 (3차 피드백) */
+.prof { display: flex; flex-direction: column; gap: 14px; }
+.prof-card { padding: 18px 16px; display: flex; flex-direction: column; gap: 10px; }
+.prof-label { font-size: 14px; font-weight: 600; }
+.prof-chips + select { margin-top: 2px; }
+.prof-card .prof-label:not(:first-child) { margin-top: 8px; }
+.prof input, .prof select { width: 100%; min-height: 50px; padding: 0 14px; border: 1px solid var(--line); border-radius: 14px; background: #fff; color: var(--ink);
+  font: inherit; font-size: 17px; -webkit-user-select: text; user-select: text; appearance: none; -webkit-appearance: none; }
+.prof input::placeholder { color: var(--muted); opacity: .7; }
+.prof input:focus-visible, .prof select:focus-visible { outline: 2px solid var(--ink); outline-offset: -1px; }
+.prof select { font-size: 16px; padding-right: 38px; color: var(--muted); text-overflow: ellipsis;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236e6b75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E") right 12px center / 20px no-repeat; }
+.prof select.on { color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--ink); }
+.prof-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.prof-chips button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 58px; padding: 6px 2px;
+  border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .7); font-size: 12.5px; line-height: 1.2; color: var(--ink); }
+.prof-chips button[aria-checked="true"] { background: #fff; font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--ink); border-color: transparent; }
+.prof-chips span { max-width: 100%; overflow-wrap: anywhere; }
+.flag { display: inline-block; flex: none; width: 30px; height: 20px; border-radius: 4px; object-fit: cover; box-shadow: 0 0 0 1px rgba(28, 27, 33, .12); vertical-align: middle; pointer-events: none; }
+.flag.empty { background: rgba(28, 27, 33, .07); }
+.prof-preview { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.prof-preview p { align-self: stretch; }
+#prof-skip { min-height: 44px; }
+.prof-tag { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; min-height: 44px; padding: 0 16px; border-radius: 999px; background: var(--card-solid); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.prof-tag b { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prof-tag b.ph { color: var(--muted); font-weight: 500; }
+.prof-tag .dot { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--iris); }
+body[data-me="1"] .prof-tag .dot { background: var(--me); }
+.prof-error { text-align: center; font-weight: 600; color: #b3261e; }
+.saved-prof { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.prof-line { display: inline-flex; align-items: center; gap: 10px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* 내 그림이 패드에 남으므로: 긋는 동안에는 패드 위의 겹침 현황을 비켜 두고, 전체 보기(세로 폰)에서는 패드 바깥 위쪽에 둔다 */
+.draw-status.on-pad { transition: opacity .2s; }
+.pad-hit.busy .draw-status.on-pad { opacity: 0; }
+@media (orientation: portrait) { .touch-area.full .draw-status.on-pad { top: -34px; } }
+/* 이름 화면: 세로로 짧은 폰에서는 '다음' 단추만 화면 아래에 늘 보이게 하고(둘째 단추는 스크롤 끝에), 간격을 줄여 나라 단추를 가리지 않는다 */
+section[data-screen="profile"] > .actions { position: static; background: none; }
+@media (orientation: portrait) {
+  section[data-screen="profile"] > .actions { display: contents; }
+  #prof-next { margin-top: auto; position: sticky; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 2; }
+}
+@media (orientation: portrait) and (max-height: 720px) {
+  section[data-screen="profile"] { gap: 10px; }
+  .prof-preview { gap: 6px; }
+  .prof-tag { min-height: 40px; }
+  .prof-card { padding: 12px; gap: 7px; }
+  .prof-card .prof-label:not(:first-child) { margin-top: 2px; }
+  .prof-chips { gap: 6px; }
+  .prof-chips button { min-height: 50px; gap: 3px; padding: 4px 2px; }
+}

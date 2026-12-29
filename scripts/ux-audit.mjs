@@ -102,9 +102,9 @@ const AUDIT = (essentials) => {
 };
 
 const ESS = {
-  intro: ['btn-start'], introSaved: ['btn-join-saved'], face: [], color: ['btn-join'], calib: ['btn-calib', 'btn-to-touch'],
+  intro: ['btn-start'], introSaved: ['btn-join-saved'], profile: ['prof-name', 'prof-next', 'prof-skip'], face: [], color: ['btn-join'], calib: ['btn-calib', 'btn-to-touch'],
   gcalib: ['gcal-tap'], 'draw-aim': ['hold', 'btn-finish', 'btn-recalib', 'btn-find', 'btn-mode'], 'draw-aim-eraser': ['hold', 'btn-finish', 'btn-mode'], 'draw-aim-toast': ['hold'],
-  'draw-touch': ['pad-hit', 'btn-finish', 'btn-mode'], done: ['btn-again'], queue: ['btn-leave'],
+  'draw-touch': ['pad-hit', 'btn-finish', 'btn-mode', 'zoom-in', 'pad-zoom'], 'draw-touch-zoom': ['pad-hit', 'pad-map', 'zoom-in', 'zoom-out', 'btn-mode'], done: ['btn-again'], queue: ['btn-leave'],
 };
 const results = [];
 const { srv, ready } = startServer();
@@ -146,6 +146,10 @@ for (const dev of DEVICES) {
     await sleep(1200);
     await audit(ph, dev, lang, 'intro', shot);
     await ph.click('#btn-start');
+    await ph.fill('#prof-name', '田中 Alexandria 지우');
+    await ph.click(`#prof-chips button >> nth=${LANGS.indexOf(lang)}`);
+    await audit(ph, dev, lang, 'profile', shot);
+    await ph.click('#prof-next');
     await sleep(1800);
     await audit(ph, dev, lang, 'face', shot && lang === 'ko');
     if (await ph.isVisible('#btn-skip')) await ph.click('#btn-skip');
@@ -181,6 +185,7 @@ for (const dev of DEVICES) {
       await ph.click('#btn-mode');
       await sleep(700);
       await audit(ph, dev, lang, 'draw-touch', shot);
+      if (await ph.isVisible('#zoom-in')) { await ph.click('#zoom-in'); await ph.click('#zoom-in'); await audit(ph, dev, lang, 'draw-touch-zoom', shot); await ph.click('#zoom-out'); await ph.click('#zoom-out'); }
       await ph.click('#btn-finish');
       await sleep(1800);
       await audit(ph, dev, lang, 'done', shot);

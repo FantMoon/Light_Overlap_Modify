@@ -229,6 +229,7 @@ async function openPhonePage(browser, base, { locale = 'ja-JP', lang = null, use
   await ctx.addInitScript(({ lang, hue }) => {
     if (lang) localStorage.setItem('gyeopbit.lang', lang);
     if (hue != null) localStorage.setItem('gyeopbit.color', JSON.stringify({ hue, family: 'warm', source: 'random' }));
+    localStorage.setItem('gyeopbit.profile', JSON.stringify({ name: null, country: null })); // 이름 화면(3차 피드백)은 '이름 없이'로 지나간 것으로
   }, { lang, hue });
   const page = await ctx.newPage();
   const errors = [];

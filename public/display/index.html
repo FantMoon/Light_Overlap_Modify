@@ -60,6 +60,29 @@
   .brand-mark { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 90px; opacity: .5;
     font-size: 17px; font-weight: 700; letter-spacing: .04em; line-height: 1.15; }
   .brand-mark .en { font-weight: 600; font-size: 9px; letter-spacing: .22em; margin-right: -.22em; color: var(--muted); }
+  /* 3차 피드백: 명단 (roster.js) — 국기 · 이름 · 색. 이름이 있으면 로고는 왼쪽으로 비켜서 그대로 남는다 */
+  .brand-mark { transition: transform 1s cubic-bezier(.4, 0, .15, 1); }
+  .has-roster .brand-mark { transform: translateX(calc(var(--stage-w) / -2 + 85px)); }
+  #roster { position: absolute; left: 160px; right: 0; top: 0; bottom: 0; overflow: hidden; contain: strict; }
+  #roster.flow::before, #roster.flow::after { content: ''; position: absolute; top: 0; bottom: 0; width: 90px; z-index: 1; pointer-events: none; }
+  #roster::before { left: 0; background: linear-gradient(90deg, var(--paper), transparent); }
+  #roster::after { right: 0; background: linear-gradient(-90deg, var(--paper), transparent); }
+  #roster .lane { position: absolute; left: 0; right: 0; top: 15px; height: 50px; }
+  #roster .lane + .lane { top: 75px; }
+  #roster.one .lane { top: 45px; }
+  #roster .lane.measure { visibility: hidden; }
+  .who { position: absolute; left: 0; top: 0; box-sizing: border-box; height: 50px; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 14px; white-space: nowrap;
+    border-radius: 25px; background: color-mix(in srgb, #fff 62%, var(--paper)); box-shadow: inset 0 0 0 1px rgba(28,27,33,.09); will-change: transform; }
+  .who.still { transition: transform .8s cubic-bezier(.4, 0, .15, 1); }
+  .who .flag { width: 33px; height: 22px; border-radius: 4px; object-fit: cover; box-shadow: 0 0 0 1px rgba(28,27,33,.12); }
+  .who .flag[hidden] { display: none; }
+  .who .txt { display: flex; flex-direction: column; gap: 2px; }
+  .who b { max-width: 260px; overflow: hidden; text-overflow: ellipsis; font: 600 20px/1.15 Pretendard, "Yu Gothic UI", "Yu Gothic", Meiryo, "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; }
+  .who small { font-size: 11.5px; line-height: 1; font-weight: 500; letter-spacing: .08em; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .who .dot { width: 26px; height: 26px; border-radius: 50%; background: var(--c); }
+  .who.on { box-shadow: inset 0 0 0 2px var(--c); } /* 지금 그리는 사람 */
+  body.dark .who { background: rgb(38 36 46); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); }
+  body.dark .who.on { box-shadow: inset 0 0 0 2px var(--c); }
   #guide { position: absolute; left: 0; top: 0; bottom: 0; width: var(--guide-w); box-sizing: border-box; padding: 0 28px 0 40px;
     display: flex; flex-direction: column; justify-content: center; gap: 8px; }
   #guide p { margin: 0; font-size: 18px; line-height: 1.4; color: var(--muted); }
@@ -95,7 +118,7 @@
   .marker-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
   .marker { position: absolute; }
   .marker svg { display: block; }
-  body.markers-on .brand-mark { visibility: hidden; }
+  body.markers-on .brand-mark, body.markers-on #roster { visibility: hidden; }
   /* 보정 점 (P2): 그림 영역 10/50/90% 3×3. 검은 원 + 흰 테두리 (크기는 config.calibDots) */
   #calib-dots { position: absolute; inset: 0; pointer-events: none; }
   .calib-dot { position: absolute; border-radius: 50%; background: #000; }
@@ -112,6 +135,7 @@
   .cursor .tag { position: absolute; left: 0; top: 22px; transform: translateX(-50%); white-space: nowrap;
     font: 700 15px Pretendard, sans-serif; letter-spacing: .02em; color: #fff; background: var(--c);
     padding: 1px 8px; border-radius: 999px; box-shadow: 0 0 0 2px rgba(255,255,255,.85); opacity: .92; }
+  .cursor .tag { max-width: 190px; overflow: hidden; text-overflow: ellipsis; } /* 이름이 길어도 */
   .cursor .tag:empty { display: none; }
   /* 그림 영역 가장자리: 이름표를 위로·안쪽으로 (display.js placeCursor) */
   .cursor.tag-up .tag { top: auto; bottom: 22px; }
@@ -229,6 +253,7 @@
 <div id="stage">
   <div id="band-top" class="band">
     <div class="brand-mark"><span id="logo"></span><span>겹빛</span><span class="en">GYEOPBIT</span></div>
+    <div id="roster" aria-hidden="true"></div><!-- 3차 피드백: 그린 사람 명단 (국기 · 이름 · 색) -->
   </div>
   <div id="paint-area">
     <canvas id="paint"></canvas>
