@@ -7,6 +7,8 @@ import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import https from 'node:https';
+import tls from 'node:tls';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { io } from 'socket.io-client';
 import { makeSelfSigned } from './helpers/selfsigned.js';
@@ -50,6 +52,15 @@ test('loadTls·httpsProblems: 둘 다 비면 http, 하나만 있거나 파일이
   assert.deepEqual(httpsProblems({ https: { cert: certPath, key: keyPath } }), []);
   assert.equal(httpsProblems({ https: { cert: '', key: keyPath } }).length, 1);
   assert.ok(loadTls({ cert: certPath, key: keyPath }).cert.length > 100);
+});
+
+test('시험용 인증서: 무작위 일련번호가 0으로 시작해도 읽힌다 (illegal padding 방지)', (t) => {
+  for (const first of [0x00, 0x80, 0xff]) {
+    const m = t.mock.method(crypto, 'randomBytes', (n) => { const b = Buffer.alloc(n, 1); b[0] = first; return b; });
+    const pair = makeSelfSigned();
+    m.mock.restore();
+    assert.ok(tls.createSecureContext(pair));
+  }
 });
 
 test('직접 HTTPS: 같은 포트에서 페이지·API·Socket.io(wss), 공개 주소는 https, http 넘기기는 HTTP_REDIRECT_PORT가 있을 때만', async (t) => {

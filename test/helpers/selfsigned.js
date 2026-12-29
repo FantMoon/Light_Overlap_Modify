@@ -26,7 +26,7 @@ export function makeSelfSigned({ cn = 'localhost', dns = ['localhost'], ips = ['
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const sigAlg = seq(oid('1.2.840.10045.4.3.2')); // ecdsa-with-SHA256
   const serial = crypto.randomBytes(8);
-  serial[0] &= 0x7f; // 양수
+  serial[0] = (serial[0] & 0x3f) | 0x40; // 양수이면서 0으로 시작하지 않게 (0으로 시작하면 256번에 한 번꼴로 'illegal padding' 오류)
   const now = Date.now();
   const san = seq(
     ...dns.map((d) => tlv(0x82, Buffer.from(d))),
