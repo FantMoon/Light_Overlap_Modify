@@ -1,0 +1,47 @@
+# 버튼 배포: 깃헙 Actions 탭 → "Fly 배포" → Run workflow. 노트북 없이 태블릿·폰에서도 된다.
+# improvements 브랜치를 받아 시험(npm test)을 통과하면 light-overlap-modify에 올린다.
+# 필요한 것: 저장소 Settings → Secrets and variables → Actions 의 FLY_API_TOKEN
+name: Fly 배포
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fly-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: 토큰 확인
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error::FLY_API_TOKEN이 없습니다. Settings → Secrets and variables → Actions 에 넣어 주세요."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: improvements
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 설치
+        run: npm ci
+      - name: 시험 (실패하면 배포하지 않음)
+        run: npm test
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+      - name: 배포
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --remote-only --ha=false -a light-overlap-modify
+      - name: 사이트 확인
+        run: curl -fsS --retry 10 --retry-delay 6 --retry-all-errors https://light-overlap-modify.fly.dev/healthz
